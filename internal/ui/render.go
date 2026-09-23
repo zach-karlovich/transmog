@@ -93,21 +93,16 @@ func writeFooter(b *strings.Builder, p painter, r checks.Report, width int) {
 		{fmt.Sprintf("%d skipped", s[checks.Skip]), []string{dim}},
 	})
 
-	var failed, warned []string
-	for _, res := range r.Results {
-		switch res.Status {
-		case checks.Fail:
-			failed = append(failed, res.ID)
-		case checks.Warn:
-			warned = append(warned, res.ID)
-		}
+	v := r.Verdict()
+	verdict, style := "✓ "+v.Title, green
+	switch v.Status {
+	case checks.Fail:
+		verdict, style = "✗ "+v.Title, red
+	case checks.Warn:
+		verdict, style = "! "+v.Title, yellow
 	}
-	verdict, style := "✓ All checks passed", green
-	switch {
-	case len(failed) > 0:
-		verdict, style = "✗ Not fully protected: "+strings.Join(failed, ", "), red
-	case len(warned) > 0:
-		verdict, style = "! Passed with warnings: "+strings.Join(warned, ", "), yellow
+	if len(v.IDs) > 0 {
+		verdict += ": " + strings.Join(v.IDs, ", ")
 	}
 	for _, line := range wrap(verdict, width-len(leftPad)) {
 		fmt.Fprintf(b, "%s%s\n", leftPad, p.paint(line, style, bold))

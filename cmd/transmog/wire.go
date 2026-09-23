@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/netip"
@@ -134,6 +135,62 @@ func aclTargets(cfg *config.Config) []netip.AddrPort {
 		}
 	}
 	return append(out, cfg.ACLBlocked...)
+}
+
+// pipeline runs one complete set of checks. `transmog run` and
+// `transmog serve` share it, so both produce identical reports.
+type pipeline struct {
+	cfg   *config.Config
+	scope checks.Scope
+}
+
+// runHooks receive live progress. Either may be nil.
+type runHooks struct {
+	checkDone func(checks.Result) // each result as it finishes, speed included
+	started   func(ids []string)  // the check IDs about to run, in report order
+	speed     func(phase string)  // speed test phase updates
+}
+
+// run executes the checks (and the speed test when asked) under the usual
+// deadlines. ctx cancels the whole run early, for example on shutdown.
+func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed bool, h runHooks) checks.Report {
+	report := checks.Report{
+		Tool: "transmog", Version: version, StartedAt: time.Now().UTC(), Scope: p.scope,
+		ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
+	}
+	if expect.Profile == config.ProfileUnset {
+		report.ExpectedEgress = "unset"
+	}
+
+	network := snapshotNetwork(p.cfg, p.scope)
+	list := buildChecks(p.cfg, expect, network)
+	if speed {
+		list = append(list, speedCheck(p.cfg, h.speed))
+	}
+	if h.started != nil {
+		ids := make([]string, len(list))
+		for i, c := range list {
+			ids[i] = c.Info().ID
+		}
+		h.started(ids)
+	}
+
+	main, last := list, []checks.Check(nil)
+	if speed {
+		main, last = list[:len(list)-1], list[len(list)-1:]
+	}
+	runCtx, cancel := context.WithTimeout(ctx, runDeadline)
+	report.Results = checks.RunAll(runCtx, p.scope, main, h.checkDone)
+	cancel()
+	if speed {
+		speedCtx, cancel := context.WithTimeout(ctx, speedDeadline)
+		report.Results = append(report.Results, checks.RunAll(speedCtx, p.scope, last, h.checkDone)...)
+		cancel()
+	}
+
+	report.OffBeryl = checks.QualifyOffBeryl(network, report.Results)
+	report.Summary = checks.Summary(report.Results)
+	return report
 }
 
 // speedCheck is wired separately because it runs after the other checks, so

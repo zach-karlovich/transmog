@@ -115,32 +115,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	report := checks.Report{
-		Tool: "transmog", Version: version, StartedAt: time.Now().UTC(), Scope: scope,
-		ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
-	}
-	if expect.Profile == config.ProfileUnset {
-		report.ExpectedEgress = "unset"
-	}
-
 	term := ui.Detect(stdout)
 	spinner := ui.NewSpinner(stderr, ui.Detect(stderr))
-
-	list := buildChecks(cfg, expect, snapshotNetwork(cfg, scope))
-	progress := newProgress(list, spinner)
-	spinner.Start(progress.message())
-	ctx, cancel := context.WithTimeout(context.Background(), runDeadline)
-	report.Results = checks.RunAll(ctx, scope, list, progress.done)
-	cancel()
-
-	if opt.speed {
-		spinner.Set("speed · starting")
-		speedCtx, cancel := context.WithTimeout(context.Background(), speedDeadline)
-		report.Results = append(report.Results, checks.RunAll(speedCtx, scope, []checks.Check{speedCheck(cfg, spinner.Set)}, nil)...)
-		cancel()
-	}
+	progress := &progress{spinner: spinner}
+	report := pipeline{cfg: cfg, scope: scope}.run(context.Background(), expect, opt.speed, runHooks{
+		started:   progress.start,
+		checkDone: progress.done,
+		speed:     spinner.Set,
+	})
 	spinner.Stop()
-	report.Summary = checks.Summary(report.Results)
 
 	if err := ui.Render(stdout, term, report, ui.Options{Verbose: opt.verbose}); err != nil {
 		fmt.Fprintln(stderr, "write report:", err)
@@ -205,12 +188,12 @@ type progress struct {
 	pending []string // in report order
 }
 
-func newProgress(list []checks.Check, s *ui.Spinner) *progress {
-	p := &progress{spinner: s, total: len(list)}
-	for _, c := range list {
-		p.pending = append(p.pending, c.Info().ID)
-	}
-	return p
+// start is the pipeline's started hook: it learns the check list and shows
+// the spinner.
+func (p *progress) start(ids []string) {
+	p.total = len(ids)
+	p.pending = append([]string(nil), ids...)
+	p.spinner.Start(p.message())
 }
 
 // done is the RunAll callback; RunAll calls it from a single goroutine.

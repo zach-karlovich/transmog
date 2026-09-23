@@ -10,14 +10,17 @@ import (
 
 // Report is one complete run, as written to JSON.
 type Report struct {
-	Tool           string         `json:"tool"`
-	Version        string         `json:"version"`
-	StartedAt      time.Time      `json:"started_at"`
-	Scope          Scope          `json:"scope"`
-	ExpectedEgress string         `json:"expected_egress"`
-	ExpectedSource string         `json:"expected_source"`
-	Results        []Result       `json:"results"`
-	Summary        map[Status]int `json:"summary"`
+	Tool           string    `json:"tool"`
+	Version        string    `json:"version"`
+	StartedAt      time.Time `json:"started_at"`
+	Scope          Scope     `json:"scope"`
+	ExpectedEgress string    `json:"expected_egress"`
+	ExpectedSource string    `json:"expected_source"`
+	// OffBeryl is set when a client run happened on another router's
+	// network; travel-setup results were qualified by QualifyOffBeryl.
+	OffBeryl bool           `json:"off_beryl,omitempty"`
+	Results  []Result       `json:"results"`
+	Summary  map[Status]int `json:"summary"`
 }
 
 // WriteJSON writes the report to path with mode 0600, creating the parent
