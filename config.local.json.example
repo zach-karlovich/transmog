@@ -1,0 +1,35 @@
+{
+  "expected_egress": "home",
+  "home_ip": "203.0.113.10",
+  "home_ipv6_prefix": "",
+  "router_lan_ip": "192.168.8.1",
+  "router_mac": "",
+  "tailnet_routes": [],
+
+  "nas": {
+    "host": "100.64.0.10",
+    "plex_port": 32400,
+    "plex_machine_id": "replace-with-machineIdentifier-from-nas-32400-identity",
+    "blocked_ports": [22, 445, 5000, 5001]
+  },
+  "exit_node": {
+    "host": "100.64.0.20",
+    "blocked_ports": [22]
+  },
+  "acl": {
+    "blocked": []
+  },
+
+  "dns": {
+    "ad_domains": ["doubleclick.net", "pagead2.googlesyndication.com"],
+    "control_domain": "example.com",
+    "resolver_cidrs": ["74.63.16.0/20"],
+    "resolver_ptr_suffixes": ["quad9.net", "pch.net"]
+  },
+
+  "speed": {
+    "url": "https://speed.cloudflare.com",
+    "min_4k_mbps": 50,
+    "min_1080p_mbps": 12
+  }
+}

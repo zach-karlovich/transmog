@@ -1,0 +1,167 @@
+package checks
+
+// acl-blocked: does the tailnet ACL stop the Beryl reaching anything beyond
+// NAS:32400 and the exit node?
+//
+// How Tailscale behaves: a packet the ACL denies is dropped silently, so a
+// blocked connection TIMES OUT. A "connection refused" (TCP RST) means the
+// packet reached the host, i.e. the ACL let it through and nothing happened
+// to be listening. That is a warn, not a pass.
+//
+// Positive control: NAS:32400 must connect in the same run. If it does not,
+// the tailnet path itself is broken and every timeout is meaningless, so the
+// whole result is inconclusive.
+//
+// Default targets are services known to listen on our own gear (NAS SSH,
+// SMB, DSM; homepi SSH). A real listener that times out is strong proof that
+// the ACL, not an absent service, is doing the blocking.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zach-karlovich/transmog/internal/platform"
+)
+
+// aclDialTimeout is how long a blocked target gets before we call it
+// dropped. Tailscale adds little latency, so 3s is generous.
+const aclDialTimeout = 3 * time.Second
+
+// Dialer is the subset of net.Dialer used, so tests can observe dials.
+type Dialer interface {
+	DialContext(ctx context.Context, network, address string) (net.Conn, error)
+}
+
+// ACLBlocked probes targets that the ACL must block.
+type ACLBlocked struct {
+	Net     Network
+	Proof   *NASProof // required before probing subnet-routed targets
+	Dialer  Dialer
+	Control netip.AddrPort   // NAS:32400; zero when nas.host is not configured
+	Targets []netip.AddrPort // must all be blocked
+	Timeout time.Duration    // per dial; aclDialTimeout when zero
+}
+
+func (ACLBlocked) Info() Info {
+	return Info{ID: "acl-blocked", Category: "tailnet", Scope: ScopeBoth}
+}
+
+// dialVerdict is the outcome of one dial.
+type dialVerdict int
+
+const (
+	dialBlocked      dialVerdict = iota // timed out: dropped by the ACL
+	dialConnected                       // reached a listener: ACL allows it
+	dialRefused                         // RST: ACL allows it, nothing listening
+	dialInconclusive                    // anything else, or the run deadline hit
+)
+
+func (c ACLBlocked) Run(ctx context.Context) Outcome {
+	if len(c.Targets) == 0 {
+		return skipped("no ACL targets configured")
+	}
+	if !c.Control.IsValid() {
+		return skipped("needs nas.host: NAS:32400 is the positive control for the ACL test")
+	}
+
+	gate := admit(ctx, c.Net, c.Proof, c.Control.Addr())
+	if !gate.allowed {
+		return skipped(gate.reason)
+	}
+	expected := fmt.Sprintf("%d/%d blocked", len(c.Targets), len(c.Targets))
+
+	if v, err := c.dial(ctx, c.Control); v != dialConnected {
+		return Outcome{Status: Warn, Value: "inconclusive", Expected: expected, Detail: joinDetail(
+			fmt.Sprintf("positive control %s did not connect (%s), so blocked-looking results prove nothing", c.Control, errString(err)),
+			gate.taint)}
+	}
+
+	verdicts := make([]dialVerdict, len(c.Targets))
+	errs := make([]error, len(c.Targets))
+	var wg sync.WaitGroup
+	for i, t := range c.Targets {
+		if g := admit(ctx, c.Net, c.Proof, t.Addr()); !g.allowed {
+			verdicts[i], errs[i] = dialInconclusive, errors.New(g.reason)
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			verdicts[i], errs[i] = c.dial(ctx, t)
+		}()
+	}
+	wg.Wait()
+
+	return summarizeACL(c.Targets, verdicts, errs, expected, gate.taint)
+}
+
+// summarizeACL is pure so every combination is covered by table tests.
+func summarizeACL(targets []netip.AddrPort, verdicts []dialVerdict, errs []error, expected, taint string) Outcome {
+	var statuses []Status
+	var lines []string
+	blocked := 0
+	for i, t := range targets {
+		switch verdicts[i] {
+		case dialBlocked:
+			blocked++
+			statuses = append(statuses, Pass)
+			lines = append(lines, t.String()+" blocked")
+		case dialConnected:
+			statuses = append(statuses, Fail)
+			lines = append(lines, t.String()+" REACHABLE (ACL allows it)")
+		case dialRefused:
+			statuses = append(statuses, Warn)
+			lines = append(lines, t.String()+" refused: the host answered, so the ACL permits this port")
+		default:
+			statuses = append(statuses, Warn)
+			lines = append(lines, t.String()+" inconclusive: "+errString(errs[i]))
+		}
+	}
+	summary := "every target was dropped by the tailnet ACL"
+	if blocked < len(targets) {
+		summary = fmt.Sprintf("%d of %d targets were not cleanly blocked", len(targets)-blocked, len(targets))
+	}
+	return Outcome{
+		Status:   Worst(statuses...),
+		Value:    fmt.Sprintf("%d/%d blocked", blocked, len(targets)),
+		Expected: expected,
+		Detail:   joinDetail(summary, strings.Join(lines, "; "), taint),
+	}
+}
+
+// dial classifies one TCP connection attempt. A timeout only counts as
+// "blocked" when it is our own per-dial timeout; if the run deadline
+// expired instead, the result is inconclusive, never a pass.
+func (c ACLBlocked) dial(parent context.Context, t netip.AddrPort) (dialVerdict, error) {
+	timeout := c.Timeout
+	if timeout == 0 {
+		timeout = aclDialTimeout
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+
+	conn, err := c.Dialer.DialContext(ctx, "tcp", t.String())
+	switch {
+	case err == nil:
+		conn.Close()
+		return dialConnected, nil
+	case parent.Err() != nil:
+		return dialInconclusive, errors.New("run deadline reached")
+	case platform.IsConnRefused(err):
+		return dialRefused, err
+	case isTimeout(err):
+		return dialBlocked, err
+	}
+	return dialInconclusive, err
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
+}

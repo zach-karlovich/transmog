@@ -1,0 +1,95 @@
+// Package checks defines the check contract, the runner that executes checks
+// concurrently, and every v0 check.
+//
+// A check answers one narrow question about the privacy or security posture
+// of the travel setup and reports pass, warn, fail or skip with evidence.
+// A pass must always be backed by a positive control: if the check cannot
+// prove its own measurement worked, it reports warn ("inconclusive"), never
+// pass.
+package checks
+
+import "context"
+
+// Status is the verdict of a single check.
+type Status string
+
+const (
+	Pass Status = "pass"
+	Warn Status = "warn"
+	Fail Status = "fail"
+	Skip Status = "skip"
+)
+
+// severity orders statuses so the worst of several can be picked.
+var severity = map[Status]int{Skip: 0, Pass: 1, Warn: 2, Fail: 3}
+
+// Worst returns the most severe of the given statuses (Skip if none).
+func Worst(statuses ...Status) Status {
+	worst := Skip
+	for _, s := range statuses {
+		if severity[s] > severity[worst] {
+			worst = s
+		}
+	}
+	return worst
+}
+
+// Scope says where a check produces meaningful results.
+type Scope string
+
+const (
+	// ScopeClient checks only make sense on a device on the Beryl's LAN.
+	ScopeClient Scope = "client"
+	// ScopeRouter checks only make sense on the Beryl itself.
+	ScopeRouter Scope = "router"
+	// ScopeBoth checks are valid anywhere.
+	ScopeBoth Scope = "both"
+)
+
+// Allows reports whether a check declared with scope s may run where the
+// tool is currently running (here is ScopeClient or ScopeRouter).
+func (s Scope) Allows(here Scope) bool {
+	return s == ScopeBoth || s == here
+}
+
+// Info is the static identity of a check.
+type Info struct {
+	ID       string
+	Category string
+	Scope    Scope
+}
+
+// Outcome is what a check measured. The runner wraps it into a Result.
+type Outcome struct {
+	Status   Status
+	Value    string // what was observed
+	Expected string // what a pass requires
+	Detail   string // evidence, reasons and known limitations
+}
+
+// Check is implemented by every check.
+//
+// Run must honor ctx cancellation and must not panic. It returns an Outcome
+// even on error; errors become Warn or Fail with the reason in Detail.
+type Check interface {
+	Info() Info
+	Run(ctx context.Context) Outcome
+}
+
+// Result is the serialized form of one check run. Field names are part of
+// the JSON contract described in CLAUDE.md.
+type Result struct {
+	ID         string `json:"id"`
+	Category   string `json:"category"`
+	Scope      Scope  `json:"scope"`
+	Status     Status `json:"status"`
+	Value      string `json:"value"`
+	Expected   string `json:"expected"`
+	Detail     string `json:"detail"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
+// skipped is a small helper for the common "cannot run" outcome.
+func skipped(reason string) Outcome {
+	return Outcome{Status: Skip, Detail: reason}
+}

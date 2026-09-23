@@ -1,0 +1,233 @@
+// Command transmog validates the privacy and security posture of the travel
+// router setup. See CLAUDE.md for the full picture.
+//
+//	transmog run [flags]   run checks once, print a table, write JSON
+//	transmog version       print the version
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zach-karlovich/transmog/internal/checks"
+	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/platform"
+	"github.com/zach-karlovich/transmog/internal/ui"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+// Exit codes.
+const (
+	exitOK    = 0 // no check failed
+	exitFail  = 1 // at least one check failed
+	exitUsage = 2 // bad flags or config
+)
+
+// Run deadlines. Normal checks share one short deadline so a hung network
+// call can never stall the tool; the opt-in speed test gets its own.
+const (
+	runDeadline   = 10 * time.Second
+	speedDeadline = 25 * time.Second
+)
+
+func main() {
+	os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func dispatch(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		usage(stderr)
+		return exitUsage
+	}
+	switch args[0] {
+	case "run":
+		return run(args[1:], stdout, stderr)
+	case "serve":
+		fmt.Fprintln(stderr, "serve is not implemented in v0")
+		return exitUsage
+	case "version", "-version", "--version":
+		fmt.Fprintln(stdout, version)
+		return exitOK
+	default:
+		usage(stderr)
+		return exitUsage
+	}
+}
+
+func usage(w io.Writer) {
+	fmt.Fprintln(w, "usage: transmog run [--config file] [--expect home|direct] [--scope client|router] [--speed] [-v] [--out dir]")
+	fmt.Fprintln(w, "       transmog version")
+}
+
+// options are the parsed flags of `transmog run`.
+type options struct {
+	configPath string
+	expect     string
+	scope      string
+	speed      bool
+	verbose    bool
+	outDir     string
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	var opt options
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&opt.configPath, "config", "config.local.json", "path to the config file")
+	fs.StringVar(&opt.expect, "expect", "", "expected egress, overrides config: home or direct")
+	fs.StringVar(&opt.scope, "scope", "", "override scope detection: client or router")
+	fs.BoolVar(&opt.speed, "speed", false, "also run the throughput test (~15s, uses ~50-150 MB of data)")
+	fs.BoolVar(&opt.verbose, "v", false, "show every detail line, including for passing checks")
+	fs.StringVar(&opt.outDir, "out", "", "directory for the JSON report (default: runs/, or /tmp/transmog on the router)")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+
+	cfg, found, warnings, err := config.Load(opt.configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "config error:\n%v\n", err)
+		return exitUsage
+	}
+	for _, w := range warnings {
+		fmt.Fprintln(stderr, "warning:", w)
+	}
+	if !found {
+		fmt.Fprintf(stderr, "note: %s not found; using defaults, site-specific checks will skip\n", opt.configPath)
+	}
+
+	expect, err := expectedProfile(cfg, opt.expect)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	scope, err := detectScope(opt.scope)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+
+	report := checks.Report{
+		Tool: "transmog", Version: version, StartedAt: time.Now().UTC(), Scope: scope,
+		ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
+	}
+	if expect.Profile == config.ProfileUnset {
+		report.ExpectedEgress = "unset"
+	}
+
+	term := ui.Detect(stdout)
+	spinner := ui.NewSpinner(stderr, ui.Detect(stderr))
+
+	list := buildChecks(cfg, expect, snapshotNetwork(cfg, scope))
+	progress := newProgress(list, spinner)
+	spinner.Start(progress.message())
+	ctx, cancel := context.WithTimeout(context.Background(), runDeadline)
+	report.Results = checks.RunAll(ctx, scope, list, progress.done)
+	cancel()
+
+	if opt.speed {
+		spinner.Set("speed · starting")
+		speedCtx, cancel := context.WithTimeout(context.Background(), speedDeadline)
+		report.Results = append(report.Results, checks.RunAll(speedCtx, scope, []checks.Check{speedCheck(cfg, spinner.Set)}, nil)...)
+		cancel()
+	}
+	spinner.Stop()
+	report.Summary = checks.Summary(report.Results)
+
+	if err := ui.Render(stdout, term, report, ui.Options{Verbose: opt.verbose}); err != nil {
+		fmt.Fprintln(stderr, "write report:", err)
+	}
+	path := filepath.Join(outDir(opt.outDir, scope), "run-"+report.StartedAt.Format("20060102T150405Z")+".json")
+	if err := checks.WriteJSON(path, report); err != nil {
+		fmt.Fprintln(stderr, "write JSON:", err)
+	} else {
+		fmt.Fprintf(stdout, "  report %s\n", path)
+	}
+
+	if report.Summary[checks.Fail] > 0 {
+		return exitFail
+	}
+	return exitOK
+}
+
+// expectedProfile resolves the egress expectation: the --expect flag wins
+// over config, and the source is recorded either way.
+func expectedProfile(cfg *config.Config, flagValue string) (checks.ExpectedProfile, error) {
+	if flagValue != "" {
+		p, err := config.ParseProfile(flagValue)
+		if err != nil {
+			return checks.ExpectedProfile{}, fmt.Errorf("--expect: %w", err)
+		}
+		return checks.ExpectedProfile{Profile: p, Source: "flag"}, nil
+	}
+	if cfg.Profile != config.ProfileUnset {
+		return checks.ExpectedProfile{Profile: cfg.Profile, Source: "config"}, nil
+	}
+	return checks.ExpectedProfile{Profile: config.ProfileUnset, Source: "unset"}, nil
+}
+
+func detectScope(override string) (checks.Scope, error) {
+	switch override {
+	case "":
+		if platform.IsRouter() {
+			return checks.ScopeRouter, nil
+		}
+		return checks.ScopeClient, nil
+	case string(checks.ScopeClient), string(checks.ScopeRouter):
+		return checks.Scope(override), nil
+	}
+	return "", errors.New("--scope: want client or router")
+}
+
+func outDir(flagValue string, scope checks.Scope) string {
+	switch {
+	case flagValue != "":
+		return flagValue
+	case scope == checks.ScopeRouter:
+		return "/tmp/transmog" // RAM on OpenWrt; flash is precious
+	}
+	return "runs"
+}
+
+// progress turns check completions into a spinner message such as
+// "running checks · 8/11 done · waiting on acl-blocked, speed".
+type progress struct {
+	spinner *ui.Spinner
+	total   int
+	pending []string // in report order
+}
+
+func newProgress(list []checks.Check, s *ui.Spinner) *progress {
+	p := &progress{spinner: s, total: len(list)}
+	for _, c := range list {
+		p.pending = append(p.pending, c.Info().ID)
+	}
+	return p
+}
+
+// done is the RunAll callback; RunAll calls it from a single goroutine.
+func (p *progress) done(r checks.Result) {
+	for i, id := range p.pending {
+		if id == r.ID {
+			p.pending = append(p.pending[:i], p.pending[i+1:]...)
+			break
+		}
+	}
+	p.spinner.Set(p.message())
+}
+
+func (p *progress) message() string {
+	msg := fmt.Sprintf("running checks · %d/%d done", p.total-len(p.pending), p.total)
+	if len(p.pending) > 0 && len(p.pending) <= 3 {
+		msg += " · waiting on " + strings.Join(p.pending, ", ")
+	}
+	return msg
+}

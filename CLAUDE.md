@@ -24,22 +24,36 @@ The router's SSID is `your-wifi`.
 
 ## Setup being validated
 - Beryl joins hotel Wi-Fi or ethernet as WAN, runs Tailscale, masquerades LAN clients into the tailnet
-- Exit node (home Pi "homepi") toggled by the Beryl's hardware switch
-- Home Plex on a Synology NAS, reached over the tailnet on :32400
+- Exit node (home Pi "homepi") toggled with Custom Exit Node in the GL.iNet UI. The MT3000 switch
+  (fw 4.8.1) cannot control Tailscale natively; a custom switch script is a v1 candidate, which
+  would also let router mode read the real switch state.
+- Home Plex on a Synology NAS that runs Tailscale itself; transmog targets its tailnet IP on :32400.
+  (tailnet_routes still supports subnet-routed targets.) Every probe beyond one Plex /identity
+  request waits until the identity matches the pinned plex_machine_id, because routing through the
+  Beryl alone does not prove the path reaches home.
 - Beryl is a tagged node; ACL should allow only NAS:32400 + exit node
-- Beryl DNS: AdGuard Home, upstream Quad9 over DoT; plex.direct whitelisted for rebind
-- The laptop may run its own Tailscale or the Mullvad app. Detect both (a 100.64.0.0/10 address
-  on a local interface; Mullvad via the egress oracle) and warn loudly: client-side tunnels mean
-  results describe the laptop, not the Beryl.
+- Beryl DNS: AdGuard Home, upstream Quad9 over DoT; plex.direct allowed through rebind protection;
+  iCloud Private Relay opted out (mask.icloud.com, mask-h2.icloud.com blocked) so Apple devices
+  use the Beryl's DNS
+- The laptop may run its own Tailscale or the Mullvad app. Detect both from the routing table
+  (the source address and interface the kernel picks for the NAS and for public IPs: 100.64.0.0/10,
+  10.64.0.0/10 on a tunnel interface, or any utun/wg/tun interface) and warn loudly: client-side
+  tunnels mean results describe the laptop, not the Beryl.
+- There is no Mullvad exit node. Mullvad only matters as a laptop app.
 
-## Egress oracle and profiles
-- Primary: https://am.i.mullvad.net/json (ip, ISP/organization, mullvad_exit_ip). Verify field
-  names against a live response. Fallback: https://ifconfig.me for IPv4.
-- Config `expected_egress`: home | mullvad | direct
-  - home: public IP must equal configured home IP
-  - mullvad: mullvad_exit_ip must be true
-  - direct: report ISP, pass with a warn that traffic is unprotected
-- IPv6: any public IPv6 that does not match the expected profile is a fail (classic tunnel bypass).
+## Egress quorum and profiles
+- No single third party decides egress. Several public IP echo observers run by distinct operators
+  (default: Cloudflare trace, ipify, ifconfig.me; overridable in config) are queried concurrently;
+  at least 2 distinct operators must report the same public IP. Disagreement or too few answers is
+  warn ("undetermined"), never pass. Private, CGNAT or wrong-family answers are discarded.
+- Config `expected_egress`: home | direct, overridable per run with `--expect`. The report records
+  whether the expectation came from config or the flag (the client cannot read the switch).
+  - home: public IP must equal configured home_ip (an IP literal, never a DNS name)
+  - direct: warn that traffic is unprotected
+- IPv6: decided from the local routing table first. No v6 route is a pass. With a route, any public
+  IPv6 outside home_ipv6_prefix under the home profile is a fail (classic tunnel bypass), and
+  observers that cannot answer make it a warn.
+- Every pass needs a positive control proving the measurement worked (see each check's doc comment).
 
 ## Architecture
 - Single Go binary, web UI embedded with go:embed (v1)
@@ -58,7 +72,8 @@ The router's SSID is `your-wifi`.
 v0 (CLI, run from the Mac on the Beryl's Wi-Fi):
   egress IPv4 vs profile, public IPv6 vs profile, resolver identity (whoami.akamai.net) is
   Quad9/home not hotel, ad domain sinkholed, NAS ping + Plex /identity 200,
-  ACL: NAS:32400 reachable and every configured blocked target refused,
+  ACL: NAS:32400 reachable (positive control) and every blocked target dropped (timeout; a
+  refused connection means the ACL let the packet through, so it is a warn),
   client-tunnel detection (local Tailscale / Mullvad)
 v1: serve mode, web UI (cards + history + Run now), browser-side client checks
 v2: continuous tcpdump on WAN flagging non-Tailscale traffic, iperf3 both directions +

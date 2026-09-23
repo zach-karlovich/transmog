@@ -1,0 +1,76 @@
+package checks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"time"
+)
+
+// UserAgent is sent on every request. It identifies the tool and nothing else.
+const UserAgent = "transmog"
+
+// maxSmallBody caps responses we parse (IP echoes, Plex identity). Anything
+// larger is not the endpoint we think it is, e.g. a captive portal page.
+const maxSmallBody = 4 << 10
+
+// errBodyTooLarge means a response exceeded maxSmallBody.
+var errBodyTooLarge = errors.New("response body too large")
+
+// NewHTTPClient returns a client for measuring our own network path.
+//
+//   - network pins the address family: "tcp4", "tcp6" or "tcp".
+//   - Proxy is nil: HTTPS_PROXY in the environment must never change which
+//     path we measure (a proxy would make us report the proxy's egress).
+//   - Redirects are not followed: a redirect means we are not talking to the
+//     endpoint we meant to (captive portals redirect everything).
+//   - TLS verification uses the system roots and is never disabled.
+func NewHTTPClient(network string, timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: timeout}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		},
+		TLSHandshakeTimeout: timeout,
+		DisableKeepAlives:   true,
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// getSmall performs a GET and returns the body if the status is 200 and the
+// body fits in maxSmallBody.
+func getSmall(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", UserAgent)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSmallBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxSmallBody {
+		return nil, errBodyTooLarge
+	}
+	return body, nil
+}

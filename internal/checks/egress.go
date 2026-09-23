@@ -1,0 +1,204 @@
+package checks
+
+// Egress checks: where does our traffic appear to come from on the internet?
+//
+// A pass proves: at least two independent operators saw the same public IPv4
+// address, and it matches the expected profile (home = the configured home
+// IP, meaning traffic exits through homepi).
+//
+// A pass does NOT prove: that every protocol takes the same path (only HTTPS
+// over TCP is measured; UDP/QUIC follow the same route at the Beryl because
+// the exit node carries all IP traffic), or that the exit node state matches
+// the hardware switch (the expected profile comes from config or --expect,
+// and the result says which).
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/netip"
+
+	"github.com/zach-karlovich/transmog/internal/config"
+)
+
+// ExpectedProfile is the egress expectation plus where it came from, so the
+// report never implies we observed the switch position.
+type ExpectedProfile struct {
+	Profile config.Profile
+	Source  string // "config", "flag" or "unset"
+}
+
+func (e ExpectedProfile) String() string {
+	if e.Profile == config.ProfileUnset {
+		return "unset"
+	}
+	return fmt.Sprintf("%s (from %s)", e.Profile, e.Source)
+}
+
+// EgressV4 checks the public IPv4 address against the expected profile.
+type EgressV4 struct {
+	Client    *http.Client // must dial tcp4
+	Observers []config.Observer
+	Expect    ExpectedProfile
+	Home      netip.Addr // zero when home_ip is not configured
+}
+
+func (EgressV4) Info() Info {
+	return Info{ID: "egress-ipv4", Category: "egress", Scope: ScopeBoth}
+}
+
+func (c EgressV4) Run(ctx context.Context) Outcome {
+	obs := observe(ctx, c.Client, c.Observers, false)
+	out := judgeEgressV4(agree(obs), c.Expect.Profile, c.Home)
+	out.Detail = joinDetail(out.Detail, "observers: "+describeObservations(obs))
+	return out
+}
+
+// judgeEgressV4 turns a consensus into a verdict. It is pure so every branch
+// is covered by table tests.
+func judgeEgressV4(cons consensus, profile config.Profile, home netip.Addr) Outcome {
+	expected := expectedV4(profile, home)
+	if !cons.ok {
+		return Outcome{Status: Warn, Value: "undetermined", Expected: expected,
+			Detail: "egress undetermined: " + cons.reason}
+	}
+
+	ip := cons.addr.String()
+	switch profile {
+	case config.ProfileHome:
+		switch {
+		case !home.IsValid():
+			return Outcome{Status: Warn, Value: ip, Expected: expected,
+				Detail: "expected home egress but home_ip is not configured, so it cannot be verified"}
+		case cons.addr == home:
+			return Outcome{Status: Pass, Value: ip, Expected: expected,
+				Detail: "traffic exits through home (homepi)"}
+		default:
+			return Outcome{Status: Fail, Value: ip, Expected: expected,
+				Detail: "traffic is NOT exiting through home: exit node off, down, or bypassed"}
+		}
+
+	case config.ProfileDirect:
+		if home.IsValid() && cons.addr == home {
+			return Outcome{Status: Warn, Value: ip, Expected: expected,
+				Detail: "egress is the home IP but direct was expected: the exit node appears to be ON"}
+		}
+		return Outcome{Status: Warn, Value: ip, Expected: expected,
+			Detail: "direct egress: traffic is not tunneled; the local network and its ISP see destinations"}
+
+	default:
+		return Outcome{Status: Warn, Value: ip, Expected: expected,
+			Detail: "no expected profile: set expected_egress in config or pass --expect home|direct"}
+	}
+}
+
+func expectedV4(profile config.Profile, home netip.Addr) string {
+	switch {
+	case profile == config.ProfileHome && home.IsValid():
+		return "home " + home.String()
+	case profile == config.ProfileHome:
+		return "home (home_ip unset)"
+	case profile == config.ProfileDirect:
+		return "direct (any public IP)"
+	}
+	return "unset"
+}
+
+// v6RouteProbe is a public IPv6 address used only for a routing-table lookup
+// (see platform.SourceAddr). No packet is ever sent to it.
+var v6RouteProbe = netip.MustParseAddr("2606:4700:4700::1111")
+
+// EgressV6 checks for public IPv6 egress, the classic tunnel bypass: a tunnel
+// that only carries IPv4 while the network hands out working IPv6.
+//
+// A pass proves: either there is no IPv6 route at all (decided from the local
+// routing table, not from observers, so a filtered AAAA lookup or a dead
+// observer cannot fake it), or IPv6 egress matches home_ipv6_prefix, or IPv6
+// is routed into the tailnet (Tailscale source address) and the exit node
+// drops it, so it cannot reach the local network.
+type EgressV6 struct {
+	Client     *http.Client // must dial tcp6
+	Observers  []config.Observer
+	Expect     ExpectedProfile
+	HomePrefix netip.Prefix // zero when home_ipv6_prefix is not configured
+	// SourceAddr returns the local source address for a destination, or an
+	// error when there is no route. platform.SourceAddr in production.
+	SourceAddr func(netip.Addr) (netip.Addr, error)
+}
+
+func (EgressV6) Info() Info {
+	return Info{ID: "egress-ipv6", Category: "egress", Scope: ScopeBoth}
+}
+
+func (c EgressV6) Run(ctx context.Context) Outcome {
+	src, err := c.SourceAddr(v6RouteProbe)
+	if err != nil {
+		return Outcome{Status: Pass, Value: "no IPv6 route", Expected: expectedV6(c.Expect.Profile, c.HomePrefix),
+			Detail: "the routing table has no IPv6 route to the internet, so nothing can leak over IPv6"}
+	}
+	obs := observe(ctx, c.Client, c.Observers, true)
+	cons := agree(obs)
+	if !cons.ok && config.TailnetV6.Contains(src) && len(tally(obs)) == 0 {
+		// IPv6 is routed into the tailnet (source is a Tailscale address) and
+		// nothing answered: the exit node has no IPv6 and drops it. Traffic
+		// cannot reach the local network's IPv6 by this route.
+		return Outcome{Status: Pass, Value: "dropped by tunnel", Expected: expectedV6(c.Expect.Profile, c.HomePrefix),
+			Detail: fmt.Sprintf("IPv6 is routed into the tailnet (source %s) and no observer was reachable: the tunnel "+
+				"carries IPv6 and the exit node drops it, so it cannot leak; observers: %s", src, describeObservations(obs))}
+	}
+	out := judgeEgressV6(cons, c.Expect.Profile, c.HomePrefix)
+	out.Detail = joinDetail(out.Detail, fmt.Sprintf("local IPv6 source %s; observers: %s", src, describeObservations(obs)))
+	return out
+}
+
+// judgeEgressV6 is only called when an IPv6 route exists.
+func judgeEgressV6(cons consensus, profile config.Profile, homePrefix netip.Prefix) Outcome {
+	expected := expectedV6(profile, homePrefix)
+	if !cons.ok {
+		return Outcome{Status: Warn, Value: "undetermined", Expected: expected,
+			Detail: "an IPv6 route exists but IPv6 egress could not be confirmed (" + cons.reason + "); a leak cannot be ruled out"}
+	}
+
+	ip := cons.addr.String()
+	switch profile {
+	case config.ProfileHome:
+		if homePrefix.IsValid() && homePrefix.Contains(cons.addr) {
+			return Outcome{Status: Pass, Value: ip, Expected: expected, Detail: "IPv6 exits through home"}
+		}
+		return Outcome{Status: Fail, Value: ip, Expected: expected,
+			Detail: "public IPv6 is bypassing the tunnel: IPv6 traffic does not exit through home"}
+	case config.ProfileDirect:
+		return Outcome{Status: Warn, Value: ip, Expected: expected,
+			Detail: "direct IPv6 egress: traffic is not tunneled"}
+	default:
+		return Outcome{Status: Warn, Value: ip, Expected: expected,
+			Detail: "public IPv6 present and no expected profile set"}
+	}
+}
+
+func expectedV6(profile config.Profile, homePrefix netip.Prefix) string {
+	switch {
+	case profile == config.ProfileHome && homePrefix.IsValid():
+		return "none, or inside " + homePrefix.String()
+	case profile == config.ProfileHome:
+		return "none (home_ipv6_prefix unset)"
+	case profile == config.ProfileDirect:
+		return "any"
+	}
+	return "unset"
+}
+
+// joinDetail joins non-empty detail fragments with "; ".
+func joinDetail(parts ...string) string {
+	out := ""
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		if out != "" {
+			out += "; "
+		}
+		out += p
+	}
+	return out
+}

@@ -3,3 +3,11 @@
 config.local.json
 *.pcap
 .DS_Store
+runs/
+
+# Local agent working files and the site-specific state log
+AGENT.md
+AGENTS.md
+BRAIN.md
+HEART.md
+STATE.md
