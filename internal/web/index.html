@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>transmog</title>
+<link rel="stylesheet" href="{{CSS}}">
+<script src="{{JS}}" defer></script>
+</head>
+<body>
+<main>
+  <header class="masthead">
+    <span class="name">transmog</span>
+    <span id="meta" class="meta"></span>
+  </header>
+
+  <section class="verdict" aria-live="polite">
+    <h1 id="verdict-title">&nbsp;</h1>
+    <p id="verdict-sentence" class="sentence"></p>
+    <p id="verdict-when" class="when"></p>
+  </section>
+
+  <section class="controls">
+    <button id="run" type="button">Run checks</button>
+    <button id="speed" type="button" title="Moves about 50 to 150 MB of data">Speed test</button>
+    <span id="status" class="status" aria-live="polite"></span>
+  </section>
+
+  <p id="viewing" class="viewing" hidden></p>
+
+  <section id="checks" class="checks" aria-label="Checks"></section>
+
+  <section id="perf" class="perf" hidden>
+    <h2>Speed</h2>
+    <div id="perf-rows"></div>
+  </section>
+
+  <footer id="footer" class="footer"></footer>
+</main>
+<script id="boot" type="application/json">{{BOOT}}</script>
+</body>
+</html>

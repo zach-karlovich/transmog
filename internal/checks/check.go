@@ -65,6 +65,9 @@ type Outcome struct {
 	Value    string // what was observed
 	Expected string // what a pass requires
 	Detail   string // evidence, reasons and known limitations
+	// Metrics are optional measurements (for example "down_mbps") for
+	// charting history. Value stays the human-readable form.
+	Metrics map[string]float64
 }
 
 // Check is implemented by every check.
@@ -87,6 +90,8 @@ type Result struct {
 	Expected   string `json:"expected"`
 	Detail     string `json:"detail"`
 	DurationMS int64  `json:"duration_ms"`
+	// Metrics is an optional addition to the CLAUDE.md contract.
+	Metrics map[string]float64 `json:"metrics,omitempty"`
 }
 
 // skipped is a small helper for the common "cannot run" outcome.

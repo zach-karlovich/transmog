@@ -138,7 +138,19 @@ func gradeSpeed(r speedResult, min4K, min1080p float64, expected string) Outcome
 		grade += fmt.Sprintf("; latency rises %v under load (bufferbloat): expect stutter while other traffic runs",
 			bloat.Round(time.Millisecond))
 	}
-	return Outcome{Status: status, Value: value, Expected: expected, Detail: grade}
+	return Outcome{Status: status, Value: value, Expected: expected, Detail: grade, Metrics: r.metrics()}
+}
+
+// metrics exposes the measurements as numbers so history can be charted
+// without parsing Value.
+func (r speedResult) metrics() map[string]float64 {
+	ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+	return map[string]float64{
+		"down_mbps": r.downMbps,
+		"up_mbps":   r.upMbps,
+		"idle_ms":   ms(r.idle),
+		"loaded_ms": ms(max(r.loaded, r.idle)),
+	}
 }
 
 // download repeats GETs until the time box ends and returns Mbps. Timing

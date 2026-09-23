@@ -1,8 +1,9 @@
 // Command transmog validates the privacy and security posture of the travel
 // router setup. See CLAUDE.md for the full picture.
 //
-//	transmog run [flags]   run checks once, print a table, write JSON
-//	transmog version       print the version
+//	transmog run [flags]    run checks once, print a table, write JSON
+//	transmog serve [flags]  run on a schedule and serve a status page
+//	transmog version        print the version
 package main
 
 import (
@@ -52,8 +53,7 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 	case "run":
 		return run(args[1:], stdout, stderr)
 	case "serve":
-		fmt.Fprintln(stderr, "serve is not implemented in v0")
-		return exitUsage
+		return serveMain(args[1:], stderr)
 	case "version", "-version", "--version":
 		fmt.Fprintln(stdout, version)
 		return exitOK
@@ -65,6 +65,7 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: transmog run [--config file] [--expect home|direct] [--scope client|router] [--speed] [-v] [--out dir]")
+	fmt.Fprintln(w, "       transmog serve [--config file] [--listen addr:port]... [--interval 15m] [--keep 96] [--out dir]")
 	fmt.Fprintln(w, "       transmog version")
 }
 

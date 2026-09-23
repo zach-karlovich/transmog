@@ -10,7 +10,9 @@ GOFLAGS_BUILD := -trimpath -mod=readonly
 LDFLAGS       := -s -w -X main.version=$(VERSION)
 GOBUILD       := CGO_ENABLED=0 go build $(GOFLAGS_BUILD) -ldflags "$(LDFLAGS)"
 
-.PHONY: build build-linux-amd64 build-beryl test vet clean
+BERYL ?= root@192.168.8.1
+
+.PHONY: build build-linux-amd64 build-beryl deploy-beryl demo test vet clean
 
 build:
 	$(GOBUILD) -o bin/$(BINARY) $(PKG)
@@ -21,6 +23,14 @@ build-linux-amd64:
 # GL.iNet Beryl AX (GL-MT3000): linux/arm64.
 build-beryl:
 	GOOS=linux GOARCH=arm64 $(GOBUILD) -o dist/$(BINARY)-linux-arm64 $(PKG)
+
+# Install or update on the Beryl: binary, config, procd service, WAN hotplug.
+deploy-beryl: build-beryl
+	BERYL=$(BERYL) sh deploy/install.sh
+
+# Serve the status page from this machine on http://127.0.0.1:8088/.
+demo: build
+	./bin/$(BINARY) serve
 
 vet:
 	go vet ./...

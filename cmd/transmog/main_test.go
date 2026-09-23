@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
 func TestExpectedProfilePrecedence(t *testing.T) {
@@ -38,6 +40,37 @@ func TestExpectedProfilePrecedence(t *testing.T) {
 	}
 }
 
+func TestLiveProfile(t *testing.T) {
+	cfg := checks.ExpectedProfile{Profile: config.ProfileHome, Source: "config"}
+	flag := checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "flag"}
+	homepi := []netip.Addr{netip.MustParseAddr("100.64.0.20")}
+	tests := []struct {
+		name   string
+		base   checks.ExpectedProfile
+		st     platform.TailscaleStatus
+		err    error
+		want   config.Profile
+		source string
+	}{
+		{"exit node in use", cfg, platform.TailscaleStatus{BackendState: "Running", ExitNode: homepi},
+			nil, config.ProfileHome, "tailscale exit node 100.64.0.20"},
+		{"no exit node", cfg, platform.TailscaleStatus{BackendState: "Running"},
+			nil, config.ProfileDirect, "tailscale, no exit node"},
+		{"tailscale stopped keeps config", cfg, platform.TailscaleStatus{BackendState: "Stopped"},
+			nil, config.ProfileHome, "config (tailscale stopped)"},
+		{"unreadable keeps config", cfg, platform.TailscaleStatus{},
+			errors.New("no socket"), config.ProfileHome, "config (tailscale unreadable)"},
+		{"flag wins", flag, platform.TailscaleStatus{BackendState: "Running", ExitNode: homepi},
+			nil, config.ProfileDirect, "flag"},
+	}
+	for _, tt := range tests {
+		got := liveProfile(tt.base, tt.st, tt.err)
+		if got.Profile != tt.want || got.Source != tt.source {
+			t.Errorf("%s: got %+v", tt.name, got)
+		}
+	}
+}
+
 func TestDetectScopeOverride(t *testing.T) {
 	if s, err := detectScope("router"); err != nil || s != checks.ScopeRouter {
 		t.Fatalf("got %v %v", s, err)
@@ -52,8 +85,13 @@ func TestDispatchExitCodes(t *testing.T) {
 	if code := dispatch(nil, &out, &errOut); code != exitUsage {
 		t.Errorf("no args: %d", code)
 	}
-	if code := dispatch([]string{"serve"}, &out, &errOut); code != exitUsage {
-		t.Errorf("serve in v0: %d", code)
+	if code := dispatch([]string{"serve", "--listen", "0.0.0.0:8088"}, &out, &errOut); code != exitUsage ||
+		!strings.Contains(errOut.String(), "every interface") {
+		t.Errorf("serve on a wildcard: %d %q", code, errOut.String())
+	}
+	errOut.Reset()
+	if code := dispatch([]string{"serve", "--listen", "8.8.8.8:8088"}, &out, &errOut); code != exitUsage {
+		t.Errorf("serve on a public address: %d", code)
 	}
 	if code := dispatch([]string{"version"}, &out, &errOut); code != exitOK || !strings.Contains(out.String(), version) {
 		t.Errorf("version: %d %q", code, out.String())

@@ -1,0 +1,32 @@
+#!/bin/sh /etc/rc.common
+# transmog: privacy and security checks for the travel router, with a status
+# page on the LAN (192.168.8.1:8088) and the tailnet. Never bound to the WAN.
+#
+#   /etc/init.d/transmog start|stop|restart|enable|disable
+#   /etc/init.d/transmog kick     run the checks now (the WAN hotplug uses this)
+
+START=99
+STOP=10
+USE_PROCD=1
+
+EXTRA_COMMANDS="kick"
+EXTRA_HELP="	kick	Run the checks now"
+
+PROG=/usr/bin/transmog
+CONF=/etc/transmog/config.json
+
+start_service() {
+	procd_open_instance
+	procd_set_param command "$PROG" serve --config "$CONF"
+	# Restart after a crash, but give up if it crashes 5 times within an hour.
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+# SIGUSR1 asks the running service for an immediate run. procd delivers it
+# only to this service's own process.
+kick() {
+	procd_send_signal transmog '*' USR1
+}

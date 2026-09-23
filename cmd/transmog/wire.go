@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
@@ -137,6 +138,45 @@ func aclTargets(cfg *config.Config) []netip.AddrPort {
 	return append(out, cfg.ACLBlocked...)
 }
 
+// liveProfile replaces a config expectation with what tailscaled says, on
+// the router where the real state is readable: an exit node in use means
+// traffic should exit at home, none means direct. A flag always wins, and
+// when tailscaled cannot be read the config value stands, labeled as such.
+// With Tailscale down but home expected, egress then fails, which is the
+// alarm we want.
+func liveProfile(base checks.ExpectedProfile, st platform.TailscaleStatus, err error) checks.ExpectedProfile {
+	if base.Source == "flag" {
+		return base
+	}
+	switch {
+	case err != nil:
+		base.Source += " (tailscale unreadable)"
+	case !st.Running():
+		base.Source += " (tailscale " + strings.ToLower(orUnknown(st.BackendState)) + ")"
+	case len(st.ExitNode) > 0:
+		return checks.ExpectedProfile{Profile: config.ProfileHome, Source: "tailscale exit node " + st.ExitNode[0].String()}
+	default:
+		return checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "tailscale, no exit node"}
+	}
+	return base
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
+}
+
+// resolveExpectation reads the exit node state when running on the router.
+func resolveExpectation(ctx context.Context, base checks.ExpectedProfile, scope checks.Scope) checks.ExpectedProfile {
+	if scope != checks.ScopeRouter {
+		return base
+	}
+	st, err := platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
+	return liveProfile(base, st, err)
+}
+
 // pipeline runs one complete set of checks. `transmog run` and
 // `transmog serve` share it, so both produce identical reports.
 type pipeline struct {
@@ -154,6 +194,7 @@ type runHooks struct {
 // run executes the checks (and the speed test when asked) under the usual
 // deadlines. ctx cancels the whole run early, for example on shutdown.
 func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed bool, h runHooks) checks.Report {
+	expect = resolveExpectation(ctx, expect, p.scope)
 	report := checks.Report{
 		Tool: "transmog", Version: version, StartedAt: time.Now().UTC(), Scope: p.scope,
 		ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
@@ -164,6 +205,14 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 
 	network := snapshotNetwork(p.cfg, p.scope)
 	list := buildChecks(p.cfg, expect, network)
+	if done := h.checkDone; done != nil && network.OffBeryl() {
+		// Live progress shows results already qualified, so a page never
+		// flashes a failure that the final report turns into a warning.
+		h.checkDone = func(r checks.Result) {
+			checks.QualifyResult(&r)
+			done(r)
+		}
+	}
 	if speed {
 		list = append(list, speedCheck(p.cfg, h.speed))
 	}

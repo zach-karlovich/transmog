@@ -46,7 +46,7 @@ func RunAll(ctx context.Context, here Scope, list []Check, onDone func(Result)) 
 		go func(i int, c Check, r Result) {
 			began := time.Now()
 			o := c.Run(ctx)
-			r.Status, r.Value, r.Expected, r.Detail = o.Status, o.Value, o.Expected, o.Detail
+			r.Status, r.Value, r.Expected, r.Detail, r.Metrics = o.Status, o.Value, o.Expected, o.Detail, o.Metrics
 			r.DurationMS = time.Since(began).Milliseconds()
 			out <- finished{i, r}
 		}(i, c, results[i])

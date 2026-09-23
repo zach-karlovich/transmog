@@ -1,0 +1,169 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/zach-karlovich/transmog/internal/checks"
+	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/platform"
+	"github.com/zach-karlovich/transmog/internal/serve"
+	"github.com/zach-karlovich/transmog/internal/web"
+)
+
+// servePort is where the page lives, on every bound address.
+const servePort = 8088
+
+// listenFlags collects repeated --listen values.
+type listenFlags []netip.AddrPort
+
+func (l *listenFlags) String() string { return fmt.Sprint(*l) }
+
+func (l *listenFlags) Set(s string) error {
+	ap, err := netip.ParseAddrPort(s)
+	if err != nil {
+		return fmt.Errorf("want ip:port, got %q", s)
+	}
+	*l = append(*l, ap)
+	return nil
+}
+
+func serveMain(args []string, stderr io.Writer) int {
+	var (
+		configPath, expectFlag, scopeFlag, outFlag string
+		interval                                   time.Duration
+		keep                                       int
+		listen                                     listenFlags
+	)
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&configPath, "config", "config.local.json", "path to the config file")
+	fs.StringVar(&expectFlag, "expect", "", "expected egress, overrides config and tailscale: home or direct")
+	fs.StringVar(&scopeFlag, "scope", "", "override scope detection: client or router")
+	fs.StringVar(&outFlag, "out", "", "directory for reports (default: runs/, or /tmp/transmog on the router)")
+	fs.DurationVar(&interval, "interval", 15*time.Minute, "time between scheduled runs")
+	fs.IntVar(&keep, "keep", 96, "number of runs to keep")
+	fs.Var(&listen, "listen", "address to serve on, repeatable (default: the Beryl's LAN and tailnet IPs on the router, 127.0.0.1 elsewhere)")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	for _, ap := range listen {
+		if err := serve.ValidListenAddr(ap); err != nil {
+			fmt.Fprintln(stderr, "--listen:", err)
+			return exitUsage
+		}
+	}
+	if interval < time.Minute {
+		fmt.Fprintln(stderr, "--interval: at least 1m")
+		return exitUsage
+	}
+
+	cfg, found, warnings, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "config error:\n%v\n", err)
+		return exitUsage
+	}
+	logger := log.New(stderr, "", log.LstdFlags)
+	log.SetOutput(stderr)
+	for _, w := range warnings {
+		logger.Println("warning:", w)
+	}
+	if !found {
+		logger.Printf("note: %s not found; using defaults, site-specific checks will skip", configPath)
+	}
+	expect, err := expectedProfile(cfg, expectFlag)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	scope, err := detectScope(scopeFlag)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+
+	store, err := serve.OpenStore(outDir(outFlag, scope), keep)
+	if err != nil {
+		fmt.Fprintln(stderr, "reports:", err)
+		return exitUsage
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	hub := serve.NewHub()
+	p := pipeline{cfg: cfg, scope: scope}
+	runner := serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
+		return p.run(ctx, expect, speed, runHooks{started: h.Started, checkDone: h.CheckDone, speed: h.Speed})
+	}, store, hub)
+
+	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{Version: version, Scope: scope, Interval: interval})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	hosts := serve.NewHostSet()
+	srv := &http.Server{
+		Handler:           serve.Guard(hosts, handler),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second, // the event stream lifts it for itself
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          logger,
+	}
+	listeners := &serve.Listeners{Server: srv, Hosts: hosts, Port: servePort}
+
+	fixed := []netip.AddrPort(listen)
+	if len(fixed) == 0 {
+		if scope == checks.ScopeRouter {
+			fixed = []netip.AddrPort{netip.AddrPortFrom(cfg.RouterAddr, servePort)}
+			listeners.Discover = discoverTailnet
+		} else {
+			fixed = []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), servePort)}
+		}
+	}
+
+	logger.Printf("transmog %s serving (%s scope, every %s, keeping %d runs)", version, scope, interval, keep)
+	go runner.Loop(ctx, interval, kickSignal(ctx))
+	listeners.Run(ctx, fixed)
+	runner.Wait()
+	return exitOK
+}
+
+// discoverTailnet finds the router's own tailnet addresses and names, from
+// tailscaled when it answers, else from interface addresses. It only ever
+// returns tailnet addresses, so the server can never bind the WAN.
+func discoverTailnet() ([]netip.Addr, []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var addrs []netip.Addr
+	var names []string
+	if st, err := platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket); err == nil && st.Running() {
+		addrs = st.Addrs
+		if st.DNSName != "" {
+			names = append(names, st.DNSName, strings.SplitN(st.DNSName, ".", 2)[0])
+		}
+	} else if locals, err := platform.LocalAddrs(); err == nil {
+		for _, l := range locals {
+			addrs = append(addrs, l.Addr)
+		}
+	}
+	var out []netip.Addr
+	for _, a := range addrs {
+		if config.IsTailnet(a) && a.Is4() {
+			out = append(out, a)
+		}
+	}
+	return out, names
+}

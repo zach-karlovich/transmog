@@ -1,0 +1,300 @@
+package serve
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zach-karlovich/transmog/internal/checks"
+	"github.com/zach-karlovich/transmog/internal/config"
+)
+
+// Site describes what the page shows about this instance.
+type Site struct {
+	Version  string
+	Scope    checks.Scope
+	Interval time.Duration
+}
+
+// asset is one embedded static file, prepared once at startup.
+type asset struct {
+	body, gz []byte
+	ctype    string
+	url      string // content-addressed, e.g. /app.3f2a9c1b.js
+}
+
+// Handler serves the page and the API.
+type Handler struct {
+	runner *Runner
+	store  *Store
+	hub    *Hub
+	site   Site
+	index  string
+	assets map[string]*asset // by content-addressed URL
+	byName map[string]*asset // by file name, for the index template
+	mux    *http.ServeMux
+}
+
+// keepAlive is how often an idle event stream sends a comment, so proxies
+// and phones do not decide the connection is dead.
+const keepAlive = 25 * time.Second
+
+// NewHandler prepares the embedded web files (index.html plus assets) and
+// the routes. Assets get content-hashed URLs and are cached forever; the
+// index is never cached, so a new binary shows up on the next reload.
+func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*Handler, error) {
+	h := &Handler{runner: runner, store: store, hub: hub, site: site,
+		assets: map[string]*asset{}, byName: map[string]*asset{}, mux: http.NewServeMux()}
+
+	index, err := fs.ReadFile(web, "index.html")
+	if err != nil {
+		return nil, fmt.Errorf("web: %w", err)
+	}
+	h.index = string(index)
+	for _, name := range []string{"app.js", "app.css"} {
+		body, err := fs.ReadFile(web, name)
+		if err != nil {
+			return nil, fmt.Errorf("web: %w", err)
+		}
+		sum := sha256.Sum256(body)
+		ext := path.Ext(name)
+		a := &asset{body: body, gz: gzipBytes(body), ctype: mime.TypeByExtension(ext),
+			url: "/" + strings.TrimSuffix(name, ext) + "." + hex.EncodeToString(sum[:4]) + ext}
+		h.assets[a.url] = a
+		h.byName[name] = a
+	}
+
+	h.mux.HandleFunc("GET /{$}", h.serveIndex)
+	h.mux.HandleFunc("GET /{asset}", h.serveAsset)
+	h.mux.HandleFunc("GET /api/state", h.serveState)
+	h.mux.HandleFunc("GET /api/runs", h.serveHistory)
+	h.mux.HandleFunc("GET /api/runs/{id}", h.serveRun)
+	h.mux.HandleFunc("POST /api/run", h.startRun)
+	h.mux.HandleFunc("GET /api/events", h.serveEvents)
+	return h, nil
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
+
+// boot is inlined into the page so the first paint already has data.
+type boot struct {
+	Version   string         `json:"version"`
+	Scope     checks.Scope   `json:"scope"`
+	IntervalS int            `json:"interval_s"`
+	Latest    *checks.Report `json:"latest"`
+	History   []Summary      `json:"history"`
+	State     Progress       `json:"state"`
+	Viewer    Viewer         `json:"viewer"`
+}
+
+// Viewer is the browser's address as this server sees it, so the page can
+// say whether it is being read from the Beryl's LAN or over the tailnet.
+type Viewer struct {
+	Addr string `json:"addr"`
+	Via  string `json:"via"` // "this machine", "LAN", "tailnet" or "other"
+}
+
+func viewerOf(r *http.Request) Viewer {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	v := Viewer{Addr: host, Via: "other"}
+	if a, err := netip.ParseAddr(host); err == nil {
+		a = a.Unmap()
+		switch {
+		case a.IsLoopback():
+			v.Via = "this machine"
+		case config.IsTailnet(a):
+			v.Via = "tailnet"
+		case a.IsPrivate():
+			v.Via = "LAN"
+		}
+	}
+	return v
+}
+
+func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
+	b := boot{
+		Version: h.site.Version, Scope: h.site.Scope, IntervalS: int(h.site.Interval.Seconds()),
+		History: h.store.History(), State: h.runner.State(), Viewer: viewerOf(r),
+	}
+	if latest, ok := h.store.Latest(); ok {
+		b.Latest = &latest
+	}
+	// json.Marshal escapes <, > and &, so the data cannot close the script
+	// element it is placed in.
+	data, err := json.Marshal(b)
+	if err != nil {
+		http.Error(w, "encode page data", http.StatusInternalServerError)
+		return
+	}
+	page := strings.NewReplacer(
+		"{{CSS}}", h.byName["app.css"].url,
+		"{{JS}}", h.byName["app.js"].url,
+		"{{BOOT}}", string(data),
+	).Replace(h.index)
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	writeMaybeGzip(w, r, []byte(page), nil)
+}
+
+func (h *Handler) serveAsset(w http.ResponseWriter, r *http.Request) {
+	a, ok := h.assets["/"+r.PathValue("asset")]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", a.ctype)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	writeMaybeGzip(w, r, a.body, a.gz)
+}
+
+func (h *Handler) serveState(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, h.runner.State())
+}
+
+func (h *Handler) serveHistory(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, h.store.History())
+}
+
+func (h *Handler) serveRun(w http.ResponseWriter, r *http.Request) {
+	report, ok := h.store.Get(r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, apiError{"no such run"})
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+type apiError struct {
+	Error string `json:"error"`
+}
+
+func (h *Handler) startRun(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Speed bool `json:"speed"`
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1024))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{"read body"})
+		return
+	}
+	if len(bytes.TrimSpace(body)) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, apiError{"body must be JSON like {\"speed\": false}"})
+			return
+		}
+	}
+
+	err = h.runner.Trigger("button", req.Speed)
+	var cool CooldownError
+	switch {
+	case errors.As(err, &cool):
+		w.Header().Set("Retry-After", strconv.Itoa(int(cool.Retry.Seconds()+0.5)))
+		writeJSON(w, http.StatusTooManyRequests, apiError{err.Error()})
+	case errors.Is(err, ErrBusy):
+		writeJSON(w, http.StatusConflict, apiError{"checks are running; start the speed test when they finish"})
+	case err != nil:
+		writeJSON(w, http.StatusInternalServerError, apiError{err.Error()})
+	default:
+		writeJSON(w, http.StatusAccepted, h.runner.State())
+	}
+}
+
+// serveEvents streams run progress. Each connection starts with a "state"
+// event so a page that connects mid-run (or reconnects after a drop) is
+// immediately correct.
+func (h *Handler) serveEvents(w http.ResponseWriter, r *http.Request) {
+	events, cancel, ok := h.hub.Subscribe()
+	if !ok {
+		http.Error(w, "too many open pages", http.StatusServiceUnavailable)
+		return
+	}
+	defer cancel()
+
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{}) // the server's WriteTimeout would cut the stream
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	send := func(ev Event) bool {
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Name, ev.Data); err != nil {
+			return false
+		}
+		return rc.Flush() == nil
+	}
+	state, _ := json.Marshal(h.runner.State())
+	if !send(Event{Name: "state", Data: state}) {
+		return
+	}
+
+	tick := time.NewTicker(keepAlive)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev, open := <-events:
+			if !open {
+				return // dropped for falling behind; EventSource reconnects
+			}
+			if !send(ev) {
+				return
+			}
+		case <-tick.C:
+			if _, err := io.WriteString(w, ": keep-alive\n\n"); err != nil || rc.Flush() != nil {
+				return
+			}
+		}
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeMaybeGzip sends gz (or compresses body) when the client accepts it.
+// Everything here is small text, so compression is cheap and helps most
+// over a slow tailnet path.
+func writeMaybeGzip(w http.ResponseWriter, r *http.Request, body, gz []byte) {
+	w.Header().Add("Vary", "Accept-Encoding")
+	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		_, _ = w.Write(body)
+		return
+	}
+	if gz == nil {
+		gz = gzipBytes(body)
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	_, _ = w.Write(gz)
+}
+
+func gzipBytes(b []byte) []byte {
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	_, _ = zw.Write(b)
+	_ = zw.Close()
+	return buf.Bytes()
+}

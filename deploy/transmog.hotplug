@@ -1,0 +1,17 @@
+#!/bin/sh
+# Installed as /etc/hotplug.d/iface/99-transmog.
+# When an uplink comes up (hotel ethernet, Wi-Fi repeater, phone tethering),
+# run the checks right away instead of waiting for the next scheduled run.
+
+[ "$ACTION" = "ifup" ] || exit 0
+
+case "$INTERFACE" in
+	wan|wwan|tethering|modem_*) ;;
+	*) exit 0 ;;
+esac
+
+[ -x /etc/init.d/transmog ] || exit 0
+/etc/init.d/transmog enabled || exit 0
+
+# Give routes and Tailscale a moment to settle, without holding up hotplug.
+( sleep 10; /etc/init.d/transmog kick ) >/dev/null 2>&1 &

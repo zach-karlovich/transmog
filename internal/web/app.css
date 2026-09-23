@@ -1,0 +1,218 @@
+/* transmog. Ink on paper: color only where something needs attention. */
+
+:root {
+  --paper: #fffff8;
+  --ink: #111111;
+  --muted: #6b6b66;
+  --faint: #a8a8a0;
+  --rule: #e4e4dc;
+  --tick: #cfcfc6;
+  --warn: #a8660b;
+  --fail: #b3261e;
+  --focus: #1f5fbf;
+  --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #151513;
+    --ink: #e9e7e0;
+    --muted: #9b9a93;
+    --faint: #66655f;
+    --rule: #2c2c28;
+    --tick: #45443f;
+    --warn: #e0a63f;
+    --fail: #f0736a;
+    --focus: #7fb0ff;
+  }
+}
+
+:root[data-theme="dark"] {
+  --paper: #151513;
+  --ink: #e9e7e0;
+  --muted: #9b9a93;
+  --faint: #66655f;
+  --rule: #2c2c28;
+  --tick: #45443f;
+  --warn: #e0a63f;
+  --fail: #f0736a;
+  --focus: #7fb0ff;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 17px/1.45 var(--serif);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+main {
+  max-width: 58rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.5rem 4rem;
+}
+
+/* Masthead: one quiet line. */
+.masthead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 0.85rem;
+  letter-spacing: 0.04em;
+}
+.masthead .name { font-variant: small-caps; letter-spacing: 0.08em; font-size: 1rem; color: var(--ink); }
+
+/* Verdict: the one thing to read. */
+.verdict { margin: 2.2rem 0 1.4rem; }
+.verdict h1 {
+  font-weight: 400;
+  font-size: 2.6rem;
+  line-height: 1.1;
+  margin: 0 0 0.5rem;
+}
+.verdict h1.warn { color: var(--warn); }
+.verdict h1.fail { color: var(--fail); }
+.sentence { font-size: 1.2rem; margin: 0 0 0.3rem; max-width: 40em; }
+.when { color: var(--muted); margin: 0; font-size: 0.9rem; }
+
+/* Controls: text-weight buttons, no chrome. */
+.controls {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem 1.2rem;
+  flex-wrap: wrap;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+button {
+  font: inherit;
+  font-size: 0.95rem;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  padding: 0.25rem 0.9rem;
+  cursor: pointer;
+  min-height: 2.2rem;
+}
+button:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+button:disabled { color: var(--faint); border-color: var(--faint); cursor: default; }
+button:focus-visible, .tick-hit:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.status { color: var(--muted); font-size: 0.9rem; }
+.status.error { color: var(--fail); }
+
+.viewing { margin: 0.9rem 0 0; font-size: 0.9rem; color: var(--muted); }
+.viewing a { color: inherit; }
+
+/* Checks: a table in all but name. Columns align across sections so the
+   history strips line up in time (small multiples). */
+.checks { margin-top: 0.4rem; }
+.group { margin-top: 1.6rem; }
+.group h2, .perf h2 {
+  font-weight: 400;
+  font-variant: small-caps;
+  letter-spacing: 0.08em;
+  font-size: 0.95rem;
+  color: var(--muted);
+  margin: 0 0 0.2rem;
+}
+.axis {
+  display: grid;
+  grid-template-columns: 1.2rem 9.5rem minmax(0, 1fr) 288px;
+  column-gap: 0.8rem;
+  color: var(--faint);
+  font-size: 0.75rem;
+}
+.axis span:last-child { display: flex; justify-content: space-between; }
+
+.row {
+  display: grid;
+  grid-template-columns: 1.2rem 9.5rem minmax(0, 1fr) 288px;
+  column-gap: 0.8rem;
+  align-items: baseline;
+  padding: 0.28rem 0;
+  border-top: 1px solid var(--rule);
+}
+.row .mark { text-align: center; color: var(--faint); }
+.row.pass .mark { color: var(--muted); }
+.row.warn .mark { color: var(--warn); }
+.row.fail .mark { color: var(--fail); }
+.row .id { cursor: pointer; }
+.row .id:hover { text-decoration: underline; text-decoration-color: var(--faint); }
+.row .value { overflow-wrap: anywhere; }
+.row.warn .value { color: var(--warn); }
+.row.fail .value { color: var(--fail); }
+.row.skip .id, .row.skip .value { color: var(--faint); }
+.row.pending .value, .row.pending .id { color: var(--faint); }
+.row .strip { align-self: center; line-height: 0; }
+.row .detail {
+  grid-column: 3 / 5;
+  color: var(--muted);
+  font-size: 0.88rem;
+  margin: 0.15rem 0 0.2rem;
+}
+.row .detail p { margin: 0 0 0.15rem; }
+.row .detail .expected { color: var(--faint); }
+
+/* Sparkline strips. */
+svg.strip { display: block; overflow: visible; }
+.t-pass { fill: var(--tick); }
+.t-skip { fill: var(--rule); }
+.t-warn { fill: var(--warn); }
+.t-fail { fill: var(--fail); }
+.t-sel { fill: none; stroke: var(--ink); stroke-width: 1; }
+.tick-hit { fill: transparent; cursor: pointer; outline: none; }
+
+/* Speed: numbers first, then their history. */
+.perf { margin-top: 2rem; }
+.perf .prow {
+  display: grid;
+  grid-template-columns: 1.2rem 9.5rem minmax(0, 1fr) 288px;
+  column-gap: 0.8rem;
+  align-items: center;
+  padding: 0.28rem 0;
+  border-top: 1px solid var(--rule);
+}
+.perf .num { font-size: 1.15rem; }
+.perf .unit { color: var(--muted); font-size: 0.85rem; }
+.spark-line { fill: none; stroke: var(--muted); stroke-width: 1.2; }
+.spark-dot { fill: var(--ink); }
+.spark-min { fill: var(--fail); }
+.spark-max { fill: var(--muted); }
+.spark-label { fill: var(--muted); font: 10px var(--serif); }
+
+.footer {
+  margin-top: 2.5rem;
+  color: var(--faint);
+  font-size: 0.8rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.2rem;
+}
+
+/* Phone: the strip moves under the value, full width. */
+@media (max-width: 42rem) {
+  main { padding: 1.5rem 1rem 3rem; }
+  .verdict h1 { font-size: 2.1rem; }
+  .axis { display: none; }
+  .row, .perf .prow {
+    grid-template-columns: 1.2rem 8rem minmax(0, 1fr);
+  }
+  .row .strip, .perf .prow .strip { grid-column: 2 / 4; margin-top: 0.3rem; }
+  .row .detail { grid-column: 2 / 4; }
+  svg.strip { width: 100%; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .row .value, .row .mark { transition: color 160ms ease; }
+}

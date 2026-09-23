@@ -35,23 +35,29 @@ func QualifyOffBeryl(n Network, results []Result) bool {
 		return false
 	}
 	for i := range results {
-		r := &results[i]
-		if !travelChecks[r.ID] {
-			continue
-		}
-		switch {
-		case r.Status == Fail:
-			r.Status = Warn
-		case r.Status == Pass && r.ID == "egress-ipv4":
-			r.Status = Warn
-		default:
-			continue
-		}
-		if !strings.HasPrefix(r.Detail, offBerylNote) {
-			r.Detail = offBerylNote + r.Detail
-		}
+		QualifyResult(&results[i])
 	}
 	return true
+}
+
+// QualifyResult applies the off-Beryl rule to one result. It is idempotent,
+// so live progress can qualify each result as it arrives and the final
+// pass over the report changes nothing further.
+func QualifyResult(r *Result) {
+	if !travelChecks[r.ID] {
+		return
+	}
+	switch {
+	case r.Status == Fail:
+		r.Status = Warn
+	case r.Status == Pass && r.ID == "egress-ipv4":
+		r.Status = Warn
+	default:
+		return
+	}
+	if !strings.HasPrefix(r.Detail, offBerylNote) {
+		r.Detail = offBerylNote + r.Detail
+	}
 }
 
 // Verdict is the one-line conclusion of a report, shared by the terminal and

@@ -50,6 +50,49 @@ Each run prints a report and writes JSON (mode 0600) to `runs/`. Exit code is `0
 failed, `1` on any failure, `2` on a usage or config error. Color is disabled when output is not a
 terminal or `NO_COLOR` is set.
 
+## Status page (`transmog serve`)
+
+`transmog serve` runs the checks every 15 minutes, keeps the last 96 runs (24 hours), and serves a
+status page: a one-sentence verdict, every check with a history strip of its recent runs (one tick
+per run, color only for warnings and failures), and buttons to run the checks or a speed test.
+Results stream in live as each check finishes. Click a tick, or use the arrow keys, to see an older run.
+
+Try it on a laptop:
+
+```sh
+make demo               # then open http://127.0.0.1:8088/
+```
+
+On the Beryl:
+
+```sh
+make deploy-beryl       # BERYL=root@192.168.8.1 by default
+```
+
+This installs `/usr/bin/transmog`, `/etc/transmog/config.json` (from `config.local.json`), a procd
+service and a WAN hotplug hook, and lists them all in `/etc/sysupgrade.conf`. The page is then at
+`http://192.168.8.1:8088/` and on the Beryl's tailnet address, port 8088.
+
+- **Never on the WAN.** It binds only to the LAN address and the Beryl's own tailnet address (added
+  once Tailscale is up). Wildcard and public addresses are refused.
+- **No login, and safe to open in a browser.** Only known Host headers are answered (this blocks DNS
+  rebinding), POST requests need an `X-Transmog: 1` header (this blocks cross-site forgery), and a strict CSP
+  means the page loads nothing from anywhere else.
+- **Reads the real exit node state.** On the router, the expected egress comes from tailscaled's
+  LocalAPI: an exit node in use means home, none means direct. `--expect` still wins.
+- **Runs when it matters.** At start, every `--interval`, when an uplink comes up
+  (`/etc/init.d/transmog kick`), and from the page. A speed test can run at most once every 2
+  minutes, because each one uses 50 to 150 MB of data.
+- **History lives in RAM** (`/tmp/transmog`): it survives a service restart, not a reboot, and
+  never wears the flash.
+
+| Flag | Purpose |
+|---|---|
+| `--listen addr:port` | Address to serve on, repeatable (default: LAN + tailnet on the router, 127.0.0.1 elsewhere) |
+| `--interval 15m` | Time between scheduled runs |
+| `--keep 96` | Runs kept |
+| `--config`, `--out`, `--scope`, `--expect` | As for `run` |
+
 ## Checks
 
 | Check | A pass means |
@@ -93,5 +136,6 @@ Works with macOS's GNU make 3.81.
 ## Status
 
 - **v0 (done):** CLI checks from a laptop.
-- **v1:** runs on the router itself with a status page, scheduled checks, and run history.
+- **v1 (in progress):** `transmog serve` with the status page, scheduled checks and run history
+  (done, pending first deploy on the Beryl); hardware switch script; browser-side client checks.
 - **v2:** continuous capture flagging non-tunnel traffic, iperf3 against home gear.
