@@ -24,7 +24,7 @@ type WANIdentity struct {
 	Net          Network
 	InterfaceMAC func(name string) (net.HardwareAddr, error)
 	ReadNetwork  func() ([]platform.UCISection, error) // /etc/config/network
-	Hostname     func() (string, error)                 // os.Hostname
+	Hostname     func() (string, error)                // os.Hostname
 }
 
 func (WANIdentity) Info() Info {

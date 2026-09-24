@@ -18,8 +18,8 @@ import (
 const (
 	observerTimeout = 5 * time.Second
 	plexTimeout     = 3 * time.Second
-	portalTimeout  = 4 * time.Second
-	portalDeadline = 5 * time.Second
+	portalTimeout   = 4 * time.Second
+	portalDeadline  = 5 * time.Second
 	// leakWindow is how long lan-leak watches the connection table.
 	leakWindow = 3 * time.Second
 )
@@ -94,6 +94,12 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Expect:    expect,
 			Home:      cfg.HomeAddr,
 		},
+		checks.EgressUDP{
+			Servers: checks.DefaultSTUNServers,
+			Timeout: observerTimeout,
+			Expect:  expect,
+			Home:    cfg.HomeAddr,
+		},
 		checks.EgressV6{
 			Client:     checks.NewHTTPClient("tcp6", observerTimeout),
 			Observers:  cfg.Egress.ObserversV6,
@@ -127,7 +133,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Proof:   proof,
 			Dialer:  &net.Dialer{},
 			Control: control,
-			Targets: aclTargets(cfg),
+			Targets: append(aclTargets(cfg), peerTargets(cfg, network)...),
 		},
 		checks.TailnetRoutes{
 			Net: network,
@@ -155,8 +161,42 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			ReadNetwork: func() ([]platform.UCISection, error) { return platform.ReadUCI("network") },
 			Hostname:    os.Hostname,
 		},
+		checks.RemoteAccess{ReadUCI: platform.ReadUCI, Processes: platform.ProcessNames},
 	}
 }
+
+// peerTargets, on the router, adds every other online tailnet device (SSH
+// port) to what the ACL must block: the Beryl may reach only the NAS and
+// the exit node, so a device added to the tailnet later is covered without
+// a config change. A timeout means the ACL dropped it; a refusal means the
+// ACL let the packet through.
+func peerTargets(cfg *config.Config, network checks.Network) []netip.AddrPort {
+	if !network.OnRouter {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	peers, err := platform.ReadTailscalePeers(ctx, platform.TailscaleSocket)
+	if err != nil {
+		return nil
+	}
+	var out []netip.AddrPort
+	for _, p := range peers {
+		if !p.Online || len(out) >= maxPeerTargets {
+			continue
+		}
+		for _, a := range p.Addrs {
+			if a.Is4() && config.IsTailnet(a) && a != cfg.NAS.Addr && a != cfg.ExitNode.Addr {
+				out = append(out, netip.AddrPortFrom(a, 22))
+				break
+			}
+		}
+	}
+	return out
+}
+
+// maxPeerTargets bounds the probes per run.
+const maxPeerTargets = 12
 
 // aclTargets lists every address:port the ACL must block: known services on
 // the NAS and exit node, plus any extra targets from config.

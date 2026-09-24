@@ -137,6 +137,7 @@ ssh root@192.168.8.1 transmog failtest
 | `on-beryl` | The default gateway is your router (IP and pinned MAC) |
 | `client-tunnel` | The laptop's own VPN or Tailscale is not carrying the test traffic |
 | `egress-ipv4` | At least two independent IP echo services agree on the expected public IP |
+| `egress-udp` | Two of three STUN operators (Google, Cloudflare, Twilio) see UDP leave from the same expected address, so QUIC and WebRTC take the tunnel too |
 | `egress-ipv6` | No IPv6 route exists, or IPv6 exits inside the home prefix |
 | `fail-closed` | (router) LAN traffic is in the tunnel, and is dropped if Tailscale's rules vanish (warns when the kill switch is off) |
 | `lan-leak` | (router) No active LAN connection leaves through the WAN, from the connection table |
@@ -147,10 +148,11 @@ ssh root@192.168.8.1 transmog failtest
 | `plex-direct` | `plex.direct` names resolve, so Plex can connect directly instead of relaying |
 | `nas-ping` | The NAS answers (method reported: ICMP or TCP) |
 | `plex-identity` | Plex answers with the pinned machine identifier |
-| `acl-blocked` | Known services on home gear time out, proving the tailnet ACL drops them |
+| `acl-blocked` | Known services on home gear time out, proving the tailnet ACL drops them; on the router every other online tailnet device is added automatically |
 | `tailnet-routes` | (router) The hotel's subnet, which GL advertises, is not approved in the tailnet |
 | `wan-exposure` | (router) No service on the Beryl and no port forward is open to the hotel network, per the firewall config |
 | `wan-identity` | (router) The uplink MAC is randomized and DHCP does not announce the device model (privacy: warns, never fails) |
+| `remote-access` | (router) GL's cloud management and remote terminal are off; SSH password logins are noted |
 | `speed` | Throughput is enough for 4K (opt-in) |
 
 ## Design principles

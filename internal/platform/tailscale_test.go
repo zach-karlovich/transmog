@@ -46,6 +46,15 @@ func TestParseTailscaleStatus(t *testing.T) {
 	}
 }
 
+func TestParseTailscalePeers(t *testing.T) {
+	doc := `{"Peer":{"k1":{"HostName":"homepi","TailscaleIPs":["100.64.0.20"],"Online":true},
+	"k2":{"HostName":"air","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false}}}`
+	ps, err := ParseTailscalePeers(strings.NewReader(doc))
+	if err != nil || len(ps) != 2 || ps[0].HostName != "air" || ps[0].Online || len(ps[0].Addrs) != 2 || !ps[1].Online {
+		t.Fatalf("got %+v %v", ps, err)
+	}
+}
+
 func TestParseTailscalePrefs(t *testing.T) {
 	p, err := ParseTailscalePrefs(strings.NewReader(`{"WantRunning":true,"AdvertiseRoutes":["192.168.8.0/24","172.20.10.0/28","junk"]}`))
 	if err != nil || !p.WantRunning || len(p.AdvertiseRoutes) != 2 || p.AdvertiseRoutes[1] != netip.MustParsePrefix("172.20.10.0/28") {

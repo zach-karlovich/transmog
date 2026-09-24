@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 )
@@ -177,4 +178,42 @@ func parsePrefixes(in []string) []netip.Prefix {
 		}
 	}
 	return out
+}
+
+// TailscalePeer is another node in the tailnet, as this node sees it.
+type TailscalePeer struct {
+	HostName string
+	Addrs    []netip.Addr
+	Online   bool
+}
+
+// ReadTailscalePeers lists the other nodes in the tailnet.
+func ReadTailscalePeers(ctx context.Context, socket string) ([]TailscalePeer, error) {
+	body, err := localAPI(ctx, socket, http.MethodGet, "/localapi/v0/status", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return ParseTailscalePeers(io.LimitReader(body, 4<<20))
+}
+
+// ParseTailscalePeers decodes the Peer map of a LocalAPI status document,
+// sorted by host name.
+func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {
+	var doc struct {
+		Peer map[string]struct {
+			HostName     string
+			TailscaleIPs []string
+			Online       bool
+		}
+	}
+	if err := json.NewDecoder(r).Decode(&doc); err != nil {
+		return nil, fmt.Errorf("decode tailscale peers: %w", err)
+	}
+	var out []TailscalePeer
+	for _, p := range doc.Peer {
+		out = append(out, TailscalePeer{HostName: p.HostName, Addrs: parseAddrs(p.TailscaleIPs), Online: p.Online})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].HostName < out[j].HostName })
+	return out, nil
 }
