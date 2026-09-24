@@ -129,16 +129,18 @@ func runIdentity(t *testing.T, mac string, network string) Outcome {
 }
 
 func TestWANIdentity(t *testing.T) {
+	// GL's default "*" sends no hostname (netifd dhcp.sh).
 	gl := "config interface 'wwan'\n\toption proto 'dhcp'\n\toption hostname '*'\n"
-	o := runIdentity(t, "ae:12:34:56:78:9a", gl)
-	if o.Status != Warn || o.Value != "random MAC, announces GL-MT3000" || !strings.Contains(o.Detail, "network.wwan.hostname") {
+	if o := runIdentity(t, "ae:12:34:56:78:9a", gl); o.Status != Pass || o.Value != "random MAC, no hostname sent" {
 		t.Fatalf("GL default: got %+v", o)
 	}
-	none := "config interface 'wwan'\n\toption proto 'dhcp'\n\toption hostname ''\n"
-	if o := runIdentity(t, "ae:12:34:56:78:9a", none); o.Status != Pass || o.Value != "random MAC, no hostname sent" {
-		t.Fatalf("private: got %+v", o)
+	// No option at all sends the system hostname.
+	unset := "config interface 'wwan'\n\toption proto 'dhcp'\n"
+	o := runIdentity(t, "ae:12:34:56:78:9a", unset)
+	if o.Status != Warn || o.Value != "random MAC, announces GL-MT3000" || !strings.Contains(o.Detail, "hostname='*'") {
+		t.Fatalf("unset: got %+v", o)
 	}
-	if o := runIdentity(t, "94:83:c4:01:02:46", none); o.Status != Warn || !strings.Contains(o.Value, "factory MAC") {
+	if o := runIdentity(t, "94:83:c4:01:02:46", gl); o.Status != Warn || !strings.Contains(o.Value, "factory MAC") {
 		t.Fatalf("factory MAC: got %+v", o)
 	}
 }

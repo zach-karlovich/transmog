@@ -63,15 +63,17 @@ func (c WANIdentity) Run(context.Context) Outcome {
 	case namesModel(sent):
 		status = Warn
 		values = append(values, "announces "+sent)
-		notes = append(notes, "DHCP tells every network this is \""+sent+"\"; to send none: uci set network."+section+".hostname='' && uci commit network, then reconnect")
+		notes = append(notes, "DHCP tells every network this is \""+sent+"\"; to send none: uci set network."+section+".hostname='*' && uci commit network, then reconnect")
 	default:
 		values = append(values, "hostname "+sent)
 	}
 	return Outcome{Status: status, Value: strings.Join(values, ", "), Expected: expected, Detail: strings.Join(notes, "; ")}
 }
 
-// dhcpHostname returns what the uplink's DHCP client sends: GL writes "*"
-// for the system hostname; an empty or missing option sends none.
+// dhcpHostname returns what the uplink's DHCP client sends. OpenWrt's
+// netifd (lib/netifd/proto/dhcp.sh, checked on fw 4.8.1) sends the system
+// hostname when the option is missing or empty, and nothing when it is "*"
+// (GL's default).
 func (c WANIdentity) dhcpHostname(uplink string) (sent, section string) {
 	section = "wwan"
 	if strings.HasPrefix(uplink, "eth") {
@@ -85,13 +87,24 @@ func (c WANIdentity) dhcpHostname(uplink string) (sent, section string) {
 		if s.Type != "interface" || s.Name != section {
 			continue
 		}
-		h := s.Get("hostname")
-		if h == "*" && c.Hostname != nil {
-			h, _ = c.Hostname()
+		switch h := s.Get("hostname"); h {
+		case "*":
+			return "", section
+		case "":
+			return c.systemHostname(), section
+		default:
+			return h, section
 		}
-		return h, section
 	}
-	return "", section
+	return c.systemHostname(), section
+}
+
+func (c WANIdentity) systemHostname() string {
+	if c.Hostname == nil {
+		return ""
+	}
+	h, _ := c.Hostname()
+	return h
 }
 
 func namesModel(h string) bool {
