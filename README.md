@@ -132,6 +132,8 @@ ssh root@192.168.8.1 transmog failtest
 
 | Check | A pass means |
 |---|---|
+| `captive-portal` | (router) Apple's and Google's connectivity checks answer untouched through the uplink. Behind a portal, checks that need the internet skip at once and the page says how to log in |
+| `clock` | Two operators' HTTPS Date headers agree with the local clock within a minute (the Beryl has no battery clock, and TLS breaks when it is off) |
 | `on-beryl` | The default gateway is your router (IP and pinned MAC) |
 | `client-tunnel` | The laptop's own VPN or Tailscale is not carrying the test traffic |
 | `egress-ipv4` | At least two independent IP echo services agree on the expected public IP |

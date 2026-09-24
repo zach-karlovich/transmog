@@ -78,6 +78,19 @@ func (r Report) status(id string) Status {
 	return ""
 }
 
+// portal returns the headline when the uplink is blocked, else "".
+func (r Report) portal() string {
+	for _, res := range r.Results {
+		if _, blocked := PortalBlocks(res); blocked {
+			if res.Value == PortalPending {
+				return "Not protected yet: captive portal"
+			}
+			return "No internet on the uplink"
+		}
+	}
+	return ""
+}
+
 // Verdict summarizes the report. Off the Beryl the headline says so first,
 // because nothing else in the report is about the travel setup.
 func (r Report) Verdict() Verdict {
@@ -93,6 +106,8 @@ func (r Report) Verdict() Verdict {
 	switch {
 	case r.status("lan-leak") == Fail:
 		return Verdict{Status: Fail, Title: "Leak: traffic is leaving outside the tunnel", IDs: failed}
+	case r.portal() != "":
+		return Verdict{Status: Warn, Title: r.portal(), IDs: append(failed, "captive-portal")}
 	case len(failed) > 0:
 		return Verdict{Status: Fail, Title: "Not fully protected", IDs: failed}
 	case r.OffBeryl:

@@ -27,7 +27,7 @@ type PrivateRelay struct {
 }
 
 func (PrivateRelay) Info() Info {
-	return Info{ID: "private-relay", Category: "dns", Scope: ScopeBoth}
+	return Info{ID: "private-relay", Category: "dns", Scope: ScopeBoth, Needs: NeedsInternet}
 }
 
 func (c PrivateRelay) Run(ctx context.Context) Outcome {

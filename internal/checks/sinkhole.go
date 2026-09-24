@@ -37,7 +37,7 @@ type Sinkhole struct {
 }
 
 func (Sinkhole) Info() Info {
-	return Info{ID: "dns-sinkhole", Category: "dns", Scope: ScopeBoth}
+	return Info{ID: "dns-sinkhole", Category: "dns", Scope: ScopeBoth, Needs: NeedsInternet}
 }
 
 // resolverVerdict is the outcome for one resolver.

@@ -5,6 +5,7 @@ import "strings"
 // SectionTitles maps a check category to the heading it is grouped under.
 // The terminal and the web page both use it, so they group the same way.
 var SectionTitles = map[string]string{
+	"connection":  "Connection",
 	"network":     "This device",
 	"tunnel":      "This device",
 	"egress":      "Tunnel",

@@ -24,6 +24,9 @@ import (
 // servePort is where the page lives, on every bound address.
 const servePort = 8088
 
+// portalRecheck is how soon serve runs again while a portal blocks.
+const portalRecheck = 30 * time.Second
+
 // listenFlags collects repeated --listen values.
 type listenFlags []netip.AddrPort
 
@@ -113,7 +116,8 @@ func serveMain(args []string, stderr io.Writer) int {
 	if latest, ok := store.Latest(); ok {
 		lastVerdict = latest.Verdict().Title
 	}
-	runner := serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
+	var runner *serve.Runner // referenced by the run function for portal rechecks
+	runner = serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
 		report := p.run(ctx, expect, speed, runHooks{started: h.Started, checkDone: h.CheckDone, speed: h.Speed})
 		// Runs never overlap, so lastVerdict needs no lock.
 		if v := report.Verdict(); v.Title != lastVerdict {
@@ -123,6 +127,14 @@ func serveMain(args []string, stderr io.Writer) int {
 			}
 			journal.Add("verdict", text)
 			lastVerdict = v.Title
+		}
+		// Behind a portal, look again soon: the run resumes as soon as the
+		// login goes through, not at the next 15-minute mark.
+		for _, r := range report.Results {
+			if _, blocked := checks.PortalBlocks(r); blocked {
+				time.AfterFunc(portalRecheck, func() { _ = runner.Trigger("portal recheck", false) })
+				break
+			}
 		}
 		return report
 	}, store, hub)

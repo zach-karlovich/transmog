@@ -45,7 +45,7 @@ type EgressV4 struct {
 }
 
 func (EgressV4) Info() Info {
-	return Info{ID: "egress-ipv4", Category: "egress", Scope: ScopeBoth}
+	return Info{ID: "egress-ipv4", Category: "egress", Scope: ScopeBoth, Needs: NeedsInternet}
 }
 
 func (c EgressV4) Run(ctx context.Context) Outcome {
@@ -128,7 +128,7 @@ type EgressV6 struct {
 }
 
 func (EgressV6) Info() Info {
-	return Info{ID: "egress-ipv6", Category: "egress", Scope: ScopeBoth}
+	return Info{ID: "egress-ipv6", Category: "egress", Scope: ScopeBoth, Needs: NeedsInternet}
 }
 
 func (c EgressV6) Run(ctx context.Context) Outcome {

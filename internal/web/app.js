@@ -91,6 +91,9 @@
     }
     const leak = report.results.find((r) => r.id === "lan-leak");
     if (leak && leak.status === "fail") return { status: "fail", title: "Leak: traffic is leaving outside the tunnel.", ids: failed };
+    const portal = report.results.find((r) => r.id === "captive-portal");
+    if (portal && portal.value === "portal: log in") return { status: "warn", title: "Not protected yet: captive portal.", ids: ["captive-portal"], portal: true };
+    if (portal && portal.value === "no internet") return { status: "warn", title: "No internet on the uplink.", ids: ["captive-portal"], portal: true };
     if (failed.length) return { status: "fail", title: "Not fully protected.", ids: failed };
     if (report.off_beryl) return { status: "warn", title: "Not on the travel router.", ids: warned };
     if (warned.length) return { status: "warn", title: "Protected, with warnings.", ids: warned };
@@ -101,6 +104,10 @@
   function sentenceOf(report, v) {
     const r = Object.fromEntries(report.results.map((x) => [x.id, x]));
     const ok = (id) => r[id] && r[id].status === "pass";
+    if (v.portal && r["captive-portal"].value === "portal: log in") {
+      return "The hotel network wants a login. Flip the switch toward the dot, open any http:// page on a device to get the login screen, then flip it back. Checks resume on their own.";
+    }
+    if (v.portal) return "Nothing answers through the Beryl's uplink. Checks that need the internet are paused until it does.";
     if (v.status === "fail") {
       return "Failing: " + v.ids.map((id) => id + (r[id].value ? " (" + r[id].value + ")" : "")).join(", ") + ".";
     }

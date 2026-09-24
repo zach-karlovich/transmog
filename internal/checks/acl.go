@@ -49,7 +49,7 @@ type ACLBlocked struct {
 }
 
 func (ACLBlocked) Info() Info {
-	return Info{ID: "acl-blocked", Category: "tailnet", Scope: ScopeBoth}
+	return Info{ID: "acl-blocked", Category: "tailnet", Scope: ScopeBoth, Needs: NeedsInternet}
 }
 
 // dialVerdict is the outcome of one dial.

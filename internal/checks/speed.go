@@ -71,7 +71,7 @@ func NewSpeedClient() *http.Client {
 }
 
 func (Speed) Info() Info {
-	return Info{ID: "speed", Category: "performance", Scope: ScopeBoth}
+	return Info{ID: "speed", Category: "performance", Scope: ScopeBoth, Needs: NeedsInternet}
 }
 
 // speedResult holds the raw measurements.

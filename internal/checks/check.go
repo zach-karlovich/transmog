@@ -57,7 +57,14 @@ type Info struct {
 	ID       string
 	Category string
 	Scope    Scope
+	// Needs is NeedsInternet for checks that cannot say anything useful
+	// while a captive portal (or no uplink) blocks the internet; the run
+	// skips them instantly instead of letting them time out.
+	Needs string
 }
+
+// NeedsInternet marks checks that depend on a working uplink.
+const NeedsInternet = "internet"
 
 // Outcome is what a check measured. The runner wraps it into a Result.
 type Outcome struct {

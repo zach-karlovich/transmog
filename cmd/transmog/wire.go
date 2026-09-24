@@ -18,6 +18,8 @@ import (
 const (
 	observerTimeout = 5 * time.Second
 	plexTimeout     = 3 * time.Second
+	portalTimeout  = 4 * time.Second
+	portalDeadline = 5 * time.Second
 	// leakWindow is how long lan-leak watches the connection table.
 	leakWindow = 3 * time.Second
 )
@@ -78,6 +80,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 	}
 
 	return []checks.Check{
+		checks.Clock{Client: checks.NewHTTPClient("tcp", observerTimeout), Observers: cfg.Egress.ObserversV4, Now: time.Now},
 		checks.OnBeryl{
 			Net:         network,
 			RouterMAC:   cfg.RouterMAC,
@@ -276,7 +279,11 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 	}
 
 	network := snapshotNetwork(p.cfg, p.scope)
+	pre := preconditions(p.scope)
 	list := buildChecks(p.cfg, expect, network)
+	if speed {
+		list = append(list, speedCheck(p.cfg, h.speed))
+	}
 	if done := h.checkDone; done != nil && network.OffBeryl() {
 		// Live progress shows results already qualified, so a page never
 		// flashes a failure that the final report turns into a warning.
@@ -285,15 +292,29 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 			done(r)
 		}
 	}
-	if speed {
-		list = append(list, speedCheck(p.cfg, h.speed))
-	}
+
 	if h.started != nil {
-		ids := make([]string, len(list))
-		for i, c := range list {
-			ids[i] = c.Info().ID
+		var ids []string
+		for _, c := range append(append([]checks.Check{}, pre...), list...) {
+			ids = append(ids, c.Info().ID)
 		}
 		h.started(ids)
+	}
+
+	// Preconditions first: behind a captive portal, or with no internet on
+	// the uplink, every check that needs the internet skips at once with
+	// the reason instead of timing out one by one.
+	preCtx, cancel := context.WithTimeout(ctx, portalDeadline)
+	preResults := checks.RunAll(preCtx, p.scope, pre, h.checkDone)
+	cancel()
+	for _, r := range preResults {
+		if reason, blocked := checks.PortalBlocks(r); blocked {
+			for i, c := range list {
+				if c.Info().Needs == checks.NeedsInternet {
+					list[i] = checks.Blocked{Check: c, Reason: reason}
+				}
+			}
+		}
 	}
 
 	main, last := list, []checks.Check(nil)
@@ -301,7 +322,7 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 		main, last = list[:len(list)-1], list[len(list)-1:]
 	}
 	runCtx, cancel := context.WithTimeout(ctx, runDeadline)
-	report.Results = checks.RunAll(runCtx, p.scope, main, h.checkDone)
+	report.Results = append(preResults, checks.RunAll(runCtx, p.scope, main, h.checkDone)...)
 	cancel()
 	if speed {
 		speedCtx, cancel := context.WithTimeout(ctx, speedDeadline)
@@ -312,6 +333,17 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 	report.OffBeryl = checks.QualifyOffBeryl(network, report.Results)
 	report.Summary = checks.Summary(report.Results)
 	return report
+}
+
+// preconditions run before everything else and can hold the rest back.
+// The portal probe leaves through the WAN (Tailscale's bypass mark), since
+// the hotel's login page is only visible outside the tunnel.
+func preconditions(scope checks.Scope) []checks.Check {
+	client := checks.NewHTTPClient("tcp4", portalTimeout)
+	if scope == checks.ScopeRouter {
+		client = checks.NewHTTPClientControl("tcp4", portalTimeout, platform.MarkControl(platform.TailscaleBypassMark))
+	}
+	return []checks.Check{checks.CaptivePortal{Client: client, Probes: checks.DefaultPortalProbes}}
 }
 
 // speedCheck is wired separately because it runs after the other checks, so

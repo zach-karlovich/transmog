@@ -31,7 +31,7 @@ type ResolverIdentity struct {
 }
 
 func (ResolverIdentity) Info() Info {
-	return Info{ID: "dns-resolver", Category: "dns", Scope: ScopeBoth}
+	return Info{ID: "dns-resolver", Category: "dns", Scope: ScopeBoth, Needs: NeedsInternet}
 }
 
 func (c ResolverIdentity) Run(ctx context.Context) Outcome {

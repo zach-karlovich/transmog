@@ -20,7 +20,7 @@ type PlexIdentity struct {
 }
 
 func (PlexIdentity) Info() Info {
-	return Info{ID: "plex-identity", Category: "tailnet", Scope: ScopeBoth}
+	return Info{ID: "plex-identity", Category: "tailnet", Scope: ScopeBoth, Needs: NeedsInternet}
 }
 
 func (c PlexIdentity) Run(ctx context.Context) Outcome {

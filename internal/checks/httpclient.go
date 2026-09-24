@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"syscall"
 	"time"
 )
 
@@ -29,7 +30,20 @@ var errBodyTooLarge = errors.New("response body too large")
 //     endpoint we meant to (captive portals redirect everything).
 //   - TLS verification uses the system roots and is never disabled.
 func NewHTTPClient(network string, timeout time.Duration) *http.Client {
-	dialer := &net.Dialer{Timeout: timeout}
+	return NewHTTPClientControl(network, timeout, nil)
+}
+
+// NewHTTPClientControl is NewHTTPClient with a socket control function, for
+// example platform.MarkControl to route around the tunnel.
+func NewHTTPClientControl(network string, timeout time.Duration, control func(network, address string, c syscall.RawConn) error) *http.Client {
+	dialer := &net.Dialer{Timeout: timeout, Control: control}
+	if control != nil {
+		// Name lookups take the same path as the connections they serve.
+		dialer.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			d := net.Dialer{Timeout: timeout, Control: control}
+			return d.DialContext(ctx, network, addr)
+		}}
+	}
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
