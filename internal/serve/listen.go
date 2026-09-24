@@ -109,7 +109,7 @@ func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 		defer l.wg.Done()
 		logged := false
 		for {
-			ln, err := net.Listen("tcp", ap.String())
+			ln, err := listenTCP(ctx, ap)
 			if err == nil {
 				l.allowHost(ap)
 				log.Printf("transmog: serving http://%s", ap)
@@ -129,6 +129,17 @@ func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 			}
 		}
 	}()
+}
+
+// listenTCP opens a plain TCP listener. Go listens with Multipath TCP by
+// default wherever the kernel offers it, and the Beryl's vendor kernel
+// (5.4 with an MPTCP backport, net.mptcp.enabled=1) accepts such a socket
+// but never answers an ordinary TCP handshake on it: the port shows as
+// LISTEN while every connection times out.
+func listenTCP(ctx context.Context, ap netip.AddrPort) (net.Listener, error) {
+	var lc net.ListenConfig
+	lc.SetMultipathTCP(false)
+	return lc.Listen(ctx, "tcp", ap.String())
 }
 
 func (l *Listeners) allowHost(ap netip.AddrPort) {

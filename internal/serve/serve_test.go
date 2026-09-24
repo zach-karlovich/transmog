@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -272,6 +273,27 @@ func TestValidListenAddr(t *testing.T) {
 		if err := ValidListenAddr(netip.MustParseAddrPort(s)); err == nil {
 			t.Errorf("%s: accepted", s)
 		}
+	}
+}
+
+func TestListenTCPIsPlainTCP(t *testing.T) {
+	ln, err := listenTCP(context.Background(), netip.MustParseAddrPort("127.0.0.1:0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		if c, err := net.Dial("tcp", ln.Addr().String()); err == nil {
+			c.Close()
+		}
+	}()
+	c, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if mp, err := c.(*net.TCPConn).MultipathTCP(); err != nil || mp {
+		t.Fatalf("accepted connection uses MPTCP (%v, %v); the Beryl's kernel cannot serve it", mp, err)
 	}
 }
 
