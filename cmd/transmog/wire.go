@@ -98,7 +98,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			HomePrefix: cfg.HomeV6,
 			SourceAddr: platform.SourceAddr,
 		},
-		checks.FailClosed{Expect: expect, Net: network, ReadPolicy: platform.ReadPolicy},
+		checks.FailClosed{Expect: expect, Net: network, ReadPolicy: platform.ReadPolicy, KillSwitch: cfg.KillSwitch},
 		checks.LanLeak{Expect: expect, Net: network, Window: leakWindow, ReadConntrack: platform.ReadConntrack},
 		checks.DNSPath{
 			Router:         cfg.RouterAddr,

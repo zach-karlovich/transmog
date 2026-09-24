@@ -56,6 +56,7 @@ func routerNetwork() Network {
 func runFailClosed(p platform.Policy, err error, profile config.Profile) Outcome {
 	return FailClosed{
 		Expect:     ExpectedProfile{Profile: profile},
+		KillSwitch: true,
 		Net:        routerNetwork(),
 		ReadPolicy: func() (platform.Policy, error) { return p, err },
 	}.Run(context.Background())
@@ -71,6 +72,17 @@ func TestFailClosedGLDefaultIsFailOpen(t *testing.T) {
 	}
 	if !strings.Contains(o.Detail, "172.20.10.0/28 outside the tunnel") {
 		t.Errorf("detail should note the WAN subnet exception: %s", o.Detail)
+	}
+}
+
+func TestFailClosedKillSwitchOffIsAWarning(t *testing.T) {
+	o := FailClosed{
+		Expect:     ExpectedProfile{Profile: config.ProfileHome},
+		Net:        routerNetwork(),
+		ReadPolicy: func() (platform.Policy, error) { return glPolicy(false), nil },
+	}.Run(context.Background())
+	if o.Status != Warn || o.Value != "fail-open (kill switch off)" {
+		t.Fatalf("got %+v", o)
 	}
 }
 

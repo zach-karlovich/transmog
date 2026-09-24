@@ -29,8 +29,10 @@ The router's SSID is `your-wifi`.
   (away from the dot = on = home). Router mode takes the expected profile from that setting (the
   user's intent), not from tailscaled, and reads the switch position from GPIO.
 - GL fw 4.8.1 fails open (it marks LAN packets 0x8000 and rule 6000 sends them to main once
-  Tailscale's rules are gone). transmog's kill switch (blackhole per br-* at priority 5299, synced
-  to the exit node setting by `serve`) closes it; `transmog failtest` proves it with live traffic.
+  Tailscale's rules are gone). The kill switch (blackhole per br-* at priority 5299, synced to the
+  exit node setting by `serve`) closes it but is opt-in (`kill_switch`, default false): it cut all
+  internet during a live tunnel outage on 2026-09-24. Default is report, not block.
+  `transmog failtest` proves either mode with live traffic.
 - Home Plex on a Synology NAS that runs Tailscale itself; transmog targets its tailnet IP on :32400.
   (tailnet_routes still supports subnet-routed targets.) Every probe beyond one Plex /identity
   request waits until the identity matches the pinned plex_machine_id, because routing through the

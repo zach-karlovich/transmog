@@ -1,7 +1,11 @@
 package main
 
-// The kill switch: while GL has an exit node set, LAN traffic that
-// Tailscale's rules do not carry is dropped instead of leaving via the WAN.
+// The kill switch (opt-in, config kill_switch): while GL has an exit node
+// set, LAN traffic that Tailscale's rules do not carry is dropped instead of
+// leaving via the WAN. The cost is no internet at all while Tailscale is down
+// or restarting, which looks like broken Wi-Fi, so it is off by default and
+// the fail-closed and lan-leak checks report the exposure instead. When it is
+// off, transmog removes any kill switch rule it finds.
 //
 // GL marks LAN packets 0x8000 and sends marked packets to the main table
 // (rule 6000), so when tailscaled removes its rules (every restart, and GL
@@ -16,6 +20,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -26,6 +31,7 @@ import (
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
+	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
@@ -68,18 +74,23 @@ func planKillSwitch(want bool, bridges []string, pol platform.Policy) killSwitch
 	return p
 }
 
-// reconcileKillSwitch makes the rules match GL's exit node setting. Rules
-// are added before stale ones are removed, so there is never a gap.
-func reconcileKillSwitch() (string, error) {
-	intent, err := platform.ReadExitNodeIntent()
-	if err != nil {
-		return "", err
+// reconcileKillSwitch makes the rules match GL's exit node setting, or
+// removes them when the kill switch is disabled. Rules are added before
+// stale ones are removed, so there is never a gap.
+func reconcileKillSwitch(enabled bool) (string, error) {
+	want := false
+	if enabled {
+		intent, err := platform.ReadExitNodeIntent()
+		if err != nil {
+			return "", err
+		}
+		want = intent.Enabled && intent.ExitNode.IsValid()
 	}
 	pol, err := platform.ReadPolicy()
 	if err != nil {
 		return "", err
 	}
-	p := planKillSwitch(intent.Enabled && intent.ExitNode.IsValid(), lanBridges(), pol)
+	p := planKillSwitch(want, lanBridges(), pol)
 	for _, b := range p.add {
 		if err := platform.AddBlackholeRule(checks.KillSwitchPriority, b); err != nil {
 			return "", fmt.Errorf("add kill switch for %s: %w", b, err)
@@ -93,6 +104,8 @@ func reconcileKillSwitch() (string, error) {
 	on := append(append([]string{}, p.keep...), p.add...)
 	sort.Strings(on)
 	switch {
+	case !enabled:
+		return "disabled (kill_switch is false)" + changed(p), nil
 	case !p.want:
 		return "off (no exit node set)" + changed(p), nil
 	case len(on) == 0:
@@ -133,12 +146,23 @@ func lanBridges() []string {
 }
 
 // killSwitchMain is `transmog killswitch`: reconcile once and report.
-func killSwitchMain(stdout, stderr io.Writer) int {
+func killSwitchMain(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("killswitch", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", "/etc/transmog/config.json", "path to the config file")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
 	if !platform.IsRouter() {
 		fmt.Fprintln(stderr, "killswitch: only runs on the router")
 		return exitUsage
 	}
-	state, err := reconcileKillSwitch()
+	cfg, _, _, err := config.Load(*configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "config error:\n%v\n", err)
+		return exitUsage
+	}
+	state, err := reconcileKillSwitch(cfg.KillSwitch)
 	if err != nil {
 		fmt.Fprintln(stderr, "killswitch:", err)
 		return exitFail
@@ -150,9 +174,9 @@ func killSwitchMain(stdout, stderr io.Writer) int {
 // watchKillSwitch keeps the kill switch in step with GL's setting while
 // serve runs: once at start, then whenever the config file changes (the GL
 // UI, the switch script). onChange runs after a change was applied.
-func watchKillSwitch(ctx context.Context, logger *log.Logger, onChange func()) {
+func watchKillSwitch(ctx context.Context, logger *log.Logger, enabled bool, onChange func()) {
 	apply := func(why string) {
-		if state, err := reconcileKillSwitch(); err != nil {
+		if state, err := reconcileKillSwitch(enabled); err != nil {
 			logger.Printf("kill switch (%s): %v", why, err)
 		} else {
 			logger.Printf("kill switch %s (%s)", state, why)

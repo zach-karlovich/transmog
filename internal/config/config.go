@@ -74,6 +74,11 @@ type Config struct {
 	DNS      DNS      `json:"dns"`
 	Egress   Egress   `json:"egress"`
 	Speed    Speed    `json:"speed"`
+	// KillSwitch (router only) drops LAN traffic whenever an exit node is
+	// set but Tailscale is not carrying it. Off by default: the trade is no
+	// internet at all while the tunnel is down, instead of unprotected
+	// internet that lan-leak and fail-closed report.
+	KillSwitch bool `json:"kill_switch"`
 
 	Profile     Profile          `json:"-"`
 	HomeAddr    netip.Addr       `json:"-"` // zero if unset

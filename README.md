@@ -96,10 +96,16 @@ The install points the Beryl's side switch at `/etc/gl-switch.d/transmog.sh`:
   portal, then flip back.
 
 GL's firmware fails open: it marks LAN traffic so that, whenever Tailscale's rules are missing
-(every WAN reconnect restarts Tailscale), the traffic leaves through the hotel. While an exit node is
-set, transmog adds a kill switch: a blackhole rule for each LAN bridge at priority 5299, between
-Tailscale's rules and GL's. `transmog serve` keeps it in step with the exit node setting, whoever
-changes it; `transmog killswitch` applies it once.
+(every WAN reconnect restarts Tailscale), the traffic leaves through the hotel. HTTPS content stays
+encrypted, but the hotel sees which sites LAN devices reach. By default transmog reports this
+instead of blocking it: `fail-closed` warns about the exposure and `lan-leak` fails when it catches
+traffic leaving that way.
+
+Strict mode is opt-in with `"kill_switch": true`: while an exit node is set, a blackhole rule for
+each LAN bridge (priority 5299, between Tailscale's rules and GL's) drops that traffic instead. The
+cost is no internet at all while Tailscale is down or restarting, which looks like broken Wi-Fi.
+`transmog serve` keeps the rule in step with the exit node setting; with the option off it removes
+any it finds.
 
 To prove it with real traffic, run this on the router while browsing on a LAN device. It stops
 Tailscale for 20 seconds and reports any LAN connection that leaves through the WAN:
@@ -123,7 +129,7 @@ ssh root@192.168.8.1 transmog failtest
 | `client-tunnel` | The laptop's own VPN or Tailscale is not carrying the test traffic |
 | `egress-ipv4` | At least two independent IP echo services agree on the expected public IP |
 | `egress-ipv6` | No IPv6 route exists, or IPv6 exits inside the home prefix |
-| `fail-closed` | (router) LAN traffic is in the tunnel, and the routing rules drop it if Tailscale's rules vanish |
+| `fail-closed` | (router) LAN traffic is in the tunnel, and is dropped if Tailscale's rules vanish (warns when the kill switch is off) |
 | `lan-leak` | (router) No active LAN connection leaves through the WAN, from the connection table |
 | `dns-path` | The configured DNS server is the router |
 | `dns-resolver` | The upstream recursive resolver is an expected one (Quad9) |

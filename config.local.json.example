@@ -27,6 +27,8 @@
     "resolver_ptr_suffixes": ["quad9.net", "pch.net"]
   },
 
+  "kill_switch": false,
+
   "speed": {
     "url": "https://speed.cloudflare.com",
     "min_4k_mbps": 50,

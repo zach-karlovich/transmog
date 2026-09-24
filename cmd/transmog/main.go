@@ -57,7 +57,7 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 	case "serve":
 		return serveMain(args[1:], stderr)
 	case "killswitch":
-		return killSwitchMain(stdout, stderr)
+		return killSwitchMain(args[1:], stdout, stderr)
 	case "failtest":
 		return failtestMain(args[1:], os.Stdin, stdout, stderr)
 	case "version", "-version", "--version":

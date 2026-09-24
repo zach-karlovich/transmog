@@ -49,6 +49,10 @@ func isTailscaleRule(r platform.Rule) bool {
 type FailClosed struct {
 	Expect ExpectedProfile
 	Net    Network
+	// KillSwitch is config kill_switch. When it is off, fail-open is the
+	// chosen trade (internet stays up while Tailscale restarts), so it is a
+	// warning, not a failure; lan-leak still fails on real leaked traffic.
+	KillSwitch bool
 	// ReadPolicy is platform.ReadPolicy in production.
 	ReadPolicy func() (platform.Policy, error)
 }
@@ -102,6 +106,13 @@ func (c FailClosed) Run(context.Context) Outcome {
 	case len(leaksNow) > 0:
 		return Outcome{Status: Fail, Value: "leaking now", Expected: expected,
 			Detail: detail(prefix("now: ", leaksNow), notes)}
+	case len(leaksDown) > 0 && !c.KillSwitch:
+		return Outcome{Status: Warn, Value: "fail-open (kill switch off)", Expected: expected,
+			Detail: detail(prefix("if Tailscale drops or restarts (GL restarts it on every WAN reconnect): ", leaksDown),
+				[]string{"during that time the hotel network sees which sites LAN devices connect to; HTTPS content stays encrypted",
+					"lan-leak fails if it catches traffic leaving this way",
+					"strict mode: set kill_switch to true to drop that traffic instead (no internet while Tailscale is down)"},
+				notes)}
 	case len(leaksDown) > 0:
 		return Outcome{Status: Fail, Value: "fail-open", Expected: expected,
 			Detail: detail(prefix("if Tailscale's rules drop (every WAN reconnect restarts it): ", leaksDown),
