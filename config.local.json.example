@@ -28,6 +28,7 @@
   },
 
   "kill_switch": false,
+  "page": { "mask_ips": false },
 
   "speed": {
     "url": "https://speed.cloudflare.com",

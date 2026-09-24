@@ -118,7 +118,16 @@ func serveMain(args []string, stderr io.Writer) int {
 	}
 	var runner *serve.Runner // referenced by the run function for portal rechecks
 	runner = serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
-		report := p.run(ctx, expect, speed, runHooks{started: h.Started, checkDone: h.CheckDone, speed: h.Speed})
+		done := h.CheckDone
+		if cfg.Page.MaskIPs && done != nil {
+			done = func(r checks.Result) { checks.MaskResult(&r); h.CheckDone(r) }
+		}
+		report := p.run(ctx, expect, speed, runHooks{started: h.Started, checkDone: done, speed: h.Speed})
+		if cfg.Page.MaskIPs {
+			for i := range report.Results {
+				checks.MaskResult(&report.Results[i])
+			}
+		}
 		// Runs never overlap, so lastVerdict needs no lock.
 		if v := report.Verdict(); v.Title != lastVerdict {
 			text := v.Title

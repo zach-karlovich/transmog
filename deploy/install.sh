@@ -1,44 +1,99 @@
 #!/bin/sh
-# Install or update transmog on the Beryl. Run from the repository root,
-# normally via `make deploy-beryl`. POSIX sh; works from macOS and Linux.
+# Install, update or remove transmog on a GL.iNet router, from a laptop.
+# POSIX sh; works from macOS and Linux. Runs from the repository (make
+# deploy-beryl) or from an unpacked release (sh install.sh).
 #
-#   BERYL=root@192.168.8.1   ssh destination
-#   BIN=dist/transmog-linux-arm64
-#   CONFIG=config.local.json  copied to /etc/transmog/config.json (mode 0600)
+#   sh install.sh [root@192.168.8.1]              install or update
+#   sh install.sh --uninstall [root@192.168.8.1]  remove (keeps /etc/transmog)
+#
+#   BIN=...      binary to install (default: ./transmog in a release,
+#                dist/transmog-linux-arm64 in the repository)
+#   CONFIG=...   copy this file to /etc/transmog/config.json, replacing it
+#
+# Config: an update never touches the router's config (edit it there with
+# `transmog setup`). A first install copies config.local.json when there is
+# one next to this script, and otherwise runs `transmog setup` on the router.
 #
 # Files installed, all listed in /etc/sysupgrade.conf so firmware upgrades
 # keep them:
 #   /usr/bin/transmog  /etc/transmog/  /etc/init.d/transmog
 #   /etc/hotplug.d/iface/99-transmog  /etc/gl-switch.d/transmog.sh
 #
-# The side switch is pointed at transmog.sh (switch-button func "transmog").
-# GL firmware 4.8's UI cannot select custom switch scripts, so uci does it.
+# The side switch, when the model has one, is pointed at transmog.sh
+# (switch-button func "transmog"); GL 4.8's UI cannot select custom scripts.
 
 set -eu
-
-BERYL=${BERYL:-root@192.168.8.1}
-BIN=${BIN:-dist/transmog-linux-arm64}
-CONFIG=${CONFIG:-config.local.json}
 
 die() {
 	echo "install: $*" >&2
 	exit 1
 }
 
-[ -f "$BIN" ] || die "missing $BIN (run: make build-beryl)"
-[ -f "$CONFIG" ] || die "missing $CONFIG (copy config.local.json.example and fill it in)"
-[ -f deploy/transmog.init ] || die "run from the repository root"
+mode=install
+if [ "${1:-}" = "--uninstall" ]; then
+	mode=uninstall
+	shift
+fi
+DEST=${1:-${BERYL:-root@192.168.8.1}}
+
+# The repository keeps this script in deploy/; a release keeps it at the top.
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -f "$here/deploy/transmog.init" ]; then
+	ROOT=$here
+elif [ -f "$here/transmog.init" ]; then
+	ROOT=$(dirname "$here")
+else
+	die "cannot find deploy/transmog.init next to this script"
+fi
+
+if [ "$mode" = uninstall ]; then
+	echo "removing transmog from $DEST (config and journal in /etc/transmog are kept)"
+	ssh "$DEST" 'sh -s' <<'EOF'
+set -u
+[ -x /etc/init.d/transmog ] && { /etc/init.d/transmog stop; /etc/init.d/transmog disable; } 2>/dev/null
+# Remove any kill switch rule so the LAN is never left blocked.
+while ip rule del priority 5299 2>/dev/null; do :; done
+if [ "$(uci -q get switch-button.@main[0].func)" = transmog ]; then
+	uci delete switch-button.@main[0].func && uci commit switch-button
+fi
+rm -f /usr/bin/transmog /etc/init.d/transmog /etc/hotplug.d/iface/99-transmog /etc/gl-switch.d/transmog.sh
+if [ -f /etc/sysupgrade.conf ]; then
+	grep -vxF -e /usr/bin/transmog -e /etc/init.d/transmog -e /etc/hotplug.d/iface/99-transmog \
+		-e /etc/gl-switch.d/transmog.sh /etc/sysupgrade.conf >/tmp/sysupgrade.conf.new || true
+	cat /tmp/sysupgrade.conf.new >/etc/sysupgrade.conf && rm -f /tmp/sysupgrade.conf.new
+fi
+echo "removed. The exit node setting was left as it is. To remove the config too: rm -rf /etc/transmog"
+EOF
+	exit 0
+fi
+
+if [ -z "${BIN:-}" ]; then
+	BIN=$ROOT/transmog
+	[ -f "$BIN" ] || BIN=$ROOT/dist/transmog-linux-arm64
+fi
+[ -f "$BIN" ] || die "missing $BIN (in the repository: make build-beryl)"
+
+# Decide what to do about the config before touching the router.
+configured=no
+ssh "$DEST" test -f /etc/transmog/config.json && configured=yes
+seed=
+if [ -n "${CONFIG:-}" ]; then
+	[ -f "$CONFIG" ] || die "missing $CONFIG"
+	seed=$CONFIG
+elif [ "$configured" = no ] && [ -f "$ROOT/config.local.json" ]; then
+	seed=$ROOT/config.local.json
+fi
 
 # Dropbear has no SFTP server; -O makes OpenSSH's scp use the old protocol.
-echo "copying to $BERYL"
-scp -O -q "$BIN" "$BERYL:/tmp/transmog.new"
-scp -O -q "$CONFIG" "$BERYL:/tmp/transmog-config.new"
-scp -O -q deploy/transmog.init "$BERYL:/tmp/transmog-init.new"
-scp -O -q deploy/transmog.hotplug "$BERYL:/tmp/transmog-hotplug.new"
-scp -O -q deploy/transmog.switch "$BERYL:/tmp/transmog-switch.new"
+echo "copying to $DEST"
+scp -O -q "$BIN" "$DEST:/tmp/transmog.new"
+[ -n "$seed" ] && scp -O -q "$seed" "$DEST:/tmp/transmog-config.new"
+scp -O -q "$ROOT/deploy/transmog.init" "$DEST:/tmp/transmog-init.new"
+scp -O -q "$ROOT/deploy/transmog.hotplug" "$DEST:/tmp/transmog-hotplug.new"
+scp -O -q "$ROOT/deploy/transmog.switch" "$DEST:/tmp/transmog-switch.new"
 
 echo "installing"
-ssh "$BERYL" 'sh -s' <<'EOF'
+ssh "$DEST" 'sh -s' <<'EOF'
 set -eu
 cleanup() { rm -f /tmp/transmog.new /tmp/transmog-config.new /tmp/transmog-init.new /tmp/transmog-hotplug.new /tmp/transmog-switch.new; }
 trap cleanup EXIT
@@ -58,8 +113,11 @@ fi
 mkdir -p /etc/transmog /etc/hotplug.d/iface /etc/gl-switch.d
 chmod 700 /etc/transmog
 mv /tmp/transmog.new /usr/bin/transmog
-mv /tmp/transmog-config.new /etc/transmog/config.json
-chmod 600 /etc/transmog/config.json
+if [ -f /tmp/transmog-config.new ]; then
+	[ -f /etc/transmog/config.json ] && cp /etc/transmog/config.json /etc/transmog/config.json.bak
+	mv /tmp/transmog-config.new /etc/transmog/config.json
+	chmod 600 /etc/transmog/config.json
+fi
 mv /tmp/transmog-init.new /etc/init.d/transmog
 chmod 755 /etc/init.d/transmog
 mv /tmp/transmog-hotplug.new /etc/hotplug.d/iface/99-transmog
@@ -86,13 +144,25 @@ touch /etc/sysupgrade.conf
 for f in /usr/bin/transmog /etc/transmog/ /etc/init.d/transmog /etc/hotplug.d/iface/99-transmog /etc/gl-switch.d/transmog.sh; do
 	grep -qxF "$f" /etc/sysupgrade.conf || echo "$f" >>/etc/sysupgrade.conf
 done
-
 /etc/init.d/transmog enable
-/etc/init.d/transmog restart
-sleep 3
 echo "version: $(/usr/bin/transmog version)"
-logread -e transmog 2>/dev/null | tail -n 5 || true
-netstat -ltn 2>/dev/null | grep ':8088 ' || echo "warning: nothing listening on :8088 yet"
 EOF
 
-echo "open http://192.168.8.1:8088/"
+# A first install without a config: set it up interactively on the router.
+if [ "$configured" = no ] && [ -z "$seed" ]; then
+	echo "no config yet: running transmog setup on the router"
+	ssh -t "$DEST" /usr/bin/transmog setup || die "setup did not finish; run it later: ssh $DEST transmog setup"
+fi
+
+ssh "$DEST" 'sh -s' <<'EOF'
+/etc/init.d/transmog restart 2>/dev/null
+i=0
+until netstat -ltn 2>/dev/null | grep -q ":8088 "; do
+	i=$((i + 1))
+	[ "$i" -ge 15 ] && { echo "warning: nothing listening on :8088 after 15 s; see logread -e transmog"; exit 0; }
+	sleep 1
+done
+echo "running: $(/usr/bin/transmog version)"
+EOF
+lan=$(ssh "$DEST" 'uci -q get network.lan.ipaddr' 2>/dev/null || echo 192.168.8.1)
+echo "open http://$lan:8088/"

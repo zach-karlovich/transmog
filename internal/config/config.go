@@ -79,6 +79,7 @@ type Config struct {
 	// internet at all while the tunnel is down, instead of unprotected
 	// internet that lan-leak and fail-closed report.
 	KillSwitch bool `json:"kill_switch"`
+	Page       Page `json:"page"`
 
 	Profile     Profile          `json:"-"`
 	HomeAddr    netip.Addr       `json:"-"` // zero if unset
@@ -137,6 +138,13 @@ type Observer struct {
 	Operator string `json:"operator"`
 	// Format is "text" (body is the IP) or "trace" (Cloudflare key=value).
 	Format string `json:"format"`
+}
+
+// Page configures the status page.
+type Page struct {
+	// MaskIPs shows public addresses as a.b.x.x on the page (and in stored
+	// runs), for a router lent to someone else. The CLI shows them in full.
+	MaskIPs bool `json:"mask_ips"`
 }
 
 // Speed configures the opt-in throughput test.

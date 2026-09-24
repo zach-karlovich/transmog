@@ -12,7 +12,7 @@ GOBUILD       := CGO_ENABLED=0 go build $(GOFLAGS_BUILD) -ldflags "$(LDFLAGS)"
 
 BERYL ?= root@192.168.8.1
 
-.PHONY: build build-linux-amd64 build-beryl deploy-beryl demo test vet clean
+.PHONY: build build-linux-amd64 build-beryl deploy-beryl uninstall-beryl release demo test vet clean
 
 build:
 	$(GOBUILD) -o bin/$(BINARY) $(PKG)
@@ -27,6 +27,29 @@ build-beryl:
 # Install or update on the Beryl: binary, config, procd service, WAN hotplug.
 deploy-beryl: build-beryl
 	BERYL=$(BERYL) sh deploy/install.sh
+
+# Remove it from the router (keeps /etc/transmog: config and journal).
+uninstall-beryl:
+	sh deploy/install.sh --uninstall $(BERYL)
+
+# Release archives for GL.iNet arm64 routers (and amd64 for testing), each
+# with the binary, install.sh at the top, the deploy scripts, the example
+# config and the docs; plus SHA256SUMS. Install from an unpacked archive:
+#   sh install.sh root@192.168.8.1
+release: test
+	rm -rf dist/release && mkdir -p dist/release
+	for arch in arm64 amd64; do \
+		name=$(BINARY)-$(VERSION)-linux-$$arch; dir=dist/release/$$name; \
+		mkdir -p $$dir/deploy && \
+		GOOS=linux GOARCH=$$arch $(GOBUILD) -o $$dir/$(BINARY) $(PKG) && \
+		cp deploy/install.sh $$dir/ && \
+		cp deploy/transmog.init deploy/transmog.hotplug deploy/transmog.switch $$dir/deploy/ && \
+		cp config.local.json.example README.md CHANGELOG.md $$dir/ && \
+		COPYFILE_DISABLE=1 tar -C dist/release -czf dist/release/$$name.tar.gz $$name && \
+		rm -rf $$dir || exit 1; \
+	done
+	cd dist/release && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } >SHA256SUMS
+	@ls -l dist/release
 
 # Serve the status page from this machine on http://127.0.0.1:8088/.
 demo: build

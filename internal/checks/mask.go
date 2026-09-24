@@ -1,0 +1,47 @@
+package checks
+
+// Masking public addresses on the status page, for a router lent to someone
+// else: anyone on its LAN can open the page, and the home IP is personal.
+// Only public addresses are masked; LAN and tailnet addresses stay, since
+// they are what you need when diagnosing.
+
+import (
+	"net/netip"
+	"regexp"
+	"strings"
+
+	"github.com/zach-karlovich/transmog/internal/config"
+)
+
+var (
+	ipv4Pattern = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`)
+	ipv6Pattern = regexp.MustCompile(`\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4}){2,7}\b`)
+)
+
+// MaskPublicIPs rewrites public IPv4 addresses as a.b.x.x and public IPv6
+// addresses as their first two groups followed by ":x".
+func MaskPublicIPs(s string) string {
+	s = ipv4Pattern.ReplaceAllStringFunc(s, func(m string) string {
+		a, err := netip.ParseAddr(m)
+		if err != nil || !config.IsPublic(a) {
+			return m
+		}
+		p := strings.Split(m, ".")
+		return p[0] + "." + p[1] + ".x.x"
+	})
+	return ipv6Pattern.ReplaceAllStringFunc(s, func(m string) string {
+		a, err := netip.ParseAddr(m)
+		if err != nil || !a.Is6() || !config.IsPublic(a) {
+			return m
+		}
+		p := strings.SplitN(m, ":", 3)
+		return p[0] + ":" + p[1] + ":x"
+	})
+}
+
+// MaskResult masks the human-readable fields of one result.
+func MaskResult(r *Result) {
+	r.Value = MaskPublicIPs(r.Value)
+	r.Detail = MaskPublicIPs(r.Detail)
+	r.Expected = MaskPublicIPs(r.Expected)
+}
