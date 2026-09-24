@@ -95,7 +95,7 @@ func TestObserveOneRejectsBadAnswers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			obs := observeOne(context.Background(), client, serve(t, "op", tt.handler), tt.wantV6)
+			obs := observeOne(context.Background(), client, serve(t, "op", tt.handler), tt.wantV6, time.Now)
 			if obs.Err == nil || !strings.Contains(obs.Err.Error(), tt.errHas) {
 				t.Fatalf("err = %v, want it to mention %q", obs.Err, tt.errHas)
 			}
@@ -108,7 +108,7 @@ func TestObserveOneRejectsBadAnswers(t *testing.T) {
 
 func TestObserveOneAcceptsPublicAnswer(t *testing.T) {
 	client := NewHTTPClient("tcp4", time.Second)
-	obs := observeOne(context.Background(), client, serve(t, "op", reply("203.0.113.7\n")), false)
+	obs := observeOne(context.Background(), client, serve(t, "op", reply("203.0.113.7\n")), false, time.Now)
 	if obs.Err != nil || obs.Addr != ipA {
 		t.Fatalf("got %v / %v, want %v", obs.Addr, obs.Err, ipA)
 	}
@@ -124,7 +124,7 @@ func TestObserverSendsOnlyUserAgent(t *testing.T) {
 		gotUA = r.Header.Get("User-Agent")
 		w.Write([]byte("203.0.113.7"))
 	})
-	observeOne(context.Background(), client, o, false)
+	observeOne(context.Background(), client, o, false, time.Now)
 	if gotUA != UserAgent {
 		t.Fatalf("User-Agent = %q, want %q", gotUA, UserAgent)
 	}

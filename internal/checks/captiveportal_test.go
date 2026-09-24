@@ -111,7 +111,8 @@ func runClock(offsets ...time.Duration) Outcome {
 		defer s.Close()
 		obs = append(obs, config.Observer{URL: s.URL, Operator: string(rune('a' + i))})
 	}
-	return Clock{Client: NewHTTPClient("tcp4", 2*time.Second), Observers: obs, Now: time.Now}.Run(context.Background())
+	round := &ObserverRound{Client: NewHTTPClient("tcp4", 2*time.Second), Observers: obs}
+	return Clock{Round: round}.Run(context.Background())
 }
 
 func TestClock(t *testing.T) {

@@ -40,8 +40,11 @@ func (e ExpectedProfile) String() string {
 type EgressV4 struct {
 	Client    *http.Client // must dial tcp4
 	Observers []config.Observer
-	Expect    ExpectedProfile
-	Home      netip.Addr // zero when home_ip is not configured
+	// Round, when set, replaces Client and Observers so the clock check
+	// can reuse the same answers.
+	Round  *ObserverRound
+	Expect ExpectedProfile
+	Home   netip.Addr // zero when home_ip is not configured
 }
 
 func (EgressV4) Info() Info {
@@ -49,7 +52,12 @@ func (EgressV4) Info() Info {
 }
 
 func (c EgressV4) Run(ctx context.Context) Outcome {
-	obs := observe(ctx, c.Client, c.Observers, false)
+	var obs []Observation
+	if c.Round != nil {
+		obs = c.Round.Get(ctx)
+	} else {
+		obs = observe(ctx, c.Client, c.Observers, false)
+	}
 	out := judgeEgressV4(agree(obs), c.Expect.Profile, c.Home)
 	out.Detail = joinDetail(out.Detail, "observers: "+describeObservations(obs))
 	return out

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zach-karlovich/transmog/internal/config"
 )
@@ -25,27 +26,64 @@ type Observation struct {
 	Host     string // observer host only, never the full URL
 	Addr     netip.Addr
 	Err      error
+	// Date is the response's Date header, and Sent/Got bracket the request
+	// on the local clock (for the clock check). Date is zero when absent.
+	Date, Sent, Got time.Time
+}
+
+// ObserverRound queries the IPv4 observers once per run and shares the
+// answers: egress-ipv4 reads the addresses, clock reads the Date headers.
+// One round instead of two saves a third of a run's traffic.
+type ObserverRound struct {
+	Client    *http.Client // must dial tcp4
+	Observers []config.Observer
+	Now       func() time.Time // time.Now when nil
+
+	once sync.Once
+	obs  []Observation
+}
+
+// Get runs the round on first use and returns its observations.
+func (r *ObserverRound) Get(ctx context.Context) []Observation {
+	r.once.Do(func() {
+		now := r.Now
+		if now == nil {
+			now = time.Now
+		}
+		r.obs = observeTimed(ctx, r.Client, r.Observers, false, now)
+	})
+	return r.obs
 }
 
 // observe queries every observer concurrently. The client's dialer pins the
 // address family; wantV6 selects which family a valid answer must have.
 func observe(ctx context.Context, client *http.Client, observers []config.Observer, wantV6 bool) []Observation {
+	return observeTimed(ctx, client, observers, wantV6, time.Now)
+}
+
+func observeTimed(ctx context.Context, client *http.Client, observers []config.Observer, wantV6 bool, now func() time.Time) []Observation {
 	results := make([]Observation, len(observers))
 	var wg sync.WaitGroup
 	for i, o := range observers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = observeOne(ctx, client, o, wantV6)
+			results[i] = observeOne(ctx, client, o, wantV6, now)
 		}()
 	}
 	wg.Wait()
 	return results
 }
 
-func observeOne(ctx context.Context, client *http.Client, o config.Observer, wantV6 bool) Observation {
-	obs := Observation{Operator: o.Operator, Host: hostOf(o.URL)}
-	body, err := getSmall(ctx, client, o.URL)
+func observeOne(ctx context.Context, client *http.Client, o config.Observer, wantV6 bool, now func() time.Time) Observation {
+	obs := Observation{Operator: o.Operator, Host: hostOf(o.URL), Sent: now()}
+	body, header, err := getSmallHeader(ctx, client, o.URL)
+	obs.Got = now()
+	if header != nil {
+		if d, derr := http.ParseTime(header.Get("Date")); derr == nil {
+			obs.Date = d
+		}
+	}
 	if err != nil {
 		obs.Err = err
 		return obs

@@ -17,12 +17,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"net/http"
 	"sort"
-	"sync"
 	"time"
-
-	"github.com/zach-karlovich/transmog/internal/config"
 )
 
 const (
@@ -30,11 +26,10 @@ const (
 	clockFail = 5 * time.Minute
 )
 
-// Clock compares the local clock with observers' Date headers.
+// Clock compares the local clock with observers' Date headers, from the
+// same round of requests egress-ipv4 makes.
 type Clock struct {
-	Client    *http.Client
-	Observers []config.Observer
-	Now       func() time.Time // time.Now in production
+	Round *ObserverRound
 }
 
 func (Clock) Info() Info {
@@ -43,62 +38,19 @@ func (Clock) Info() Info {
 
 func (c Clock) Run(ctx context.Context) Outcome {
 	const expected = "within 1 minute of 2 operators"
-	type sample struct {
-		op      string
-		skew    time.Duration
-		certErr bool
-		err     error
-	}
-	samples := make([]sample, len(c.Observers))
-	var wg sync.WaitGroup
-	for i, o := range c.Observers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s := sample{op: o.Operator}
-			req, err := http.NewRequestWithContext(ctx, http.MethodHead, o.URL, nil)
-			if err != nil {
-				s.err = err
-				samples[i] = s
-				return
-			}
-			req.Header.Set("User-Agent", UserAgent)
-			sent := c.Now()
-			resp, err := c.Client.Do(req)
-			got := c.Now()
-			if err != nil {
-				var inv x509.CertificateInvalidError
-				s.certErr = errors.As(err, &inv) && inv.Reason == x509.Expired
-				s.err = err
-				samples[i] = s
-				return
-			}
-			resp.Body.Close()
-			date, err := http.ParseTime(resp.Header.Get("Date"))
-			if err != nil {
-				s.err = fmt.Errorf("no Date header")
-				samples[i] = s
-				return
-			}
-			// Date has one-second resolution and marks some moment between
-			// sending and receiving; compare with the midpoint.
-			mid := sent.Add(got.Sub(sent) / 2)
-			s.skew = mid.Sub(date)
-			samples[i] = s
-		}()
-	}
-	wg.Wait()
-
 	seen := map[string]bool{}
 	var skews []time.Duration
 	certErrs := 0
-	for _, s := range samples {
+	for _, o := range c.Round.Get(ctx) {
+		var inv x509.CertificateInvalidError
 		switch {
-		case s.certErr:
+		case o.Err != nil && errors.As(o.Err, &inv) && inv.Reason == x509.Expired:
 			certErrs++
-		case s.err == nil && !seen[s.op]:
-			seen[s.op] = true
-			skews = append(skews, s.skew)
+		case !o.Date.IsZero() && !seen[o.Operator]:
+			// Date has one-second resolution and marks some moment between
+			// sending and receiving; compare with the midpoint.
+			seen[o.Operator] = true
+			skews = append(skews, o.Sent.Add(o.Got.Sub(o.Sent)/2).Sub(o.Date))
 		}
 	}
 	if certErrs > 0 && len(skews) < minOperators {

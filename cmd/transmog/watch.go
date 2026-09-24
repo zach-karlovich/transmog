@@ -17,6 +17,9 @@ import (
 
 const watchEvery = 10 * time.Second
 
+// bootWindow: a service start this soon after boot is a router start.
+const bootWindow = 5 * time.Minute
+
 // linkState is one sample: human-readable, compared as strings.
 type linkState struct {
 	tunnel string // "up via homepi-ip", "off (no exit node set)", "down: ..."
@@ -60,7 +63,15 @@ func sampleLinks(ctx context.Context) linkState {
 // tunnel change is recorded (to schedule a run).
 func watchLinks(ctx context.Context, j *serve.Journal, onTunnel func()) {
 	cur := sampleLinks(ctx)
-	j.Add("service", fmt.Sprintf("started: tunnel %s, uplink %s", cur.tunnel, cur.uplink))
+	// A router boot is always worth a line (it may follow an outage). A
+	// plain service restart (a deploy) is only if the state changed.
+	state := fmt.Sprintf("tunnel %s, uplink %s", cur.tunnel, cur.uplink)
+	switch last := j.Recent(1); {
+	case platform.Uptime() < bootWindow:
+		j.Add("service", "router started: "+state)
+	case len(last) == 0 || !strings.HasSuffix(last[0].Text, state):
+		j.Add("service", "service started: "+state)
+	}
 	var pending linkState
 	t := time.NewTicker(watchEvery)
 	defer t.Stop()

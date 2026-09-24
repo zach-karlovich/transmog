@@ -64,27 +64,33 @@ func NewHTTPClientControl(network string, timeout time.Duration, control func(ne
 // getSmall performs a GET and returns the body if the status is 200 and the
 // body fits in maxSmallBody.
 func getSmall(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+	body, _, err := getSmallHeader(ctx, client, url)
+	return body, err
+}
+
+// getSmallHeader is getSmall that also returns the response headers.
+func getSmallHeader(ctx context.Context, client *http.Client, url string) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("User-Agent", UserAgent)
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, resp.Header, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSmallBody+1))
 	if err != nil {
-		return nil, err
+		return nil, resp.Header, err
 	}
 	if len(body) > maxSmallBody {
-		return nil, errBodyTooLarge
+		return nil, resp.Header, errBodyTooLarge
 	}
-	return body, nil
+	return body, resp.Header, nil
 }

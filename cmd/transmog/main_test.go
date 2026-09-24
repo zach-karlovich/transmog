@@ -181,3 +181,20 @@ func TestPlanKillSwitch(t *testing.T) {
 		t.Errorf("off must remove only our own rules: %+v", p)
 	}
 }
+
+// Every check the page can show explains itself.
+func TestEveryCheckHasAbout(t *testing.T) {
+	cfg := &config.Config{}
+	list := buildChecks(cfg, checks.ExpectedProfile{}, checks.Network{})
+	list = append(list, preconditions(checks.ScopeClient)...)
+	list = append(list, speedCheck(cfg, nil))
+	for _, c := range list {
+		id := c.Info().ID
+		if checks.About[id] == "" {
+			t.Errorf("%s has no entry in checks.About", id)
+		}
+		if _, ok := checks.SectionTitles[c.Info().Category]; !ok {
+			t.Errorf("%s: category %q has no section title", id, c.Info().Category)
+		}
+	}
+}

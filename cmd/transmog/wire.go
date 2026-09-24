@@ -79,8 +79,12 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 		MachineID: cfg.NAS.PlexMachineID,
 	}
 
+	// One round of IPv4 observer requests per run, shared by egress-ipv4
+	// (addresses) and clock (Date headers).
+	observers := &checks.ObserverRound{Client: checks.NewHTTPClient("tcp4", observerTimeout), Observers: cfg.Egress.ObserversV4}
+
 	return []checks.Check{
-		checks.Clock{Client: checks.NewHTTPClient("tcp", observerTimeout), Observers: cfg.Egress.ObserversV4, Now: time.Now},
+		checks.Clock{Round: observers},
 		checks.OnBeryl{
 			Net:         network,
 			RouterMAC:   cfg.RouterMAC,
@@ -88,12 +92,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Nudge:       platform.NudgeNeighbor,
 		},
 		checks.ClientTunnel{Net: network, NAS: cfg.NAS.Addr},
-		checks.EgressV4{
-			Client:    checks.NewHTTPClient("tcp4", observerTimeout),
-			Observers: cfg.Egress.ObserversV4,
-			Expect:    expect,
-			Home:      cfg.HomeAddr,
-		},
+		checks.EgressV4{Round: observers, Expect: expect, Home: cfg.HomeAddr},
 		checks.EgressUDP{
 			Servers: checks.DefaultSTUNServers,
 			Timeout: observerTimeout,

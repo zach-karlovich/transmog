@@ -199,7 +199,44 @@ svg.strip { display: block; overflow: visible; }
   color: var(--muted);
 }
 .journal .at { color: var(--faint); }
-.journal .entry.tunnel .text, .journal .entry.verdict .text { color: var(--ink); }
+.journal .entry.k-tunnel .text, .journal .entry.k-verdict .text { color: var(--ink); }
+
+/* Help: closed by default, plain text. */
+.help { margin-top: 2rem; color: var(--muted); font-size: 0.92rem; }
+.help summary {
+  cursor: pointer;
+  font-variant: small-caps;
+  letter-spacing: 0.08em;
+  font-size: 0.95rem;
+  list-style: none;
+}
+.help summary::-webkit-details-marker { display: none; }
+.help summary::after { content: " +"; color: var(--faint); }
+.help[open] summary::after { content: " \2212"; }
+.help summary:hover { color: var(--ink); }
+.help .guide p { margin: 0.6rem 0; max-width: 42em; }
+.help b { font-weight: 600; color: var(--ink); }
+.help code { font-family: var(--mono); font-size: 0.85em; }
+.help h3 {
+  font-weight: 400;
+  font-variant: small-caps;
+  letter-spacing: 0.08em;
+  font-size: 0.9rem;
+  margin: 1.2rem 0 0.2rem;
+}
+.help dl {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  column-gap: 0.8rem;
+  margin: 0;
+}
+.help dt { color: var(--ink); padding: 0.2rem 0; border-top: 1px solid var(--rule); }
+.help dd { margin: 0; padding: 0.2rem 0; border-top: 1px solid var(--rule); }
+.row .detail .about { font-style: italic; }
+@media (max-width: 42rem) {
+  .help dl { grid-template-columns: 1fr; }
+  .help dd { border-top: 0; padding-top: 0; }
+}
 
 /* Speed: numbers first, then their history. */
 .perf { margin-top: 2rem; }

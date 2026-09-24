@@ -107,6 +107,8 @@ type boot struct {
 	Sections map[string]string `json:"sections"`
 	// Journal is the most recent changes (tunnel, uplink, switch, verdict).
 	Journal []Entry `json:"journal"`
+	// About is one plain sentence per check (checks.About).
+	About map[string]string `json:"about"`
 }
 
 // Viewer is the browser's address as this server sees it, so the page can
@@ -140,7 +142,7 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	b := boot{
 		Version: h.site.Version, Scope: h.site.Scope, IntervalS: int(h.site.Interval.Seconds()),
 		History: h.store.History(), State: h.runner.State(), Viewer: viewerOf(r),
-		Sections: checks.SectionTitles,
+		Sections: checks.SectionTitles, About: checks.About,
 	}
 	if h.site.Journal != nil {
 		b.Journal = h.site.Journal.Recent(journalOnPage)

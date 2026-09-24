@@ -56,7 +56,9 @@ terminal or `NO_COLOR` is set.
 status page: a one-sentence verdict, checks grouped by section with a history strip of recent runs
 (one tick per run, color only for warnings and failures), and buttons to run the checks or a speed
 test. A section where everything passed is a single line; one with a problem shows just that check.
-Click a section to see every check in it. Checks that only apply elsewhere are not shown.
+Click a section to see every check in it. Checks that only apply elsewhere are not shown. Each
+check's detail starts with one sentence on what it does, and the Help panel at the bottom has a short
+guide for getting unstuck (the switch, captive portals, no internet, where the logs are).
 Results stream in live as each check finishes. Click a tick, or use the arrow keys, to see an older run.
 
 Try it on a laptop:
@@ -88,11 +90,15 @@ service and a WAN hotplug hook, and lists them all in `/etc/sysupgrade.conf`. Th
   minutes, because each one uses 50 to 150 MB of data.
 - **History lives in RAM** (`/tmp/transmog`): it survives a service restart, not a reboot, and
   never wears the flash.
-- **Changes are journaled on flash** (`/etc/transmog/journal.log`, capped at about 32 KB): on the
-  router a watcher samples the tunnel and uplink every 10 seconds and records transitions (tunnel
-  down or up, uplink changed, exit node switched, verdict changed). A change must hold for two
-  samples. An outage between runs, or before a reboot, still leaves evidence; the page lists the
-  latest under "Recent changes".
+- **Changes are journaled on flash** (`/etc/transmog/journal.log`, capped at about 32 KB). This is
+  the only thing kept across a reboot, because it is the evidence you need after an outage: syslog and
+  run history live in RAM and vanish when the router restarts. A watcher samples the tunnel and uplink
+  every 10 seconds (local reads, no traffic) and records only transitions that hold for two samples:
+  tunnel down or up, uplink changed, exit node switched, verdict changed, router started. Full run
+  history is deliberately not persisted.
+- **Cheap to run.** Measured on the Beryl: about 0.25 s of CPU and 45 to 60 KB of traffic per run
+  (about 5 MB a day at the default 15 minutes), 15 MB of RAM, a 7.5 MB binary. The IPv4 egress and
+  clock checks share one round of requests. Raise `--interval` if data is metered.
 
 ### Side switch and kill switch
 

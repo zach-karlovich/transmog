@@ -41,6 +41,24 @@
     <div id="perf-rows"></div>
   </section>
 
+  <details class="help">
+    <summary>Help</summary>
+    <div class="guide">
+      <p><b>The switch.</b> Away from the dot: protected, traffic exits at home through homepi.
+        Toward the dot: direct, for getting through a hotel login page. Flip back when done.</p>
+      <p><b>Captive portal.</b> If the headline says so, flip toward the dot, open any
+        <code>http://</code> page on a device to get the login screen, log in, then flip back.
+        Checks resume on their own.</p>
+      <p><b>No internet at all.</b> Flip toward the dot. If pages load, the tunnel (Tailscale or
+        homepi) is the problem; if not, the hotel link is. Recent changes shows when the tunnel dropped.</p>
+      <p><b>A check fails.</b> Click its section, then its name, for what it saw and what a pass
+        needs. The history strip shows whether it is new or recurring.</p>
+      <p><b>From a laptop.</b> <code>ssh root@192.168.8.1</code>, then <code>logread -e transmog</code>
+        for the service log, or <code>transmog failtest</code> to prove the tunnel fails safely.</p>
+    </div>
+    <div id="help-checks" class="help-checks"></div>
+  </details>
+
   <footer id="footer" class="footer"></footer>
 </main>
 <script id="boot" type="application/json">{{BOOT}}</script>

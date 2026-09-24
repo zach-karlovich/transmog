@@ -9,6 +9,7 @@
   // so the page and the terminal group the same way.
   const SECTIONS = boot.sections || {};
   const RANK = { skip: 0, pass: 1, warn: 2, fail: 3 };
+  const ABOUT = boot.about || {};
   const MARKS = { pass: "✓", warn: "!", fail: "✗", skip: "–" };
   const STRIP_RUNS = 96; // ticks drawn per strip, newest at the right
   const TICK_W = 3;
@@ -338,8 +339,9 @@
     div.appendChild(s);
 
     const open = state.open.has(r.id) ? !autoOpen(r) : autoOpen(r);
-    if (open && (r.detail || r.expected)) {
+    if (open && (r.detail || r.expected || ABOUT[r.id])) {
       const d = el("div", "detail");
+      if (ABOUT[r.id]) d.appendChild(el("p", "about", ABOUT[r.id]));
       for (const line of splitDetail(r.detail)) d.appendChild(el("p", null, line));
       if (r.expected && r.status !== "pass") d.appendChild(el("p", "expected", "expected: " + r.expected));
       div.appendChild(d);
@@ -373,6 +375,28 @@
     return out;
   }
 
+  // ---- help ---------------------------------------------------------------
+
+  // What each check here does, grouped like the page. Built once from the
+  // latest report, so it lists exactly the checks that run on this device.
+  function renderHelp() {
+    const root = $("help-checks");
+    const report = state.latest;
+    if (!report || root.childElementCount) return;
+    let section = null, list = null;
+    for (const r of report.results) {
+      if (outOfScope(r) || !ABOUT[r.id]) continue;
+      const title = SECTIONS[r.category] || "Other";
+      if (title !== section) {
+        section = title;
+        root.appendChild(el("h3", null, title));
+        list = el("dl");
+        root.appendChild(list);
+      }
+      list.append(el("dt", null, r.id), el("dd", null, ABOUT[r.id]));
+    }
+  }
+
   // ---- recent changes ---------------------------------------------------
 
   // Transitions only (tunnel, uplink, switch, verdict), newest first.
@@ -381,7 +405,7 @@
     list.replaceChildren();
     section.hidden = !state.journal.length;
     for (const e of state.journal.slice(-8).reverse()) {
-      const li = el("li", "entry " + e.kind);
+      const li = el("li", "entry k-" + e.kind); // prefixed: "verdict" is also the headline's class
       li.append(el("span", "at", dayClock(e.at)), el("span", "text", e.text));
       list.appendChild(li);
     }
@@ -511,6 +535,7 @@
     renderViewing();
     renderChecks();
     renderJournal();
+    renderHelp();
     renderPerf();
     renderMeta();
   }
