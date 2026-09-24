@@ -11,7 +11,7 @@ var SectionTitles = map[string]string{
 	"egress":      "Tunnel",
 	"dns":         "DNS",
 	"tailnet":     "Home & tailnet",
-	"router":      "The Beryl",
+	"router":      "The router",
 	"performance": "Performance",
 }
 

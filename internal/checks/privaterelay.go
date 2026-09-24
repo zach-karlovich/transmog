@@ -45,7 +45,7 @@ func (c PrivateRelay) Run(ctx context.Context) Outcome {
 	case len(allowed) > 0:
 		return Outcome{Status: Warn, Value: "allowed", Expected: expected, Detail: joinDetail(
 			"iCloud Private Relay is allowed on this network: Apple devices with it on send DNS to Apple's relay, "+
-				"bypassing AdGuard blocking and Quad9",
+				"bypassing the router's DNS blocking and resolver",
 			"fix: block "+strings.Join(relayHosts, " and ")+" in AdGuard (rule: ||mask.icloud.com^$dnsrewrite=NXDOMAIN)",
 			"resolver: "+c.Resolver.Name)}
 	case len(unclear) > 0:

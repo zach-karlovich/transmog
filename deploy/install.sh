@@ -70,12 +70,16 @@ chmod 755 /etc/gl-switch.d/transmog.sh
 # Point the side switch at transmog.sh, unless it was deliberately given
 # another function. Selecting it does not run it: the exit node only changes
 # on the next flip.
-func=$(uci -q get switch-button.@main[0].func || true)
-if [ -z "$func" ] || [ "$func" = transmog ]; then
-	uci set switch-button.@main[0].func=transmog
-	uci commit switch-button
+if [ ! -x /etc/rc.button/switch ] || ! uci -q get switch-button.@main[0] >/dev/null; then
+	echo "note: this model has no side switch; use the GL UI to turn the exit node on and off"
 else
-	echo "note: side switch is set to \"$func\"; leaving it (select transmog with: uci set switch-button.@main[0].func=transmog)"
+	func=$(uci -q get switch-button.@main[0].func || true)
+	if [ -z "$func" ] || [ "$func" = transmog ]; then
+		uci set switch-button.@main[0].func=transmog
+		uci commit switch-button
+	else
+		echo "note: side switch is set to \"$func\"; leaving it (select transmog with: uci set switch-button.@main[0].func=transmog)"
+	fi
 fi
 
 touch /etc/sysupgrade.conf

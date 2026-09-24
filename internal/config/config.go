@@ -245,7 +245,7 @@ func (c *Config) finish() error {
 		case !p.Addr().IsPrivate():
 			fail("tailnet_routes %q: must be a private (RFC 1918 or ULA) range", r)
 		case c.RouterAddr.IsValid() && p.Contains(c.RouterAddr):
-			fail("tailnet_routes %q: overlaps the Beryl's LAN (router_lan_ip); traffic would never reach the tailnet", r)
+			fail("tailnet_routes %q: overlaps the router's LAN (router_lan_ip); traffic would never reach the tailnet", r)
 		default:
 			c.RoutedNets = append(c.RoutedNets, p)
 		}

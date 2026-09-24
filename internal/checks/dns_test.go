@@ -131,7 +131,7 @@ func TestSinkhole(t *testing.T) {
 		{"control answers private IP", []NamedResolver{{"system", privateControl}}, Warn, "control domain"},
 		{"lookup errors", []NamedResolver{{"system", erroring}}, Warn, "lookup errors"},
 		{"system leaks while beryl blocks", []NamedResolver{{"system", leaking}, {"beryl 192.168.8.1", blocking}}, Fail,
-			"not using the Beryl's DNS"},
+			"not using the router's DNS"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

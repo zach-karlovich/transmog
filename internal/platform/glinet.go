@@ -99,3 +99,23 @@ func exitNodeIntent(sections []UCISection) (ExitNodeIntent, error) {
 	}
 	return ExitNodeIntent{}, fmt.Errorf("no settings section in GL tailscale config")
 }
+
+// RouterModel returns the GL model name, e.g. "GL-MT3000", from
+// /tmp/sysinfo/model ("GL.iNet GL-MT3000"); "" when unknown.
+func RouterModel() string {
+	b, err := os.ReadFile("/tmp/sysinfo/model")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(b)), "GL.iNet "))
+}
+
+// GLFirmware returns the GL firmware version from /etc/glversion, e.g.
+// "4.8.1"; "" when this is not GL firmware.
+func GLFirmware() string {
+	b, err := os.ReadFile("/etc/glversion")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}

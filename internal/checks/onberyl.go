@@ -47,7 +47,7 @@ func (c OnBeryl) Run(context.Context) Outcome {
 	value := gw.IP.String() + " via " + orDash(gw.Interface)
 	if !c.Net.OnBerylLAN() {
 		return Outcome{Status: Warn, Value: value, Expected: expected,
-			Detail: "not on the Beryl: the default gateway is another router, so results describe this network, not the travel setup"}
+			Detail: "not on the travel router: the default gateway is another router, so results describe this network, not the travel setup"}
 	}
 
 	mac, err := c.readMAC(gw.IP)
@@ -68,10 +68,10 @@ func (c OnBeryl) Run(context.Context) Outcome {
 			Detail: "gateway IP matches but any GL.iNet router uses it; set router_mac to \"" + mac.String() + "\" to verify identity"}
 	case strings.EqualFold(mac.String(), c.RouterMAC):
 		return Outcome{Status: Pass, Value: value, Expected: expected,
-			Detail: "the default gateway is the Beryl (IP and MAC match)"}
+			Detail: "the default gateway is the travel router (IP and MAC match)"}
 	default:
 		return Outcome{Status: Fail, Value: value, Expected: expected,
-			Detail: "gateway has the Beryl's IP but a different MAC: this is another router, not the Beryl"}
+			Detail: "gateway has the travel router's IP but a different MAC: this is another router"}
 	}
 }
 

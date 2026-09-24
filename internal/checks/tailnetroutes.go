@@ -88,7 +88,7 @@ func (c TailnetRoutes) Run(ctx context.Context) Outcome {
 
 	if len(bad) > 0 {
 		return Outcome{Status: Fail, Value: "WAN shared: " + strings.Join(bad, ", "), Expected: expected,
-			Detail: strings.Join(append([]string{"tailnet peers can reach the hotel network through the Beryl; remove the approval in the Tailscale admin console"}, notes...), "; ")}
+			Detail: strings.Join(append([]string{"tailnet peers can reach the hotel network through the router; remove the approval in the Tailscale admin console"}, notes...), "; ")}
 	}
 	return Outcome{Status: Pass, Value: "WAN not shared", Expected: expected, Detail: strings.Join(notes, "; ")}
 }

@@ -150,7 +150,7 @@ func TestSubnetRoutedNAS(t *testing.T) {
 		{"LAN NAS without any route", `{"nas": {"host": "192.168.50.10"}}`, "not inside tailnet_routes"},
 		{"public route", `{"tailnet_routes": ["203.0.113.0/24"]}`, "private"},
 		{"unmasked route", `{"tailnet_routes": ["192.168.50.10/24"]}`, "must be a network"},
-		{"route overlapping the Beryl LAN", `{"tailnet_routes": ["192.168.8.0/24"]}`, "overlaps the Beryl's LAN"},
+		{"route overlapping the Beryl LAN", `{"tailnet_routes": ["192.168.8.0/24"]}`, "overlaps the router's LAN"},
 		{"routed ACL target in the NAS route", `{` + routes + `, "nas": {"host": "192.168.50.10", "plex_machine_id": "abc"},
 			"acl": {"blocked": ["192.168.50.1:443"]}}`, ""},
 		{"routed ACL target without a routed NAS", `{` + routes + `, "nas": {"host": "100.64.0.10", "plex_machine_id": "abc"},

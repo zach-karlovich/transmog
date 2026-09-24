@@ -29,6 +29,7 @@ type Site struct {
 	Scope    checks.Scope
 	Interval time.Duration
 	Journal  *Journal // nil: no journal on the page
+	Model    string   // router model for the page header, e.g. "GL-MT3000"
 }
 
 // asset is one embedded static file, prepared once at startup.
@@ -109,6 +110,7 @@ type boot struct {
 	Sections map[string]string `json:"sections"`
 	// Journal is the most recent changes (tunnel, uplink, switch, verdict).
 	Journal []Entry `json:"journal"`
+	Model   string  `json:"model,omitempty"`
 	// About is one plain sentence per check (checks.About).
 	About map[string]string `json:"about"`
 }
@@ -144,7 +146,7 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	b := boot{
 		Version: h.site.Version, Scope: h.site.Scope, IntervalS: int(h.site.Interval.Seconds()),
 		History: h.store.History(), State: h.runner.State(), Viewer: viewerOf(r),
-		Sections: checks.SectionTitles, About: checks.About,
+		Sections: checks.SectionTitles, About: checks.About, Model: h.site.Model,
 	}
 	if h.site.Journal != nil {
 		b.Journal = h.site.Journal.Recent(journalOnPage)

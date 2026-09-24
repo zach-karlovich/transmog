@@ -42,7 +42,7 @@ func TestOnBeryl(t *testing.T) {
 			macIs(net.HardwareAddr{0, 0, 0, 0, 0, 0}), Warn, "unverified"},
 		{"arp error", berylNet(), "94:83:c4:01:02:03",
 			func(netip.Addr) (net.HardwareAddr, error) { return nil, errors.New("denied") }, Warn, "unverified"},
-		{"different gateway", hotelNet(), "", macIs(berylMAC), Warn, "not on the Beryl"},
+		{"different gateway", hotelNet(), "", macIs(berylMAC), Warn, "not on the travel router"},
 		{"no default route", noGW, "", macIs(berylMAC), Warn, "no IPv4 default route"},
 	}
 	for _, tt := range tests {

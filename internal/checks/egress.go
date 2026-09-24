@@ -81,7 +81,7 @@ func judgeEgressV4(cons consensus, profile config.Profile, home netip.Addr) Outc
 				Detail: "expected home egress but home_ip is not configured, so it cannot be verified"}
 		case cons.addr == home:
 			return Outcome{Status: Pass, Value: ip, Expected: expected,
-				Detail: "traffic exits through home (homepi)"}
+				Detail: "traffic exits through home (the exit node)"}
 		default:
 			return Outcome{Status: Fail, Value: ip, Expected: expected,
 				Detail: "traffic is NOT exiting through home: exit node off, down, or bypassed"}

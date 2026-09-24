@@ -129,7 +129,7 @@ func (n Network) guardOwnGear(dst netip.Addr) probeGate {
 		return probeGate{allowed: true}
 	case p.Kind == PathLocalTunnel && p.Tunnel == "Tailscale":
 		return probeGate{allowed: true, taint: fmt.Sprintf(
-			"tested through this laptop's own Tailscale (%s), NOT the Beryl: result describes the laptop's tailnet node", p.Interface)}
+			"tested through this laptop's own Tailscale (%s), NOT the router: result describes the laptop's tailnet node", p.Interface)}
 	case p.Kind == PathNone:
 		return probeGate{reason: fmt.Sprintf("no route to %s", dst)}
 	case p.OnLink:
@@ -138,7 +138,7 @@ func (n Network) guardOwnGear(dst netip.Addr) probeGate {
 			dst, orDash(p.Interface))}
 	default:
 		return probeGate{reason: fmt.Sprintf(
-			"route to %s goes via %s, not the Beryl or a tailnet interface; refusing to probe (it could reach the upstream network)",
+			"route to %s goes via %s, not the router or a tailnet interface; refusing to probe (it could reach the upstream network)",
 			dst, orDash(p.Interface))}
 	}
 }

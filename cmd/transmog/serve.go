@@ -57,7 +57,7 @@ func serveMain(args []string, stderr io.Writer) int {
 	fs.DurationVar(&interval, "interval", 15*time.Minute, "time between scheduled runs")
 	fs.IntVar(&keep, "keep", 96, "number of runs to keep")
 	fs.StringVar(&journalFlag, "journal", "", "file for the change journal (default: /etc/transmog/journal.log on the router, memory elsewhere)")
-	fs.Var(&listen, "listen", "address to serve on, repeatable (default: the Beryl's LAN and tailnet IPs on the router, 127.0.0.1 elsewhere)")
+	fs.Var(&listen, "listen", "address to serve on, repeatable (default: the router's LAN and tailnet IPs on the router, 127.0.0.1 elsewhere)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -139,7 +139,7 @@ func serveMain(args []string, stderr io.Writer) int {
 		return report
 	}, store, hub)
 
-	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{Version: version, Scope: scope, Interval: interval, Journal: journal})
+	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{Version: version, Scope: scope, Interval: interval, Journal: journal, Model: platform.RouterModel()})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitUsage

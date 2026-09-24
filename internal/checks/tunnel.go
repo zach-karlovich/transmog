@@ -72,7 +72,7 @@ func (c ClientTunnel) Run(context.Context) Outcome {
 	if len(tainted) > 0 {
 		return Outcome{Status: Warn, Value: "client tunnel active", Expected: "no client tunnel",
 			Detail: "CLIENT-SIDE TUNNEL: " + strings.Join(tainted, "; ") +
-				". Those results describe this laptop, not the Beryl. Disconnect the laptop's VPN/Tailscale to test the Beryl."}
+				". Those results describe this laptop, not the router. Disconnect the laptop's VPN/Tailscale to test the router."}
 	}
 
 	detail := "test traffic uses the LAN (" + strings.Join(clean, "; ") + ")"

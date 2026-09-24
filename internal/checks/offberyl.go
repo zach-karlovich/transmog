@@ -15,7 +15,7 @@ var travelChecks = map[string]bool{
 }
 
 // offBerylNote prefixes the detail of every qualified result.
-const offBerylNote = "not on the Beryl, so this describes the current network: "
+const offBerylNote = "not on the travel router, so this describes the current network: "
 
 // OffBeryl reports whether a client run is on some other router's network:
 // the default gateway is known and it is not the Beryl. A missing default

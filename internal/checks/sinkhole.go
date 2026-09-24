@@ -67,7 +67,7 @@ func (c Sinkhole) Run(ctx context.Context) Outcome {
 	if sys, ok := verdicts["system"]; ok && sys.status == Fail {
 		for name, v := range verdicts {
 			if name != "system" && v.blocks {
-				details = append(details, name+" blocks ads but the system resolver does not: this machine is not using the Beryl's DNS "+
+				details = append(details, name+" blocks ads but the system resolver does not: this machine is not using the router's DNS "+
 					"(commonly iCloud Private Relay or browser DNS-over-HTTPS; see private-relay)")
 				break
 			}

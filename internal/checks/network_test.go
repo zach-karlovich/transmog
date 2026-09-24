@@ -73,7 +73,7 @@ func TestGuardOwnGear(t *testing.T) {
 	if g := berylNet().guardOwnGear(nasIP); !g.allowed || g.taint != "" {
 		t.Errorf("beryl path: %+v", g)
 	}
-	if g := tailscaleNet().guardOwnGear(nasIP); !g.allowed || !strings.Contains(g.taint, "NOT the Beryl") {
+	if g := tailscaleNet().guardOwnGear(nasIP); !g.allowed || !strings.Contains(g.taint, "NOT the router") {
 		t.Errorf("laptop tailscale must be allowed but tainted: %+v", g)
 	}
 	// The core safety rule: on a foreign network, 100.64/10 may be someone

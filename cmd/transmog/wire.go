@@ -54,12 +54,12 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 		// (seen live: the carrier's resolver answered). Ask what LAN clients
 		// ask: dnsmasq on the LAN address, which forwards to AdGuard.
 		system = checks.NewDirectResolver(netip.AddrPortFrom(cfg.RouterAddr, 53))
-		dnsResolvers = []checks.NamedResolver{{Name: "beryl " + cfg.RouterAddr.String(), Resolver: system}}
+		dnsResolvers = []checks.NamedResolver{{Name: "router " + cfg.RouterAddr.String(), Resolver: system}}
 	case network.OnBerylLAN():
 		dnsResolvers = append(dnsResolvers, checks.NamedResolver{
-			Name: "beryl " + cfg.RouterAddr.String(), Resolver: checks.NewDirectResolver(netip.AddrPortFrom(cfg.RouterAddr, 53))})
+			Name: "router " + cfg.RouterAddr.String(), Resolver: checks.NewDirectResolver(netip.AddrPortFrom(cfg.RouterAddr, 53))})
 	default:
-		skippedBeryl = "direct query to the Beryl skipped: not on its LAN"
+		skippedBeryl = "direct query to the router skipped: not on its LAN"
 	}
 
 	// Private Relay is a property of the network's resolver: ask the Beryl
@@ -161,6 +161,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Hostname:    os.Hostname,
 		},
 		checks.RemoteAccess{ReadUCI: platform.ReadUCI, Processes: platform.ProcessNames},
+		checks.Firmware{Model: platform.RouterModel(), Version: platform.GLFirmware()},
 	}
 }
 

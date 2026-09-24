@@ -108,7 +108,7 @@
     if (v.portal && r["captive-portal"].value === "portal: log in") {
       return "The hotel network wants a login. Flip the switch toward the dot, open any http:// page on a device to get the login screen, then flip it back. Checks resume on their own.";
     }
-    if (v.portal) return "Nothing answers through the Beryl's uplink. Checks that need the internet are paused until it does.";
+    if (v.portal) return "Nothing answers through the router's uplink. Checks that need the internet are paused until it does.";
     if (v.status === "fail") {
       return "Failing: " + v.ids.map((id) => id + (r[id].value ? " (" + r[id].value + ")" : "")).join(", ") + ".";
     }
@@ -546,7 +546,7 @@
 
   function renderMeta() {
     const report = shownReport();
-    const bits = [boot.scope === "router" ? "on the Beryl" : "on this device"];
+    const bits = [boot.scope === "router" ? "on " + (boot.model || "the router") : "on this device"];
     if (report && report.version) bits.push(report.version);
     $("meta").textContent = bits.join(" · ");
     const f = $("footer");

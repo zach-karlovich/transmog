@@ -57,11 +57,11 @@ func (c DNSPath) Run(context.Context) Outcome {
 		return Outcome{Status: Warn, Value: "none", Expected: expected, Detail: "no nameservers configured"}
 	case len(others) > 0:
 		return Outcome{Status: Warn, Value: value, Expected: expected, Detail: fmt.Sprintf(
-			"DNS goes to %s, not the Beryl: ad blocking and DNS privacy results describe that resolver",
+			"DNS goes to %s, not the router: ad blocking and DNS privacy results describe that resolver",
 			strings.Join(others, ", "))}
 	}
 	return Outcome{Status: Pass, Value: value, Expected: expected,
-		Detail: "the configured DNS server is the Beryl; apps can still bypass it (iCloud Private Relay, browser DNS-over-HTTPS), so dns-sinkhole compares real answers"}
+		Detail: "the configured DNS server is the router; apps can still bypass it (iCloud Private Relay, browser DNS-over-HTTPS), so dns-sinkhole compares real answers"}
 }
 
 // parseNameservers returns the "nameserver" entries of a resolv.conf,
