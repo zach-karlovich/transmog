@@ -149,6 +149,8 @@ ssh root@192.168.8.1 transmog failtest
 | `plex-identity` | Plex answers with the pinned machine identifier |
 | `acl-blocked` | Known services on home gear time out, proving the tailnet ACL drops them |
 | `tailnet-routes` | (router) The hotel's subnet, which GL advertises, is not approved in the tailnet |
+| `wan-exposure` | (router) No service on the Beryl and no port forward is open to the hotel network, per the firewall config |
+| `wan-identity` | (router) The uplink MAC is randomized and DHCP does not announce the device model (privacy: warns, never fails) |
 | `speed` | Throughput is enough for 4K (opt-in) |
 
 ## Design principles

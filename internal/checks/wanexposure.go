@@ -1,0 +1,210 @@
+package checks
+
+// wan-exposure: what can the hotel network reach on the Beryl itself?
+//
+// The Beryl is a guest on someone else's network. The check lists the
+// sockets listening on the WAN address (or on every address) and asks the
+// firewall configuration whether WAN input reaches them: the wan zone's
+// input policy and any rule accepting input from wan. Port forwards from
+// the WAN are exposure too. Nothing is sent; no one is scanned.
+//
+// A pass proves: listeners were read (positive control) and the firewall
+// config lets none of them, and no port forward, be reached from the WAN.
+//
+// A pass does NOT prove: what firewall include scripts add at runtime (GL
+// ships several); it reads /etc/config/firewall, not the live iptables.
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"strconv"
+	"strings"
+
+	"github.com/zach-karlovich/transmog/internal/platform"
+)
+
+// WANExposure compares listening sockets with the WAN firewall policy.
+type WANExposure struct {
+	Net           Network
+	ReadFirewall  func() ([]platform.UCISection, error) // /etc/config/firewall
+	ReadListeners func() ([]platform.Listener, error)
+}
+
+func (WANExposure) Info() Info {
+	return Info{ID: "wan-exposure", Category: "router", Scope: ScopeRouter}
+}
+
+func (c WANExposure) Run(context.Context) Outcome {
+	const expected = "no service or port forward open to the WAN"
+	fw, err := c.ReadFirewall()
+	if err != nil {
+		return Outcome{Status: Warn, Value: "firewall unreadable", Expected: expected, Detail: err.Error()}
+	}
+	listeners, err := c.ReadListeners()
+	if err != nil || len(listeners) == 0 {
+		return Outcome{Status: Warn, Value: "sockets unreadable", Expected: expected, Detail: fmt.Sprint("no listening sockets read: ", err)}
+	}
+	policy, ok := wanInputPolicy(fw)
+	if !ok {
+		return Outcome{Status: Warn, Value: "no wan zone", Expected: expected, Detail: "the firewall config has no zone named wan"}
+	}
+
+	wanAddrs := map[netip.Addr]bool{}
+	for _, l := range c.Net.Locals {
+		if l.Interface == c.Net.Gateway.Interface {
+			wanAddrs[l.Addr] = true
+		}
+	}
+	var open, reachable []string
+	for _, l := range listeners {
+		if !l.Wildcard() && !wanAddrs[l.Addr] {
+			continue
+		}
+		reachable = append(reachable, l.Proto+"/"+strconv.Itoa(int(l.Port)))
+		if policy == "ACCEPT" || wanRuleAccepts(fw, l) {
+			open = append(open, l.String())
+		}
+	}
+	forwards, passthrough := wanForwards(fw)
+
+	var notes []string
+	if len(passthrough) > 0 {
+		notes = append(notes, "WAN to LAN allowed for "+strings.Join(passthrough, ", ")+" (OpenWrt defaults; remove the rules if nothing on the LAN needs them)")
+	}
+	if len(open)+len(forwards) > 0 {
+		var all []string
+		all = append(all, open...)
+		all = append(all, forwards...)
+		return Outcome{Status: Fail, Value: fmt.Sprintf("%d open to the WAN", len(all)), Expected: expected,
+			Detail: strings.Join(append([]string{"reachable from the hotel network: " + summarize(all, 8)}, notes...), "; ")}
+	}
+	return Outcome{Status: Pass, Value: "nothing open", Expected: expected,
+		Detail: strings.Join(append([]string{fmt.Sprintf("%d services listen on the WAN side (%s); WAN input policy %s and no rule opens them",
+			len(uniqStrings(reachable)), summarize(uniqStrings(reachable), 6), policy)}, notes...), "; ")}
+}
+
+// wanInputPolicy is the wan zone's input policy, falling back to the
+// defaults section as fw3 does.
+func wanInputPolicy(fw []platform.UCISection) (string, bool) {
+	def := "ACCEPT" // fw3's own default when nothing is configured
+	for _, s := range fw {
+		if s.Type == "defaults" && s.Get("input") != "" {
+			def = s.Get("input")
+		}
+	}
+	for _, s := range fw {
+		if s.Type == "zone" && s.Get("name") == "wan" {
+			if p := s.Get("input"); p != "" {
+				return strings.ToUpper(p), true
+			}
+			return strings.ToUpper(def), true
+		}
+	}
+	return "", false
+}
+
+// wanRuleAccepts reports whether an enabled rule accepts input from wan to
+// this listener's protocol, port and address family.
+func wanRuleAccepts(fw []platform.UCISection, l platform.Listener) bool {
+	for _, s := range fw {
+		if s.Type != "rule" || s.Get("src") != "wan" || s.Get("dest") != "" ||
+			s.Get("enabled") == "0" || !strings.EqualFold(s.Get("target"), "ACCEPT") {
+			continue
+		}
+		switch s.Get("family") {
+		case "ipv4":
+			if l.Addr.Is6() && !l.Wildcard() {
+				continue
+			}
+		case "ipv6":
+			if l.Addr.Is4() {
+				continue
+			}
+		}
+		if protoMatches(s.Get("proto"), l.Proto) && portMatches(s.Get("dest_port"), l.Port) {
+			return true
+		}
+	}
+	return false
+}
+
+func protoMatches(spec, proto string) bool {
+	if spec == "" || spec == "all" {
+		return true
+	}
+	for _, p := range strings.Fields(spec) {
+		if p == proto || p == "tcpudp" {
+			return true
+		}
+	}
+	return false
+}
+
+// portMatches handles "22", "33434:33689", "67-68" and space-separated lists.
+func portMatches(spec string, port uint16) bool {
+	if spec == "" {
+		return true
+	}
+	for _, p := range strings.Fields(spec) {
+		lo, hi, isRange := strings.Cut(strings.ReplaceAll(p, "-", ":"), ":")
+		a, err := strconv.Atoi(lo)
+		if err != nil {
+			continue
+		}
+		b := a
+		if isRange {
+			if b, err = strconv.Atoi(hi); err != nil {
+				continue
+			}
+		}
+		if int(port) >= a && int(port) <= b {
+			return true
+		}
+	}
+	return false
+}
+
+// wanForwards lists port forwards from the WAN (exposure) and protocol
+// passthrough rules from WAN to LAN (noted, not failed).
+func wanForwards(fw []platform.UCISection) (forwards, passthrough []string) {
+	for _, s := range fw {
+		if s.Get("src") != "wan" || s.Get("enabled") == "0" {
+			continue
+		}
+		switch {
+		case s.Type == "redirect" && (s.Get("target") == "" || strings.EqualFold(s.Get("target"), "DNAT")):
+			forwards = append(forwards, fmt.Sprintf("port forward %s/%s to %s:%s",
+				orDefault(s.Get("proto"), "tcp udp"), orDefault(s.Get("src_dport"), "any"), s.Get("dest_ip"), orDefault(s.Get("dest_port"), s.Get("src_dport"))))
+		case s.Type == "rule" && (s.Get("dest") == "lan" || s.Get("dest") == "*") && strings.EqualFold(s.Get("target"), "ACCEPT"):
+			what := orDefault(s.Get("proto"), "all")
+			if s.Get("family") != "" {
+				what = s.Get("family") + " " + what
+			}
+			if port := s.Get("dest_port"); port != "" {
+				what += "/" + port
+			}
+			passthrough = append(passthrough, what)
+		}
+	}
+	return forwards, passthrough
+}
+
+func orDefault(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+func uniqStrings(xs []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range xs {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}

@@ -138,6 +138,23 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 				return platform.ReadTailscalePrefs(ctx, platform.TailscaleSocket)
 			},
 		},
+		checks.WANExposure{
+			Net:           network,
+			ReadFirewall:  func() ([]platform.UCISection, error) { return platform.ReadUCI("firewall") },
+			ReadListeners: platform.ReadListeners,
+		},
+		checks.WANIdentity{
+			Net: network,
+			InterfaceMAC: func(name string) (net.HardwareAddr, error) {
+				ifc, err := net.InterfaceByName(name)
+				if err != nil {
+					return nil, err
+				}
+				return ifc.HardwareAddr, nil
+			},
+			ReadNetwork: func() ([]platform.UCISection, error) { return platform.ReadUCI("network") },
+			Hostname:    os.Hostname,
+		},
 	}
 }
 
