@@ -13,8 +13,11 @@ package checks
 // LAN traffic (0x8000 on fw 4.8.1) and marked packets take other rules.
 //
 // A pass proves: under the home profile, LAN traffic is routed into the
-// tunnel now (positive control: the same resolver reproduces the live path)
-// and every mark is dropped when Tailscale's rules are removed.
+// tunnel now (positive control: the same resolver reproduces the live path),
+// and, with the kill switch on, every mark is dropped when Tailscale's rules
+// are removed. With the kill switch off (the default), fail-open while
+// Tailscale restarts is the chosen trade: it is explained in the detail, not
+// flagged on every run, and lan-leak catches traffic that actually leaves.
 //
 // A pass does NOT prove: what iptables does (the kernel's routing decision is
 // modeled, not the firewall's), or behavior for rules that jump (goto). The
@@ -58,7 +61,7 @@ type FailClosed struct {
 }
 
 func (FailClosed) Info() Info {
-	return Info{ID: "fail-closed", Category: "tunnel", Scope: ScopeRouter}
+	return Info{ID: "fail-closed", Category: "egress", Scope: ScopeRouter}
 }
 
 func (c FailClosed) Run(context.Context) Outcome {
@@ -106,18 +109,20 @@ func (c FailClosed) Run(context.Context) Outcome {
 	case len(leaksNow) > 0:
 		return Outcome{Status: Fail, Value: "leaking now", Expected: expected,
 			Detail: detail(prefix("now: ", leaksNow), notes)}
-	case len(leaksDown) > 0 && !c.KillSwitch:
-		return Outcome{Status: Warn, Value: "fail-open (kill switch off)", Expected: expected,
-			Detail: detail(prefix("if Tailscale drops or restarts (GL restarts it on every WAN reconnect): ", leaksDown),
-				[]string{"during that time the hotel network sees which sites LAN devices connect to; HTTPS content stays encrypted",
-					"lan-leak fails if it catches traffic leaving this way",
-					"strict mode: set kill_switch to true to drop that traffic instead (no internet while Tailscale is down)"},
+	case len(leaksDown) > 0 && !c.KillSwitch && tunnelNow:
+		return Outcome{Status: Pass, Value: "in tunnel (kill switch off)", Expected: expected,
+			Detail: detail([]string{"LAN traffic is in the tunnel now",
+				"kill switch is off by choice: while Tailscale restarts (GL does so on every WAN reconnect), LAN traffic uses the hotel network, which then sees the sites but not HTTPS content",
+				"lan-leak fails if it catches traffic leaving that way; set kill_switch to true to drop it instead"},
 				notes)}
-	case len(leaksDown) > 0:
+	case len(leaksDown) > 0 && c.KillSwitch:
 		return Outcome{Status: Fail, Value: "fail-open", Expected: expected,
 			Detail: detail(prefix("if Tailscale's rules drop (every WAN reconnect restarts it): ", leaksDown),
 				[]string{fmt.Sprintf("fix: the transmog kill switch (a LAN blackhole rule at priority %d, kept in sync by transmog serve)", KillSwitchPriority)},
 				notes)}
+	case !tunnelNow && len(leaksDown) > 0:
+		return Outcome{Status: Warn, Value: "tunnel down", Expected: expected,
+			Detail: detail([]string{"Tailscale is not routing LAN traffic now"}, prefix("now: ", now.Held), notes)}
 	case !tunnelNow:
 		return Outcome{Status: Warn, Value: "tunnel down, LAN held", Expected: expected,
 			Detail: detail([]string{"Tailscale is not routing LAN traffic now, and it is dropped instead of leaking"}, prefix("now: ", now.Held), notes)}

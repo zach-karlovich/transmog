@@ -118,6 +118,11 @@ button:focus-visible, .tick-hit:focus-visible { outline: 2px solid var(--focus);
    history strips line up in time (small multiples). */
 .checks { margin-top: 0.4rem; }
 .group { margin-top: 1.6rem; }
+.group h2 { cursor: pointer; }
+.group h2:hover { color: var(--ink); }
+.row.summary { cursor: pointer; }
+.row.summary .id { color: var(--muted); }
+.row.summary:hover .id { color: var(--ink); text-decoration: none; }
 .group h2, .perf h2 {
   font-weight: 400;
   font-variant: small-caps;

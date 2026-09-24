@@ -5,10 +5,10 @@
 (function () {
   const boot = JSON.parse(document.getElementById("boot").textContent);
 
-  const SECTIONS = {
-    network: "This device", tunnel: "This device", egress: "Egress", dns: "DNS",
-    tailnet: "Home & tailnet", performance: "Performance",
-  };
+  // Headings per check category, from the server (checks.SectionTitles),
+  // so the page and the terminal group the same way.
+  const SECTIONS = boot.sections || {};
+  const RANK = { skip: 0, pass: 1, warn: 2, fail: 3 };
   const MARKS = { pass: "✓", warn: "!", fail: "✗", skip: "–" };
   const STRIP_RUNS = 96; // ticks drawn per strip, newest at the right
   const TICK_W = 3;
@@ -21,6 +21,7 @@
     selected: null,               // run id being inspected, null = latest
     selectedReport: null,
     open: new Set(),              // check ids whose detail is expanded by hand
+    openGroups: new Set(),        // section titles expanded by hand
     message: "",
     error: false,
   };
@@ -87,6 +88,8 @@
       if (r.status === "fail") failed.push(r.id);
       if (r.status === "warn") warned.push(r.id);
     }
+    const leak = report.results.find((r) => r.id === "lan-leak");
+    if (leak && leak.status === "fail") return { status: "fail", title: "Leak: traffic is leaving outside the tunnel.", ids: failed };
     if (failed.length) return { status: "fail", title: "Not fully protected.", ids: failed };
     if (report.off_beryl) return { status: "warn", title: "Not on the travel router.", ids: warned };
     if (warned.length) return { status: "warn", title: "Protected, with warnings.", ids: warned };
@@ -105,6 +108,7 @@
     }
     const parts = [];
     if (ok("egress-ipv4")) parts.push("traffic exits at " + r["egress-ipv4"].value);
+    if (ok("lan-leak")) parts.push("nothing leaks around the tunnel");
     if (ok("dns-resolver")) parts.push("DNS resolves through " + r["dns-resolver"].value.replace(/ \(.*\)$/, ""));
     if (ok("dns-sinkhole")) parts.push("ads are blocked");
     if (ok("plex-identity")) parts.push("Plex answers");
@@ -196,18 +200,32 @@
     return summary && summary.checks ? summary.checks[id] : undefined;
   }
 
-  // One strip per check, all aligned: tick i is the i-th most recent run.
-  function strip(id) {
+  // Checks that only apply elsewhere (client or router) say nothing here.
+  const outOfScope = (r) => r.status === "skip" && /^valid on /.test(r.detail || "");
+
+  // The worst status among ids in one run summary, or undefined.
+  function worstAt(run, ids) {
+    let w;
+    for (const id of ids) {
+      const st = statusAt(run, id);
+      if (st && (w === undefined || RANK[st] > RANK[w])) w = st;
+    }
+    return w;
+  }
+
+  // One strip per row, all aligned: tick i is the i-th most recent run. A
+  // group's strip shows the worst of its checks in each run.
+  function strip(ids, label) {
     const runs = state.history.slice(-STRIP_RUNS);
     const width = STRIP_RUNS * TICK_W;
     const s = svg("svg", {
       class: "strip", width, height: STRIP_H, viewBox: "0 0 " + width + " " + STRIP_H,
       preserveAspectRatio: "none", role: "img",
-      "aria-label": id + " history, " + runs.length + " runs",
+      "aria-label": label + " history, " + runs.length + " runs",
     });
     const offset = STRIP_RUNS - runs.length;
     runs.forEach((run, i) => {
-      const st = statusAt(run, id);
+      const st = worstAt(run, ids);
       if (!st) return;
       const x = (offset + i) * TICK_W;
       const h = st === "fail" ? STRIP_H : st === "warn" ? STRIP_H * 0.7 : st === "skip" ? 2 : STRIP_H * 0.45;
@@ -225,22 +243,62 @@
     return s;
   }
 
+  // Checks are grouped by section. A group where everything passed is one
+  // line; a group with problems shows only those, plus a line for the rest.
+  // Clicking a heading or summary line expands the whole group.
   function renderChecks() {
     const root = $("checks");
     root.replaceChildren();
-    const results = shownResults().filter((r) => r.id !== "speed");
-    let section = null, group = null;
-    for (const r of results) {
+    const groups = [];
+    for (const r of shownResults()) {
+      if (r.id === "speed" || outOfScope(r)) continue;
       const title = SECTIONS[r.category] || "Other";
-      if (title !== section) {
-        section = title;
-        group = el("div", "group");
-        group.appendChild(el("h2", null, title));
-        if (!root.children.length) group.appendChild(axis());
-        root.appendChild(group);
-      }
-      group.appendChild(row(r));
+      let g = groups.find((x) => x.title === title);
+      if (!g) groups.push((g = { title, rows: [] }));
+      g.rows.push(r);
     }
+    groups.forEach((g, i) => {
+      const box = el("div", "group");
+      const h = el("h2", null, g.title);
+      h.addEventListener("click", () => toggleGroup(g.title));
+      box.appendChild(h);
+      if (i === 0) box.appendChild(axis());
+
+      const open = state.openGroups.has(g.title);
+      const problems = g.rows.filter((r) => !r.pending && (r.status === "warn" || r.status === "fail"));
+      const shown = open ? g.rows : problems;
+      for (const r of shown) box.appendChild(row(r));
+      if (!open && shown.length < g.rows.length) box.appendChild(summaryRow(g, problems.length > 0));
+      root.appendChild(box);
+    });
+  }
+
+  function toggleGroup(title) {
+    state.openGroups.has(title) ? state.openGroups.delete(title) : state.openGroups.add(title);
+    renderChecks();
+  }
+
+  // The collapsed remainder of a group: "all 4 passed", or "3 more passed"
+  // under its problems, or live progress while a run is in flight.
+  function summaryRow(g, afterProblems) {
+    const rest = g.rows.filter((r) => r.pending || (r.status !== "warn" && r.status !== "fail"));
+    const pending = rest.filter((r) => r.pending).length;
+    const passed = rest.filter((r) => !r.pending && r.status === "pass").length;
+    const skipped = rest.filter((r) => !r.pending && r.status === "skip").length;
+    let label;
+    if (pending) label = "checking, " + (g.rows.length - pending) + " of " + g.rows.length + " done";
+    else if (afterProblems) label = passed + " more passed";
+    else label = (passed === 1 ? "passed" : "all " + passed + " passed");
+    if (!pending && skipped) label += ", " + skipped + " skipped";
+
+    const div = el("div", "row summary " + (pending ? "pending" : passed ? "pass" : "skip"));
+    div.title = "Show every check in " + g.title;
+    div.append(el("span", "mark", pending ? "·" : passed ? MARKS.pass : MARKS.skip), el("span", "id", label), el("span", "value"));
+    const st = el("span", "strip");
+    st.appendChild(strip(rest.map((r) => r.id), g.title));
+    div.appendChild(st);
+    div.addEventListener("click", () => toggleGroup(g.title));
+    return div;
   }
 
   function axis() {
@@ -268,7 +326,7 @@
       el("span", "value", r.status === "skip" ? "skipped" : r.value || "–"),
     );
     const s = el("span", "strip");
-    s.appendChild(strip(r.id));
+    s.appendChild(strip([r.id], r.id));
     div.appendChild(s);
 
     const open = state.open.has(r.id) ? !autoOpen(r) : autoOpen(r);

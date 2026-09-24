@@ -75,13 +75,13 @@ func TestFailClosedGLDefaultIsFailOpen(t *testing.T) {
 	}
 }
 
-func TestFailClosedKillSwitchOffIsAWarning(t *testing.T) {
+func TestFailClosedKillSwitchOffPassesWhileInTunnel(t *testing.T) {
 	o := FailClosed{
 		Expect:     ExpectedProfile{Profile: config.ProfileHome},
 		Net:        routerNetwork(),
 		ReadPolicy: func() (platform.Policy, error) { return glPolicy(false), nil },
 	}.Run(context.Background())
-	if o.Status != Warn || o.Value != "fail-open (kill switch off)" {
+	if o.Status != Pass || o.Value != "in tunnel (kill switch off)" || !strings.Contains(o.Detail, "HTTPS content") {
 		t.Fatalf("got %+v", o)
 	}
 }

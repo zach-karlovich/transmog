@@ -38,13 +38,3 @@ var statusStyles = map[checks.Status]statusStyle{
 	checks.Fail: {"✗", red},
 	checks.Skip: {"–", dim},
 }
-
-// sectionTitle maps a check category to the heading it is grouped under.
-var sectionTitle = map[string]string{
-	"network":     "This device",
-	"tunnel":      "This device",
-	"egress":      "Egress",
-	"dns":         "DNS",
-	"tailnet":     "Home & tailnet",
-	"performance": "Performance",
-}

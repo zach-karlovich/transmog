@@ -43,7 +43,7 @@ func TestRenderPlainHasNoColorCodes(t *testing.T) {
 		t.Fatal("plain output must not contain ANSI escapes")
 	}
 	for _, want := range []string{
-		"THIS DEVICE", "EGRESS", "DNS", "HOME & TAILNET", // grouped sections
+		"THIS DEVICE", "TUNNEL", "DNS", "HOME & TAILNET", // grouped sections
 		"✓  on-beryl", "✗  dns-resolver", "!  acl-blocked", "–  nas-ping",
 		"expected: 74.63.16.0/20", // failures show what a pass needs
 		"2 passed", "1 warning", "1 failed", "1 skipped",
@@ -73,17 +73,37 @@ func TestRenderColorWhenEnabled(t *testing.T) {
 	}
 }
 
-// Passing checks show one summary line by default; the rest needs -v.
+// Passing checks are one line (their value) by default; detail needs -v.
 func TestPassDetailIsConciseUnlessVerbose(t *testing.T) {
 	short := render(t, Term{Width: 100}, Options{})
-	if strings.Contains(short, "observers:") {
-		t.Error("passing check should hide secondary detail by default")
+	if strings.Contains(short, "observers:") || strings.Contains(short, "traffic exits through home") {
+		t.Error("passing check should show only its value by default")
 	}
-	if !strings.Contains(short, "traffic exits through home") {
-		t.Error("passing check should keep its summary line")
+	if !strings.Contains(short, "egress-ipv4   203.0.113.7") {
+		t.Error("passing check should keep its value")
 	}
-	if long := render(t, Term{Width: 100}, Options{Verbose: true}); !strings.Contains(long, "observers:") {
+	long := render(t, Term{Width: 100}, Options{Verbose: true})
+	if !strings.Contains(long, "observers:") || !strings.Contains(long, "traffic exits through home") {
 		t.Error("verbose should show all detail")
+	}
+}
+
+// Checks that only apply elsewhere are hidden unless verbose.
+func TestOutOfScopeSkipsHidden(t *testing.T) {
+	r := sampleReport()
+	r.Results = append(r.Results, checks.Result{ID: "fail-closed", Category: "egress", Status: checks.Skip,
+		Detail: "valid on router only; running as client"})
+	var b strings.Builder
+	if err := Render(&b, Term{Width: 100}, r, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), "fail-closed") {
+		t.Error("out-of-scope skip should be hidden")
+	}
+	b.Reset()
+	_ = Render(&b, Term{Width: 100}, r, Options{Verbose: true})
+	if !strings.Contains(b.String(), "fail-closed") {
+		t.Error("verbose should list it")
 	}
 }
 

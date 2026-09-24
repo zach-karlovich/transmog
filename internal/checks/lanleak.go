@@ -38,7 +38,7 @@ type LanLeak struct {
 }
 
 func (LanLeak) Info() Info {
-	return Info{ID: "lan-leak", Category: "tunnel", Scope: ScopeRouter}
+	return Info{ID: "lan-leak", Category: "egress", Scope: ScopeRouter}
 }
 
 func (c LanLeak) Run(ctx context.Context) Outcome {

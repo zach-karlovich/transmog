@@ -35,7 +35,7 @@ func RunAll(ctx context.Context, here Scope, list []Check, onDone func(Result)) 
 
 		if !info.Scope.Allows(here) {
 			results[i].Status = Skip
-			results[i].Detail = fmt.Sprintf("valid on %s only; running as %s", info.Scope, here)
+			results[i].Detail = fmt.Sprintf(scopeSkipPrefix+"%s only; running as %s", info.Scope, here)
 			if onDone != nil {
 				onDone(results[i])
 			}

@@ -68,6 +68,16 @@ type Verdict struct {
 	IDs    []string `json:"ids,omitempty"` // the checks that decided it
 }
 
+// status returns the status of one check, or "" when it is not in the report.
+func (r Report) status(id string) Status {
+	for _, res := range r.Results {
+		if res.ID == id {
+			return res.Status
+		}
+	}
+	return ""
+}
+
 // Verdict summarizes the report. Off the Beryl the headline says so first,
 // because nothing else in the report is about the travel setup.
 func (r Report) Verdict() Verdict {
@@ -81,6 +91,8 @@ func (r Report) Verdict() Verdict {
 		}
 	}
 	switch {
+	case r.status("lan-leak") == Fail:
+		return Verdict{Status: Fail, Title: "Leak: traffic is leaving outside the tunnel", IDs: failed}
 	case len(failed) > 0:
 		return Verdict{Status: Fail, Title: "Not fully protected", IDs: failed}
 	case r.OffBeryl:

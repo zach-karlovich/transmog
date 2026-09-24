@@ -99,6 +99,8 @@ type boot struct {
 	History   []Summary      `json:"history"`
 	State     Progress       `json:"state"`
 	Viewer    Viewer         `json:"viewer"`
+	// Sections maps check categories to headings (checks.SectionTitles).
+	Sections map[string]string `json:"sections"`
 }
 
 // Viewer is the browser's address as this server sees it, so the page can
@@ -132,6 +134,7 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	b := boot{
 		Version: h.site.Version, Scope: h.site.Scope, IntervalS: int(h.site.Interval.Seconds()),
 		History: h.store.History(), State: h.runner.State(), Viewer: viewerOf(r),
+		Sections: checks.SectionTitles,
 	}
 	if latest, ok := h.store.Latest(); ok {
 		b.Latest = &latest

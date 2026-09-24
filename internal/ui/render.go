@@ -11,9 +11,10 @@ import (
 
 // Options control how much is shown.
 type Options struct {
-	// Verbose shows every detail line for every check. By default passing
-	// checks show only their first detail line; warnings and failures always
-	// show everything.
+	// Verbose shows every check with every detail line. By default passing
+	// checks are one line (their value), checks that only apply elsewhere
+	// (client or router) are hidden, and warnings and failures show
+	// everything.
 	Verbose bool
 }
 
@@ -32,7 +33,12 @@ func Render(w io.Writer, t Term, r checks.Report, opt Options) error {
 	b := &strings.Builder{}
 
 	idWidth := 0
+	var shown []checks.Result
 	for _, res := range r.Results {
+		if res.OutOfScope() && !opt.Verbose {
+			continue
+		}
+		shown = append(shown, res)
 		idWidth = max(idWidth, len(res.ID))
 	}
 	valueCol := len(leftPad) + 1 + len(glyphGap) + idWidth + len(idGap)
@@ -42,8 +48,8 @@ func Render(w io.Writer, t Term, r checks.Report, opt Options) error {
 	writeHeader(b, p, r, t.Width)
 
 	section := ""
-	for _, res := range r.Results {
-		if title := sectionTitle[res.Category]; title != section {
+	for _, res := range shown {
+		if title := checks.SectionTitle(res.Category); title != section {
 			section = title
 			fmt.Fprintf(b, "\n%s%s\n", leftPad, p.paint(strings.ToUpper(section), bold, dim))
 		}
@@ -151,7 +157,7 @@ func detailLines(res checks.Result, opt Options) []string {
 	lines := splitClauses(res.Detail)
 	showAll := opt.Verbose || res.Status == checks.Warn || res.Status == checks.Fail
 	if !showAll {
-		return lines[:1]
+		return nil
 	}
 	if (res.Status == checks.Warn || res.Status == checks.Fail) && res.Expected != "" {
 		lines = append(lines, "expected: "+res.Expected)

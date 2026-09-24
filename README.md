@@ -53,8 +53,10 @@ terminal or `NO_COLOR` is set.
 ## Status page (`transmog serve`)
 
 `transmog serve` runs the checks every 15 minutes, keeps the last 96 runs (24 hours), and serves a
-status page: a one-sentence verdict, every check with a history strip of its recent runs (one tick
-per run, color only for warnings and failures), and buttons to run the checks or a speed test.
+status page: a one-sentence verdict, checks grouped by section with a history strip of recent runs
+(one tick per run, color only for warnings and failures), and buttons to run the checks or a speed
+test. A section where everything passed is a single line; one with a problem shows just that check.
+Click a section to see every check in it. Checks that only apply elsewhere are not shown.
 Results stream in live as each check finishes. Click a tick, or use the arrow keys, to see an older run.
 
 Try it on a laptop:
