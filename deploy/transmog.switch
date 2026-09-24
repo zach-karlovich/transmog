@@ -1,0 +1,52 @@
+#!/bin/sh
+# Installed as /etc/gl-switch.d/transmog.sh and selected with
+#   uci set switch-button.@main[0].func=transmog
+# GL's button handler (/etc/rc.button/switch) runs it with "on" when the side
+# switch moves away from the dot and "off" when it moves back.
+#
+#   on   exit node = exit_node.host from /etc/transmog/config.json (home)
+#   off  no exit node (direct: hotel captive portals, or when home is down)
+#
+# It changes the setting the same way the GL UI does, so the UI, the switch
+# and transmog always agree, and GL reapplies it on every WAN change. Then it
+# asks transmog for a run once Tailscale has settled.
+
+CONF=/etc/transmog/config.json
+
+log() { logger -t transmog "switch $1: $2"; }
+
+case "$1" in
+on)
+	want=$(jsonfilter -i "$CONF" -e '@.exit_node.host' 2>/dev/null)
+	[ -n "$want" ] || { log on "no exit_node.host in $CONF, nothing changed"; exit 1; }
+	;;
+off)
+	want=""
+	;;
+*)
+	echo "usage: $0 on|off" >&2
+	exit 2
+	;;
+esac
+
+have=$(uci -q get tailscale.settings.exit_node_ip)
+if [ "$have" = "$want" ]; then
+	log "$1" "exit node already ${want:-off}"
+else
+	bool() { [ "$(uci -q get "tailscale.settings.$1")" = 1 ] && echo true || echo false; }
+	params="{\"enabled\":true,\"lan_enabled\":$(bool lan_enabled),\"wan_enabled\":$(bool wan_enabled),\"exit_node_ip\":\"$want\"}"
+	if ubus call gl-session call "{\"module\":\"tailscale\",\"func\":\"set_config\",\"params\":$params}" >/dev/null; then
+		log "$1" "exit node ${have:-off} -> ${want:-off}"
+	else
+		log "$1" "GL refused the exit node change"
+		exit 1
+	fi
+fi
+
+if [ -x /etc/init.d/transmog ] && /etc/init.d/transmog enabled; then
+	( sleep 15; /etc/init.d/transmog kick ) >/dev/null 2>&1 &
+fi
+
+# GL holds a lock while switch scripts run; a short wait keeps a quick
+# double flip from racing the Tailscale restart.
+sleep 5

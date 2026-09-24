@@ -137,5 +137,6 @@ Works with macOS's GNU make 3.81.
 
 - **v0 (done):** CLI checks from a laptop.
 - **v1 (in progress):** `transmog serve` with the status page, scheduled checks and run history
-  (done, pending first deploy on the Beryl); hardware switch script; browser-side client checks.
+  (done, deployed); hardware switch script (done); fail-closed and leak audit; captive portal
+  gate; browser-side client checks.
 - **v2:** continuous capture flagging non-tunnel traffic, iperf3 against home gear.

@@ -172,13 +172,68 @@ func orUnknown(s string) string {
 	return s
 }
 
+// routerState is what the router can read about the exit node: what the user
+// asked for (GL's setting, written by the GL UI or the side switch), the
+// switch itself, and what tailscaled is actually doing.
+type routerState struct {
+	intent    platform.ExitNodeIntent
+	intentErr error
+	switchOn  bool
+	switchErr error
+	ts        platform.TailscaleStatus
+	tsErr     error
+}
+
+// routerProfile takes the expectation from the user's intent, not from
+// tailscaled: if tailscaled silently lost the exit node, expecting "direct"
+// would turn a leak into a pass. A mismatch is noted in the source, and the
+// egress checks then fail on their own. Without GL's setting (another
+// firmware), the tailscaled state stands in, as before.
+func routerProfile(base checks.ExpectedProfile, r routerState) checks.ExpectedProfile {
+	if base.Source == "flag" {
+		return base
+	}
+	if r.intentErr != nil {
+		return liveProfile(base, r.ts, r.tsErr)
+	}
+	sw := ""
+	if r.switchErr == nil {
+		sw = ", switch off"
+		if r.switchOn {
+			sw = ", switch on"
+		}
+	}
+	if !r.intent.Enabled || !r.intent.ExitNode.IsValid() {
+		src := "router: no exit node set"
+		if !r.intent.Enabled {
+			src = "router: tailscale disabled"
+		}
+		return checks.ExpectedProfile{Profile: config.ProfileDirect, Source: src + sw}
+	}
+	src := "router: exit node " + r.intent.ExitNode.String() + sw
+	switch {
+	case r.tsErr != nil:
+		src += "; tailscaled unreadable"
+	case !r.ts.Running():
+		src += "; tailscale " + strings.ToLower(orUnknown(r.ts.BackendState))
+	case len(r.ts.ExitNode) == 0:
+		src += "; tailscaled is not using it"
+	case r.ts.ExitNode[0] != r.intent.ExitNode:
+		src += "; tailscaled uses " + r.ts.ExitNode[0].String()
+	}
+	return checks.ExpectedProfile{Profile: config.ProfileHome, Source: src}
+}
+
 // resolveExpectation reads the exit node state when running on the router.
 func resolveExpectation(ctx context.Context, base checks.ExpectedProfile, scope checks.Scope) checks.ExpectedProfile {
 	if scope != checks.ScopeRouter {
 		return base
 	}
-	st, err := platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
-	return liveProfile(base, st, err)
+	var r routerState
+	r.intent, r.intentErr = platform.ReadExitNodeIntent()
+	r.switchOn, r.switchErr = platform.SwitchOn()
+	r.ts, r.tsErr = platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
+	return routerProfile(base, r)
 }
 
 // pipeline runs one complete set of checks. `transmog run` and

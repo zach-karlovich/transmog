@@ -24,9 +24,10 @@ The router's SSID is `your-wifi`.
 
 ## Setup being validated
 - Beryl joins hotel Wi-Fi or ethernet as WAN, runs Tailscale, masquerades LAN clients into the tailnet
-- Exit node (home Pi "homepi") toggled with Custom Exit Node in the GL.iNet UI. The MT3000 switch
-  (fw 4.8.1) cannot control Tailscale natively; a custom switch script is a v1 candidate, which
-  would also let router mode read the real switch state.
+- Exit node (home Pi "homepi") toggled with Custom Exit Node in the GL.iNet UI or the side switch:
+  deploy/transmog.switch (installed as /etc/gl-switch.d/transmog.sh) sets GL's exit node setting
+  (away from the dot = on = home). Router mode takes the expected profile from that setting (the
+  user's intent), not from tailscaled, and reads the switch position from GPIO.
 - Home Plex on a Synology NAS that runs Tailscale itself; transmog targets its tailnet IP on :32400.
   (tailnet_routes still supports subnet-routed targets.) Every probe beyond one Plex /identity
   request waits until the identity matches the pinned plex_machine_id, because routing through the
@@ -47,7 +48,7 @@ The router's SSID is `your-wifi`.
   at least 2 distinct operators must report the same public IP. Disagreement or too few answers is
   warn ("undetermined"), never pass. Private, CGNAT or wrong-family answers are discarded.
 - Config `expected_egress`: home | direct, overridable per run with `--expect`. The report records
-  whether the expectation came from config or the flag (the client cannot read the switch).
+  whether the expectation came from config, the flag or (router only) GL's exit node setting.
   - home: public IP must equal configured home_ip (an IP literal, never a DNS name)
   - direct: warn that traffic is unprotected
 - IPv6: decided from the local routing table first. No v6 route is a pass. With a route, any public

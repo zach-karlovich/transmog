@@ -9,7 +9,10 @@
 # Files installed, all listed in /etc/sysupgrade.conf so firmware upgrades
 # keep them:
 #   /usr/bin/transmog  /etc/transmog/  /etc/init.d/transmog
-#   /etc/hotplug.d/iface/99-transmog
+#   /etc/hotplug.d/iface/99-transmog  /etc/gl-switch.d/transmog.sh
+#
+# The side switch is pointed at transmog.sh (switch-button func "transmog").
+# GL firmware 4.8's UI cannot select custom switch scripts, so uci does it.
 
 set -eu
 
@@ -32,11 +35,12 @@ scp -O -q "$BIN" "$BERYL:/tmp/transmog.new"
 scp -O -q "$CONFIG" "$BERYL:/tmp/transmog-config.new"
 scp -O -q deploy/transmog.init "$BERYL:/tmp/transmog-init.new"
 scp -O -q deploy/transmog.hotplug "$BERYL:/tmp/transmog-hotplug.new"
+scp -O -q deploy/transmog.switch "$BERYL:/tmp/transmog-switch.new"
 
 echo "installing"
 ssh "$BERYL" 'sh -s' <<'EOF'
 set -eu
-cleanup() { rm -f /tmp/transmog.new /tmp/transmog-config.new /tmp/transmog-init.new /tmp/transmog-hotplug.new; }
+cleanup() { rm -f /tmp/transmog.new /tmp/transmog-config.new /tmp/transmog-init.new /tmp/transmog-hotplug.new /tmp/transmog-switch.new; }
 trap cleanup EXIT
 
 # Refuse a binary that does not run here (wrong architecture, truncated copy).
@@ -51,7 +55,7 @@ if [ -n "$have" ] && [ "$have" -lt "$need" ]; then
 	exit 1
 fi
 
-mkdir -p /etc/transmog /etc/hotplug.d/iface
+mkdir -p /etc/transmog /etc/hotplug.d/iface /etc/gl-switch.d
 chmod 700 /etc/transmog
 mv /tmp/transmog.new /usr/bin/transmog
 mv /tmp/transmog-config.new /etc/transmog/config.json
@@ -60,9 +64,22 @@ mv /tmp/transmog-init.new /etc/init.d/transmog
 chmod 755 /etc/init.d/transmog
 mv /tmp/transmog-hotplug.new /etc/hotplug.d/iface/99-transmog
 chmod 644 /etc/hotplug.d/iface/99-transmog
+mv /tmp/transmog-switch.new /etc/gl-switch.d/transmog.sh
+chmod 755 /etc/gl-switch.d/transmog.sh
+
+# Point the side switch at transmog.sh, unless it was deliberately given
+# another function. Selecting it does not run it: the exit node only changes
+# on the next flip.
+func=$(uci -q get switch-button.@main[0].func || true)
+if [ -z "$func" ] || [ "$func" = transmog ]; then
+	uci set switch-button.@main[0].func=transmog
+	uci commit switch-button
+else
+	echo "note: side switch is set to \"$func\"; leaving it (select transmog with: uci set switch-button.@main[0].func=transmog)"
+fi
 
 touch /etc/sysupgrade.conf
-for f in /usr/bin/transmog /etc/transmog/ /etc/init.d/transmog /etc/hotplug.d/iface/99-transmog; do
+for f in /usr/bin/transmog /etc/transmog/ /etc/init.d/transmog /etc/hotplug.d/iface/99-transmog /etc/gl-switch.d/transmog.sh; do
 	grep -qxF "$f" /etc/sysupgrade.conf || echo "$f" >>/etc/sysupgrade.conf
 done
 

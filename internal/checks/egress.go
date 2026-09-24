@@ -8,9 +8,10 @@ package checks
 //
 // A pass does NOT prove: that every protocol takes the same path (only HTTPS
 // over TCP is measured; UDP/QUIC follow the same route at the Beryl because
-// the exit node carries all IP traffic), or that the exit node state matches
-// the hardware switch (the expected profile comes from config or --expect,
-// and the result says which).
+// the exit node carries all IP traffic). On a client the expected profile
+// comes from config or --expect, since a client cannot see the switch; on the
+// router it comes from GL's exit node setting, which the switch writes. The
+// result says which.
 
 import (
 	"context"
@@ -25,7 +26,7 @@ import (
 // report never implies we observed the switch position.
 type ExpectedProfile struct {
 	Profile config.Profile
-	Source  string // "config", "flag" or "unset"
+	Source  string // "config", "flag", "unset" or a "router: ..." description
 }
 
 func (e ExpectedProfile) String() string {

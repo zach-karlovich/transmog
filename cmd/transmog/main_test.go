@@ -71,6 +71,48 @@ func TestLiveProfile(t *testing.T) {
 	}
 }
 
+func TestRouterProfile(t *testing.T) {
+	cfg := checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "config"}
+	homepi := netip.MustParseAddr("100.64.0.20")
+	other := netip.MustParseAddr("100.64.0.30")
+	running := func(exit ...netip.Addr) platform.TailscaleStatus {
+		return platform.TailscaleStatus{BackendState: "Running", ExitNode: exit}
+	}
+	home := platform.ExitNodeIntent{Enabled: true, ExitNode: homepi}
+	tests := []struct {
+		name   string
+		base   checks.ExpectedProfile
+		r      routerState
+		want   config.Profile
+		source string
+	}{
+		{"intent home, in use", cfg, routerState{intent: home, switchOn: true, ts: running(homepi)},
+			config.ProfileHome, "router: exit node 100.64.0.20, switch on"},
+		// The case this exists for: tailscaled dropped the exit node, so
+		// home is still expected and egress fails.
+		{"intent home, tailscaled lost it", cfg, routerState{intent: home, ts: running()},
+			config.ProfileHome, "router: exit node 100.64.0.20, switch off; tailscaled is not using it"},
+		{"intent home, other exit node", cfg, routerState{intent: home, ts: running(other)},
+			config.ProfileHome, "router: exit node 100.64.0.20, switch off; tailscaled uses 100.64.0.30"},
+		{"intent home, tailscale stopped", cfg, routerState{intent: home, switchErr: errors.New("no gpio"), ts: platform.TailscaleStatus{BackendState: "Stopped"}},
+			config.ProfileHome, "router: exit node 100.64.0.20; tailscale stopped"},
+		{"no exit node set", cfg, routerState{intent: platform.ExitNodeIntent{Enabled: true}, ts: running()},
+			config.ProfileDirect, "router: no exit node set, switch off"},
+		{"tailscale disabled", cfg, routerState{intent: platform.ExitNodeIntent{ExitNode: homepi}},
+			config.ProfileDirect, "router: tailscale disabled, switch off"},
+		{"no GL setting falls back to tailscaled", cfg, routerState{intentErr: errors.New("absent"), ts: running(homepi)},
+			config.ProfileHome, "tailscale exit node 100.64.0.20"},
+		{"flag wins", checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "flag"}, routerState{intent: home},
+			config.ProfileDirect, "flag"},
+	}
+	for _, tt := range tests {
+		got := routerProfile(tt.base, tt.r)
+		if got.Profile != tt.want || got.Source != tt.source {
+			t.Errorf("%s: got %+v", tt.name, got)
+		}
+	}
+}
+
 func TestDetectScopeOverride(t *testing.T) {
 	if s, err := detectScope("router"); err != nil || s != checks.ScopeRouter {
 		t.Fatalf("got %v %v", s, err)
