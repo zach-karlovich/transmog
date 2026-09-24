@@ -198,3 +198,7 @@ make release            # dist/release: archives per architecture + SHA256SUMS
 ```
 
 Requires Go 1.27+. Works with macOS's GNU make 3.81. Changes are listed in CHANGELOG.md.
+
+## License
+
+MIT, see LICENSE.
