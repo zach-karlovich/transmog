@@ -70,8 +70,9 @@ The router's SSID is `your-wifi`.
 - Router mode: results as JSON in /tmp (RAM), keep last N runs; push each run home over the tailnet
 - Router triggers: WAN up, every 15 min, toggle switch change, "Run now" button
 - HTTP server binds ONLY to LAN (192.168.8.1:8088) and the Beryl's Tailscale IP. Never WAN.
-- Router deploy: scp to /usr/bin/transmog, procd init script in deploy/, add binary + config
-  to /etc/sysupgrade.conf
+- Router deploy: deploy/install.sh (repo or release archive) installs the binary, procd init,
+  hotplug and switch scripts, lists them in /etc/sysupgrade.conf, and never overwrites an existing
+  router config; `transmog setup` writes the config by discovery. `make release` builds archives.
 - Config in config.local.json (gitignored); ship config.local.json.example
 
 ## Checks (by milestone)
