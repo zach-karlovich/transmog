@@ -198,3 +198,22 @@ func TestEveryCheckHasAbout(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupJSONHelpers(t *testing.T) {
+	doc := map[string]any{"exit_node": map[string]any{"host": "100.64.0.20", "blocked_ports": []any{22.0, 6443.0}}}
+	if str(doc, "exit_node", "host") != "100.64.0.20" || str(doc, "nas", "host") != "" {
+		t.Fatal("str")
+	}
+	set(doc, "100.64.0.30", "nas", "host")
+	set(doc, "100.64.0.21", "exit_node", "host")
+	if str(doc, "nas", "host") != "100.64.0.30" || str(doc, "exit_node", "host") != "100.64.0.21" {
+		t.Fatalf("set: %v", doc)
+	}
+	// Values setup does not manage survive.
+	if ports := doc["exit_node"].(map[string]any)["blocked_ports"].([]any); len(ports) != 2 {
+		t.Fatalf("blocked_ports lost: %v", doc)
+	}
+	if pick("kept", "found") != "kept" || pick("", "found") != "found" {
+		t.Fatal("pick")
+	}
+}

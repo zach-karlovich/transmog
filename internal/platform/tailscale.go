@@ -182,9 +182,10 @@ func parsePrefixes(in []string) []netip.Prefix {
 
 // TailscalePeer is another node in the tailnet, as this node sees it.
 type TailscalePeer struct {
-	HostName string
-	Addrs    []netip.Addr
-	Online   bool
+	HostName       string
+	Addrs          []netip.Addr
+	Online         bool
+	ExitNodeOption bool // offers itself as an exit node
 }
 
 // ReadTailscalePeers lists the other nodes in the tailnet.
@@ -202,9 +203,10 @@ func ReadTailscalePeers(ctx context.Context, socket string) ([]TailscalePeer, er
 func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {
 	var doc struct {
 		Peer map[string]struct {
-			HostName     string
-			TailscaleIPs []string
-			Online       bool
+			HostName       string
+			TailscaleIPs   []string
+			Online         bool
+			ExitNodeOption bool
 		}
 	}
 	if err := json.NewDecoder(r).Decode(&doc); err != nil {
@@ -212,7 +214,7 @@ func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {
 	}
 	var out []TailscalePeer
 	for _, p := range doc.Peer {
-		out = append(out, TailscalePeer{HostName: p.HostName, Addrs: parseAddrs(p.TailscaleIPs), Online: p.Online})
+		out = append(out, TailscalePeer{HostName: p.HostName, Addrs: parseAddrs(p.TailscaleIPs), Online: p.Online, ExitNodeOption: p.ExitNodeOption})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].HostName < out[j].HostName })
 	return out, nil

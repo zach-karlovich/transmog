@@ -210,3 +210,13 @@ func hostOf(rawURL string) string {
 	}
 	return u.Host
 }
+
+// Consensus returns the public IPv4 address the observers agree on, for
+// `transmog setup`.
+func (r *ObserverRound) Consensus(ctx context.Context) (netip.Addr, error) {
+	c := agree(r.Get(ctx))
+	if !c.ok {
+		return netip.Addr{}, errors.New(c.reason)
+	}
+	return c.addr, nil
+}

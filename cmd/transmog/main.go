@@ -4,6 +4,7 @@
 //	transmog run [flags]    run checks once, print a table, write JSON
 //	transmog serve [flags]  run on a schedule and serve a status page
 //	transmog killswitch     match the LAN kill switch to GL's exit node (router)
+//	transmog setup          create or update the router's config (router)
 //	transmog failtest       stop Tailscale briefly and watch for leaks (router)
 //	transmog version        print the version
 package main
@@ -58,6 +59,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		return serveMain(args[1:], stderr)
 	case "killswitch":
 		return killSwitchMain(args[1:], stdout, stderr)
+	case "setup":
+		return setupMain(args[1:], os.Stdin, stdout, stderr)
 	case "failtest":
 		return failtestMain(args[1:], os.Stdin, stdout, stderr)
 	case "version", "-version", "--version":
@@ -73,6 +76,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: transmog run [--config file] [--expect home|direct] [--scope client|router] [--speed] [-v] [--out dir]")
 	fmt.Fprintln(w, "       transmog serve [--config file] [--listen addr:port]... [--interval 15m] [--keep 96] [--out dir]")
 	fmt.Fprintln(w, "       transmog killswitch   (router: match the LAN kill switch to GL's exit node)")
+	fmt.Fprintln(w, "       transmog setup [--yes]   (router: create or update the config)")
 	fmt.Fprintln(w, "       transmog failtest [--seconds 20] [--yes]   (router: stop Tailscale, watch for leaks)")
 	fmt.Fprintln(w, "       transmog version")
 }

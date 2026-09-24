@@ -181,6 +181,14 @@ var (
 	defaultMin1080pMbps = 12.0 // high-bitrate 1080p
 )
 
+// Default returns a config with every default applied and nothing
+// site-specific set.
+func Default() *Config {
+	c := &Config{}
+	_ = c.finish()
+	return c
+}
+
 // Load reads path, applies defaults and validates. A missing file is not an
 // error: defaults are returned and found is false, so checks that need
 // site-specific values skip with a reason. warnings lists non-fatal issues

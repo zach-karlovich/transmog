@@ -85,3 +85,11 @@ func admit(ctx context.Context, n Network, proof *NASProof, dst netip.Addr) prob
 	}
 	return gate
 }
+
+// PlexMachineID fetches the machine identifier Plex reports at nas, for
+// `transmog setup`. It sends the same single /identity request as the proof.
+func PlexMachineID(ctx context.Context, client *http.Client, nas netip.AddrPort) (string, error) {
+	p := &NASProof{Client: client, NAS: nas}
+	id, err := p.Identity(ctx)
+	return id.MachineIdentifier, err
+}
