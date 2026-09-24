@@ -38,7 +38,7 @@ func snapshotNetwork(cfg *config.Config, scope checks.Scope) checks.Network {
 // place production clients and platform functions are injected; tests
 // inject fakes instead. Order here is the order of the report.
 func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network checks.Network) []checks.Check {
-	system := net.DefaultResolver
+	var system checks.Resolver = net.DefaultResolver
 
 	// DNS checks ask the system resolver and, when we are on the Beryl's LAN,
 	// the Beryl directly, so a failure can be attributed.
@@ -46,7 +46,11 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 	skippedBeryl := ""
 	switch {
 	case network.OnRouter:
-		// On the router the system resolver already is AdGuard.
+		// The router's own resolv.conf points at the WAN's DNS, not AdGuard
+		// (seen live: the carrier's resolver answered). Ask what LAN clients
+		// ask: dnsmasq on the LAN address, which forwards to AdGuard.
+		system = checks.NewDirectResolver(netip.AddrPortFrom(cfg.RouterAddr, 53))
+		dnsResolvers = []checks.NamedResolver{{Name: "beryl " + cfg.RouterAddr.String(), Resolver: system}}
 	case network.OnBerylLAN():
 		dnsResolvers = append(dnsResolvers, checks.NamedResolver{
 			Name: "beryl " + cfg.RouterAddr.String(), Resolver: checks.NewDirectResolver(netip.AddrPortFrom(cfg.RouterAddr, 53))})
