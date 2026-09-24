@@ -9,7 +9,8 @@
 #
 # It changes the setting the same way the GL UI does, so the UI, the switch
 # and transmog always agree, and GL reapplies it on every WAN change. Then it
-# asks transmog for a run once Tailscale has settled.
+# updates transmog's LAN kill switch and asks for a run once Tailscale has
+# settled.
 
 CONF=/etc/transmog/config.json
 
@@ -42,6 +43,10 @@ else
 		exit 1
 	fi
 fi
+
+# Block (on) or release (off) LAN traffic outside the tunnel right away.
+# transmog serve would also notice the change within seconds.
+[ -x /usr/bin/transmog ] && /usr/bin/transmog killswitch 2>&1 | logger -t transmog
 
 if [ -x /etc/init.d/transmog ] && /etc/init.d/transmog enabled; then
 	( sleep 15; /etc/init.d/transmog kick ) >/dev/null 2>&1 &

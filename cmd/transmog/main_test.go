@@ -165,3 +165,19 @@ func TestACLTargets(t *testing.T) {
 		t.Fatal("no config, no targets")
 	}
 }
+
+func TestPlanKillSwitch(t *testing.T) {
+	ks := func(iif string) platform.Rule {
+		return platform.Rule{Priority: checks.KillSwitchPriority, Action: platform.ActBlackhole, IIF: iif}
+	}
+	bridges := []string{"br-guest", "br-lan"}
+
+	p := planKillSwitch(true, bridges, platform.Policy{Rules: []platform.Rule{ks("br-lan"), ks("br-old")}})
+	if strings.Join(p.add, ",") != "br-guest" || strings.Join(p.keep, ",") != "br-lan" || strings.Join(p.remove, ",") != "br-old" {
+		t.Errorf("on: %+v", p)
+	}
+	p = planKillSwitch(false, bridges, platform.Policy{Rules: []platform.Rule{ks("br-lan"), {Priority: 9920, Action: platform.ActBlackhole, IIF: "br-lan"}}})
+	if len(p.add) != 0 || strings.Join(p.remove, ",") != "br-lan" {
+		t.Errorf("off must remove only our own rules: %+v", p)
+	}
+}

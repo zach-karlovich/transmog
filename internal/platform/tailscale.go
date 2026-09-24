@@ -28,6 +28,9 @@ type TailscaleStatus struct {
 	// node is in use.
 	ExitNode       []netip.Addr
 	ExitNodeOnline bool
+	// PrimaryRoutes are subnets this node advertises that are approved and
+	// currently served by it: peers route to them through this node.
+	PrimaryRoutes []netip.Prefix
 }
 
 // Running reports whether tailscaled is connected to the tailnet.
@@ -37,8 +40,61 @@ func (s TailscaleStatus) Running() bool { return s.BackendState == "Running" }
 // natively; nothing is executed. An error means tailscaled is absent or
 // not answering.
 func ReadTailscaleStatus(ctx context.Context, socket string) (TailscaleStatus, error) {
+	body, err := localAPI(ctx, socket, http.MethodGet, "/localapi/v0/status?peers=false", nil)
+	if err != nil {
+		return TailscaleStatus{}, err
+	}
+	defer body.Close()
+	return ParseTailscaleStatus(io.LimitReader(body, 1<<20))
+}
+
+// TailscalePrefs is the part of tailscaled's preferences transmog reads.
+type TailscalePrefs struct {
+	WantRunning bool
+	// AdvertiseRoutes are the subnets this node offers to the tailnet; an
+	// admin (or an autoApprover) must approve each before peers use it.
+	AdvertiseRoutes []netip.Prefix
+}
+
+// ReadTailscalePrefs asks tailscaled for its current preferences.
+func ReadTailscalePrefs(ctx context.Context, socket string) (TailscalePrefs, error) {
+	body, err := localAPI(ctx, socket, http.MethodGet, "/localapi/v0/prefs", nil)
+	if err != nil {
+		return TailscalePrefs{}, err
+	}
+	defer body.Close()
+	return ParseTailscalePrefs(io.LimitReader(body, 1<<20))
+}
+
+// ParseTailscalePrefs decodes a LocalAPI prefs document.
+func ParseTailscalePrefs(r io.Reader) (TailscalePrefs, error) {
+	var doc struct {
+		WantRunning     bool
+		AdvertiseRoutes []string
+	}
+	if err := json.NewDecoder(r).Decode(&doc); err != nil {
+		return TailscalePrefs{}, fmt.Errorf("decode tailscale prefs: %w", err)
+	}
+	return TailscalePrefs{WantRunning: doc.WantRunning, AdvertiseRoutes: parsePrefixes(doc.AdvertiseRoutes)}, nil
+}
+
+// SetTailscaleRunning is `tailscale up` / `tailscale down` without the CLI:
+// it flips only WantRunning and keeps every other preference (exit node,
+// routes). Going down makes tailscaled remove its routes and ip rules,
+// exactly as it does when GL restarts it.
+func SetTailscaleRunning(ctx context.Context, socket string, running bool) error {
+	patch := fmt.Sprintf(`{"WantRunning":%t,"WantRunningSet":true}`, running)
+	body, err := localAPI(ctx, socket, http.MethodPatch, "/localapi/v0/prefs", strings.NewReader(patch))
+	if err != nil {
+		return err
+	}
+	return body.Close()
+}
+
+// localAPI sends one request to tailscaled and returns the body of a 200.
+func localAPI(ctx context.Context, socket, method, path string, body io.Reader) (io.ReadCloser, error) {
 	client := &http.Client{
-		Timeout: 2 * time.Second,
+		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
@@ -48,19 +104,22 @@ func ReadTailscaleStatus(ctx context.Context, socket string) (TailscaleStatus, e
 		},
 	}
 	// tailscaled only accepts LocalAPI requests addressed to this host name.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local-tailscaled.sock/localapi/v0/status?peers=false", nil)
+	req, err := http.NewRequestWithContext(ctx, method, "http://local-tailscaled.sock"+path, body)
 	if err != nil {
-		return TailscaleStatus{}, err
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return TailscaleStatus{}, fmt.Errorf("tailscaled: %w", err)
+		return nil, fmt.Errorf("tailscaled: %w", err)
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return TailscaleStatus{}, fmt.Errorf("tailscaled: status %s", resp.Status)
+		resp.Body.Close()
+		return nil, fmt.Errorf("tailscaled: status %s", resp.Status)
 	}
-	return ParseTailscaleStatus(io.LimitReader(resp.Body, 1<<20))
+	return resp.Body, nil
 }
 
 // ParseTailscaleStatus decodes a LocalAPI status document. Separate from
@@ -69,9 +128,10 @@ func ParseTailscaleStatus(r io.Reader) (TailscaleStatus, error) {
 	var doc struct {
 		BackendState string
 		Self         *struct {
-			DNSName      string
-			HostName     string
-			TailscaleIPs []string
+			DNSName       string
+			HostName      string
+			TailscaleIPs  []string
+			PrimaryRoutes []string
 		}
 		ExitNodeStatus *struct {
 			Online       bool
@@ -86,6 +146,7 @@ func ParseTailscaleStatus(r io.Reader) (TailscaleStatus, error) {
 		s.DNSName = strings.TrimSuffix(doc.Self.DNSName, ".")
 		s.HostName = doc.Self.HostName
 		s.Addrs = parseAddrs(doc.Self.TailscaleIPs)
+		s.PrimaryRoutes = parsePrefixes(doc.Self.PrimaryRoutes)
 	}
 	if doc.ExitNodeStatus != nil {
 		s.ExitNode = parseAddrs(doc.ExitNodeStatus.TailscaleIPs)
@@ -102,6 +163,17 @@ func parseAddrs(in []string) []netip.Addr {
 			out = append(out, p.Addr())
 		} else if a, err := netip.ParseAddr(s); err == nil {
 			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// parsePrefixes keeps the entries that parse as prefixes.
+func parsePrefixes(in []string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range in {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p.Masked())
 		}
 	}
 	return out

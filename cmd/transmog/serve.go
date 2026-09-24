@@ -136,6 +136,12 @@ func serveMain(args []string, stderr io.Writer) int {
 
 	logger.Printf("transmog %s serving (%s scope, every %s, keeping %d runs)", version, scope, interval, keep)
 	go runner.Loop(ctx, interval, kickSignal(ctx))
+	if scope == checks.ScopeRouter {
+		go watchKillSwitch(ctx, logger, func() {
+			// Let Tailscale settle before checking the new state.
+			time.AfterFunc(15*time.Second, func() { _ = runner.Trigger("exit node change", false) })
+		})
+	}
 	listeners.Run(ctx, fixed)
 	runner.Wait()
 	return exitOK

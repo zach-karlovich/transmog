@@ -28,6 +28,9 @@ The router's SSID is `your-wifi`.
   deploy/transmog.switch (installed as /etc/gl-switch.d/transmog.sh) sets GL's exit node setting
   (away from the dot = on = home). Router mode takes the expected profile from that setting (the
   user's intent), not from tailscaled, and reads the switch position from GPIO.
+- GL fw 4.8.1 fails open (it marks LAN packets 0x8000 and rule 6000 sends them to main once
+  Tailscale's rules are gone). transmog's kill switch (blackhole per br-* at priority 5299, synced
+  to the exit node setting by `serve`) closes it; `transmog failtest` proves it with live traffic.
 - Home Plex on a Synology NAS that runs Tailscale itself; transmog targets its tailnet IP on :32400.
   (tailnet_routes still supports subnet-routed targets.) Every probe beyond one Plex /identity
   request waits until the identity matches the pinned plex_machine_id, because routing through the

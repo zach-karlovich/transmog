@@ -17,7 +17,8 @@ const tailscaleStatusFixture = `{
   "Self": {
     "HostName": "beryl",
     "DNSName": "beryl.tail1234.ts.net.",
-    "TailscaleIPs": ["100.90.1.2", "fd7a:115c:a1e0::1"]
+    "TailscaleIPs": ["100.90.1.2", "fd7a:115c:a1e0::1"],
+    "PrimaryRoutes": ["192.168.8.0/24"]
   },
   "ExitNodeStatus": {
     "ID": "nXXXX",
@@ -37,8 +38,18 @@ func TestParseTailscaleStatus(t *testing.T) {
 	if len(s.Addrs) != 2 || s.Addrs[0] != netip.MustParseAddr("100.90.1.2") {
 		t.Errorf("addrs: %v", s.Addrs)
 	}
+	if len(s.PrimaryRoutes) != 1 || s.PrimaryRoutes[0] != netip.MustParsePrefix("192.168.8.0/24") {
+		t.Errorf("primary routes: %v", s.PrimaryRoutes)
+	}
 	if !s.ExitNodeOnline || len(s.ExitNode) != 2 || s.ExitNode[0] != netip.MustParseAddr("100.64.0.20") {
 		t.Errorf("exit node: %v online=%v", s.ExitNode, s.ExitNodeOnline)
+	}
+}
+
+func TestParseTailscalePrefs(t *testing.T) {
+	p, err := ParseTailscalePrefs(strings.NewReader(`{"WantRunning":true,"AdvertiseRoutes":["192.168.8.0/24","172.20.10.0/28","junk"]}`))
+	if err != nil || !p.WantRunning || len(p.AdvertiseRoutes) != 2 || p.AdvertiseRoutes[1] != netip.MustParsePrefix("172.20.10.0/28") {
+		t.Fatalf("got %+v %v", p, err)
 	}
 }
 

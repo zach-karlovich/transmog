@@ -1,0 +1,229 @@
+package checks
+
+// fail-closed: if the tunnel goes away, does LAN traffic stop, or does it
+// leave through the hotel?
+//
+// Tailscale steers traffic with its own ip rules (priorities 5210 to 5270,
+// table 52). tailscaled removes them whenever it stops cleanly, and GL
+// restarts it on every WAN reconnect, so "Tailscale's rules are gone" is a
+// routine state, not an exotic failure. The check reads the real rules and
+// routes over netlink and resolves a LAN packet twice: as things are now, and
+// with Tailscale's rules and table removed. Nothing is changed and no packet
+// is sent. It tries every firewall mark the rules select on, because GL marks
+// LAN traffic (0x8000 on fw 4.8.1) and marked packets take other rules.
+//
+// A pass proves: under the home profile, LAN traffic is routed into the
+// tunnel now (positive control: the same resolver reproduces the live path)
+// and every mark is dropped when Tailscale's rules are removed.
+//
+// A pass does NOT prove: what iptables does (the kernel's routing decision is
+// modeled, not the firewall's), or behavior for rules that jump (goto). The
+// opt-in `transmog failtest` stops Tailscale and watches real traffic.
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
+
+	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/platform"
+)
+
+// KillSwitchPriority is where the transmog kill switch rule lives
+// (cmd/transmog/killswitch.go): after Tailscale's lookup 52 (5270), before GL's
+// policy rules (6000).
+const KillSwitchPriority = 5299
+
+// tailscaleTable is the routing table tailscaled installs its routes in.
+const tailscaleTable = 52
+
+// isTailscaleRule reports whether tailscaled (or GL on its behalf) owns r:
+// the rules removed when Tailscale stops.
+func isTailscaleRule(r platform.Rule) bool {
+	return r.Table == tailscaleTable || (r.Priority >= 5200 && r.Priority <= 5270)
+}
+
+// FailClosed simulates the tunnel going away.
+type FailClosed struct {
+	Expect ExpectedProfile
+	Net    Network
+	// ReadPolicy is platform.ReadPolicy in production.
+	ReadPolicy func() (platform.Policy, error)
+}
+
+func (FailClosed) Info() Info {
+	return Info{ID: "fail-closed", Category: "tunnel", Scope: ScopeRouter}
+}
+
+func (c FailClosed) Run(context.Context) Outcome {
+	const expected = "LAN in the tunnel now, dropped if it goes down"
+	switch c.Expect.Profile {
+	case config.ProfileDirect:
+		return skipped("direct profile: LAN traffic is meant to leave via the WAN")
+	case config.ProfileUnset:
+		return skipped("no expected profile, so no tunnel to hold")
+	}
+
+	lans := LANInterfaces(c.Net)
+	if len(lans) == 0 {
+		return Outcome{Status: Warn, Value: "no LAN bridge", Expected: expected,
+			Detail: "could not find the interface holding " + c.Net.RouterAddr.String()}
+	}
+	pol, err := c.ReadPolicy()
+	if err != nil {
+		return Outcome{Status: Warn, Value: "rules unreadable", Expected: expected, Detail: err.Error()}
+	}
+	down := WithoutTailscale(pol)
+
+	now := RouteLAN(pol, lans)
+	gone := RouteLAN(down, lans)
+	leaksNow, leaksDown, heldDown := now.Leaks, gone.Leaks, gone.Held
+	tunnelNow := len(now.Leaks) == 0 && len(now.Held) == 0
+	notes := directSubnets(pol, lans)
+
+	detail := func(parts ...[]string) string {
+		var all []string
+		for _, p := range parts {
+			all = append(all, p...)
+		}
+		return strings.Join(all, "; ")
+	}
+	prefix := func(s string, xs []string) []string {
+		out := make([]string, len(xs))
+		for i, x := range xs {
+			out[i] = s + x
+		}
+		return out
+	}
+
+	switch {
+	case len(leaksNow) > 0:
+		return Outcome{Status: Fail, Value: "leaking now", Expected: expected,
+			Detail: detail(prefix("now: ", leaksNow), notes)}
+	case len(leaksDown) > 0:
+		return Outcome{Status: Fail, Value: "fail-open", Expected: expected,
+			Detail: detail(prefix("if Tailscale's rules drop (every WAN reconnect restarts it): ", leaksDown),
+				[]string{fmt.Sprintf("fix: the transmog kill switch (a LAN blackhole rule at priority %d, kept in sync by transmog serve)", KillSwitchPriority)},
+				notes)}
+	case !tunnelNow:
+		return Outcome{Status: Warn, Value: "tunnel down, LAN held", Expected: expected,
+			Detail: detail([]string{"Tailscale is not routing LAN traffic now, and it is dropped instead of leaking"}, prefix("now: ", now.Held), notes)}
+	}
+	return Outcome{Status: Pass, Value: "fail-closed", Expected: expected,
+		Detail: detail([]string{"LAN traffic is in the tunnel now"}, prefix("if it goes down: ", heldDown), notes)}
+}
+
+// LANRouting is where LAN traffic to the internet would go, per bridge and
+// firewall mark.
+type LANRouting struct {
+	Tunnel []string // carried by a tunnel interface
+	Leaks  []string // leaving via another interface
+	Held   []string // dropped, or no route
+}
+
+// RouteLAN resolves a LAN packet to the internet from every bridge with
+// every candidate mark. Only routing tables are consulted.
+func RouteLAN(pol platform.Policy, lans []LANSide) LANRouting {
+	var out LANRouting
+	for _, lan := range lans {
+		for _, mark := range candidateMarks(pol) {
+			label := lan.Interface
+			if mark != 0 {
+				label += fmt.Sprintf(" mark %#x", mark)
+			}
+			v := pol.Resolve(platform.Packet{IIF: lan.Interface, Mark: mark, Src: lan.Host, Dst: publicV4Probe})
+			switch dev := v.Dev(); {
+			case isTunnelInterface(dev):
+				out.Tunnel = append(out.Tunnel, label+" "+v.String())
+			case dev != "":
+				out.Leaks = append(out.Leaks, label+" "+v.String())
+			default:
+				out.Held = append(out.Held, label+" "+v.String())
+			}
+		}
+	}
+	return out
+}
+
+// WithoutTailscale is the policy after tailscaled removes its rules.
+func WithoutTailscale(p platform.Policy) platform.Policy {
+	return p.Without(isTailscaleRule, tailscaleTable)
+}
+
+// LANSide is one LAN bridge and a host address on it to route from.
+type LANSide struct {
+	Interface string
+	Host      netip.Addr
+	Prefix    netip.Prefix
+}
+
+// lanInterfaces finds the Beryl's LAN bridges: the one holding the router's
+// LAN address, plus any other br-* bridge with an IPv4 address (guest Wi-Fi).
+func LANInterfaces(n Network) []LANSide {
+	seen := map[string]bool{}
+	var out []LANSide
+	add := func(l platform.LocalAddr) {
+		if seen[l.Interface] || !l.Addr.Is4() {
+			return
+		}
+		seen[l.Interface] = true
+		host := l.Prefix.Addr().Next()
+		if host == l.Addr {
+			host = host.Next()
+		}
+		out = append(out, LANSide{Interface: l.Interface, Host: host, Prefix: l.Prefix})
+	}
+	for _, l := range n.Locals {
+		if l.Addr == n.RouterAddr {
+			add(l)
+		}
+	}
+	for _, l := range n.Locals {
+		if strings.HasPrefix(l.Interface, "br-") {
+			add(l)
+		}
+	}
+	return out
+}
+
+// candidateMarks lists the marks a LAN packet could carry that change the
+// routing decision: none, and every mark a non-Tailscale rule selects on.
+// Tailscale's own mark (0x80000) is only set on tailscaled's sockets.
+func candidateMarks(p platform.Policy) []uint32 {
+	set := map[uint32]bool{0: true}
+	for _, r := range p.Rules {
+		if r.HasMark && !r.Invert && !isTailscaleRule(r) {
+			set[r.Mark] = true
+		}
+	}
+	out := make([]uint32, 0, len(set))
+	for m := range set {
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// directSubnets notes destinations that bypass the tunnel by design: rules
+// ahead of Tailscale's that send a subnet to the main table, other than the
+// LAN itself (GL adds one for the WAN subnet, so captive portals load).
+func directSubnets(p platform.Policy, lans []LANSide) []string {
+	var out []string
+	for _, r := range p.Rules {
+		if r.Priority >= 5200 || !r.Dst.IsValid() || r.Action != platform.ActLookup || r.Table != 254 {
+			continue
+		}
+		own := false
+		for _, l := range lans {
+			if r.Dst.Contains(l.Host) {
+				own = true
+			}
+		}
+		if !own {
+			out = append(out, fmt.Sprintf("LAN reaches %s outside the tunnel (rule %d)", r.Dst, r.Priority))
+		}
+	}
+	return out
+}

@@ -1,0 +1,108 @@
+package checks
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/platform"
+)
+
+var anyV4 = netip.MustParsePrefix("0.0.0.0/0")
+
+func ruleLookup(prio, table uint32) platform.Rule {
+	return platform.Rule{Priority: prio, Action: platform.ActLookup, Table: table, SuppressPrefixLen: -1}
+}
+
+// glPolicy is the Beryl's routing with the exit node on (GL fw 4.8.1),
+// optionally with the transmog kill switch.
+func glPolicy(killSwitch bool) platform.Policy {
+	toWAN := ruleLookup(0, 254)
+	toWAN.Dst = netip.MustParsePrefix("172.20.10.0/28")
+	tsMark := ruleLookup(5210, 254)
+	tsMark.HasMark, tsMark.Mark, tsMark.Mask = true, 0x80000, 0xff0000
+	glMark := ruleLookup(6000, 254)
+	glMark.HasMark, glMark.Mark, glMark.Mask = true, 0x8000, 0xf000
+	rules := []platform.Rule{toWAN, tsMark, ruleLookup(5270, 52)}
+	if killSwitch {
+		rules = append(rules, platform.Rule{Priority: KillSwitchPriority, Action: platform.ActBlackhole, IIF: "br-lan", SuppressPrefixLen: -1})
+	}
+	rules = append(rules, glMark,
+		platform.Rule{Priority: 9920, Action: platform.ActBlackhole, IIF: "br-lan", SuppressPrefixLen: -1},
+		ruleLookup(32766, 254))
+	return platform.Policy{
+		Rules: rules,
+		Routes: []platform.Route{
+			{Table: 254, Dst: anyV4, Type: platform.RouteUnicast, Dev: "apclix0"},
+			{Table: 52, Dst: anyV4, Type: platform.RouteUnicast, Dev: "tailscale0"},
+		},
+	}
+}
+
+func routerNetwork() Network {
+	return Network{
+		RouterAddr: routerIP,
+		OnRouter:   true,
+		Locals: []platform.LocalAddr{
+			{Interface: "br-lan", Addr: routerIP, Prefix: netip.MustParsePrefix("192.168.8.0/24")},
+			{Interface: "apclix0", Addr: netip.MustParseAddr("172.20.10.2"), Prefix: netip.MustParsePrefix("172.20.10.0/28")},
+		},
+	}
+}
+
+func runFailClosed(p platform.Policy, err error, profile config.Profile) Outcome {
+	return FailClosed{
+		Expect:     ExpectedProfile{Profile: profile},
+		Net:        routerNetwork(),
+		ReadPolicy: func() (platform.Policy, error) { return p, err },
+	}.Run(context.Background())
+}
+
+func TestFailClosedGLDefaultIsFailOpen(t *testing.T) {
+	o := runFailClosed(glPolicy(false), nil, config.ProfileHome)
+	if o.Status != Fail || o.Value != "fail-open" {
+		t.Fatalf("got %+v", o)
+	}
+	if !strings.Contains(o.Detail, "br-lan mark 0x8000 leaves via apclix0 (rule 6000, table main)") {
+		t.Errorf("detail should name the leaking mark and rule: %s", o.Detail)
+	}
+	if !strings.Contains(o.Detail, "172.20.10.0/28 outside the tunnel") {
+		t.Errorf("detail should note the WAN subnet exception: %s", o.Detail)
+	}
+}
+
+func TestFailClosedWithKillSwitch(t *testing.T) {
+	o := runFailClosed(glPolicy(true), nil, config.ProfileHome)
+	if o.Status != Pass {
+		t.Fatalf("got %+v", o)
+	}
+	if !strings.Contains(o.Detail, "dropped (rule 5299 blackhole)") {
+		t.Errorf("detail: %s", o.Detail)
+	}
+}
+
+func TestFailClosedTunnelDownButHeld(t *testing.T) {
+	p := glPolicy(true).Without(isTailscaleRule, tailscaleTable)
+	if o := runFailClosed(p, nil, config.ProfileHome); o.Status != Warn || o.Value != "tunnel down, LAN held" {
+		t.Fatalf("got %+v", o)
+	}
+}
+
+func TestFailClosedLeakingNow(t *testing.T) {
+	p := glPolicy(false).Without(isTailscaleRule, tailscaleTable)
+	if o := runFailClosed(p, nil, config.ProfileHome); o.Status != Fail || o.Value != "leaking now" {
+		t.Fatalf("got %+v", o)
+	}
+}
+
+func TestFailClosedSkipsAndErrors(t *testing.T) {
+	if o := runFailClosed(glPolicy(false), nil, config.ProfileDirect); o.Status != Skip {
+		t.Errorf("direct: got %+v", o)
+	}
+	if o := runFailClosed(platform.Policy{}, errors.New("no netlink"), config.ProfileHome); o.Status != Warn {
+		t.Errorf("unreadable: got %+v", o)
+	}
+}

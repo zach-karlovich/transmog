@@ -78,13 +78,35 @@ service and a WAN hotplug hook, and lists them all in `/etc/sysupgrade.conf`. Th
 - **No login, and safe to open in a browser.** Only known Host headers are answered (this blocks DNS
   rebinding), POST requests need an `X-Transmog: 1` header (this blocks cross-site forgery), and a strict CSP
   means the page loads nothing from anywhere else.
-- **Reads the real exit node state.** On the router, the expected egress comes from tailscaled's
-  LocalAPI: an exit node in use means home, none means direct. `--expect` still wins.
+- **Reads the real exit node state.** On the router, the expected egress comes from GL's exit node
+  setting (what you asked for, via the GL UI or the side switch), and a mismatch with what tailscaled
+  is doing is shown. `--expect` still wins.
 - **Runs when it matters.** At start, every `--interval`, when an uplink comes up
   (`/etc/init.d/transmog kick`), and from the page. A speed test can run at most once every 2
   minutes, because each one uses 50 to 150 MB of data.
 - **History lives in RAM** (`/tmp/transmog`): it survives a service restart, not a reboot, and
   never wears the flash.
+
+### Side switch and kill switch
+
+The install points the Beryl's side switch at `/etc/gl-switch.d/transmog.sh`:
+
+- **Away from the dot (normal):** exit node on, traffic exits at home.
+- **Toward the dot:** exit node off, traffic goes direct. Use it only to get through a hotel captive
+  portal, then flip back.
+
+GL's firmware fails open: it marks LAN traffic so that, whenever Tailscale's rules are missing
+(every WAN reconnect restarts Tailscale), the traffic leaves through the hotel. While an exit node is
+set, transmog adds a kill switch: a blackhole rule for each LAN bridge at priority 5299, between
+Tailscale's rules and GL's. `transmog serve` keeps it in step with the exit node setting, whoever
+changes it; `transmog killswitch` applies it once.
+
+To prove it with real traffic, run this on the router while browsing on a LAN device. It stops
+Tailscale for 20 seconds and reports any LAN connection that leaves through the WAN:
+
+```sh
+ssh root@192.168.8.1 transmog failtest
+```
 
 | Flag | Purpose |
 |---|---|
@@ -101,6 +123,8 @@ service and a WAN hotplug hook, and lists them all in `/etc/sysupgrade.conf`. Th
 | `client-tunnel` | The laptop's own VPN or Tailscale is not carrying the test traffic |
 | `egress-ipv4` | At least two independent IP echo services agree on the expected public IP |
 | `egress-ipv6` | No IPv6 route exists, or IPv6 exits inside the home prefix |
+| `fail-closed` | (router) LAN traffic is in the tunnel, and the routing rules drop it if Tailscale's rules vanish |
+| `lan-leak` | (router) No active LAN connection leaves through the WAN, from the connection table |
 | `dns-path` | The configured DNS server is the router |
 | `dns-resolver` | The upstream recursive resolver is an expected one (Quad9) |
 | `dns-sinkhole` | Ad domains are blocked, after a control domain proves DNS works |
@@ -109,6 +133,7 @@ service and a WAN hotplug hook, and lists them all in `/etc/sysupgrade.conf`. Th
 | `nas-ping` | The NAS answers (method reported: ICMP or TCP) |
 | `plex-identity` | Plex answers with the pinned machine identifier |
 | `acl-blocked` | Known services on home gear time out, proving the tailnet ACL drops them |
+| `tailnet-routes` | (router) The hotel's subnet, which GL advertises, is not approved in the tailnet |
 | `speed` | Throughput is enough for 4K (opt-in) |
 
 ## Design principles
@@ -137,6 +162,6 @@ Works with macOS's GNU make 3.81.
 
 - **v0 (done):** CLI checks from a laptop.
 - **v1 (in progress):** `transmog serve` with the status page, scheduled checks and run history
-  (done, deployed); hardware switch script (done); fail-closed and leak audit; captive portal
+  (done, deployed); hardware switch script, kill switch and leak audit (done); captive portal
   gate; browser-side client checks.
 - **v2:** continuous capture flagging non-tunnel traffic, iperf3 against home gear.

@@ -18,6 +18,8 @@ import (
 const (
 	observerTimeout = 5 * time.Second
 	plexTimeout     = 3 * time.Second
+	// leakWindow is how long lan-leak watches the connection table.
+	leakWindow = 3 * time.Second
 )
 
 // snapshotNetwork reads local routing state once per run.
@@ -96,6 +98,8 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			HomePrefix: cfg.HomeV6,
 			SourceAddr: platform.SourceAddr,
 		},
+		checks.FailClosed{Expect: expect, Net: network, ReadPolicy: platform.ReadPolicy},
+		checks.LanLeak{Expect: expect, Net: network, Window: leakWindow, ReadConntrack: platform.ReadConntrack},
 		checks.DNSPath{
 			Router:         cfg.RouterAddr,
 			ReadResolvConf: func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") },
@@ -121,6 +125,15 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Dialer:  &net.Dialer{},
 			Control: control,
 			Targets: aclTargets(cfg),
+		},
+		checks.TailnetRoutes{
+			Net: network,
+			Status: func(ctx context.Context) (platform.TailscaleStatus, error) {
+				return platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
+			},
+			Prefs: func(ctx context.Context) (platform.TailscalePrefs, error) {
+				return platform.ReadTailscalePrefs(ctx, platform.TailscaleSocket)
+			},
 		},
 	}
 }
