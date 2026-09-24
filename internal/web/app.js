@@ -397,6 +397,34 @@
     }
   }
 
+  // Open the help panel for the header link and for #help in the URL.
+  function openHelp(scroll) {
+    const d = $("help");
+    d.open = true;
+    if (scroll) d.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // ---- tab icon and title ------------------------------------------------
+
+  // The tab shows the verdict: the icon's dot takes the headline's color,
+  // and the title carries the headline, so a glance at the tab is enough.
+  const DOT = { warn: "#c98612", fail: "#d23b2f" };
+  function renderTab() {
+    const report = shownReport();
+    const v = report && !state.selected ? verdictOf(report) : null;
+    document.title = v ? "transmog · " + v.title.replace(/\.$/, "") : "transmog";
+    const link = $("icon");
+    if (!link.dataset.base) link.dataset.base = link.href;
+    const color = v && DOT[v.status];
+    if (!color) {
+      link.href = link.dataset.base;
+      return;
+    }
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><style>.a{fill:none;stroke:#111;stroke-width:3.4;stroke-linecap:round}@media (prefers-color-scheme:dark){.a{stroke:#e9e7e0}}</style>' +
+      '<path class="a" d="M6 28V15a10 10 0 0 1 20 0v13"/><circle fill="' + color + '" cx="16" cy="21" r="5"/></svg>';
+    link.href = "data:image/svg+xml," + encodeURIComponent(svg);
+  }
+
   // ---- recent changes ---------------------------------------------------
 
   // Transitions only (tunnel, uplink, switch, verdict), newest first.
@@ -536,6 +564,7 @@
     renderChecks();
     renderJournal();
     renderHelp();
+    renderTab();
     renderPerf();
     renderMeta();
   }
@@ -576,6 +605,8 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     $("run").addEventListener("click", () => start(false));
+    $("help-link").addEventListener("click", (e) => { e.preventDefault(); openHelp(true); });
+    if (location.hash === "#help") openHelp(false);
     $("speed").addEventListener("click", () => start(true));
     document.addEventListener("keydown", (e) => {
       if (e.target.closest && e.target.closest("input, textarea")) return;

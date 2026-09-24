@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>transmog</title>
+<link rel="icon" type="image/svg+xml" href="{{ICON}}" id="icon">
 <link rel="stylesheet" href="{{CSS}}">
 <script src="{{JS}}" defer></script>
 </head>
 <body>
 <main>
   <header class="masthead">
-    <span class="name">transmog</span>
+    <span class="name">transmog <a href="#help" id="help-link" class="help-link">help</a></span>
     <span id="meta" class="meta"></span>
   </header>
 
@@ -41,7 +42,7 @@
     <div id="perf-rows"></div>
   </section>
 
-  <details class="help">
+  <details class="help" id="help">
     <summary>Help</summary>
     <div class="guide">
       <p><b>The switch.</b> Away from the dot: protected, traffic exits at home through homepi.
@@ -56,6 +57,17 @@
       <p><b>From a laptop.</b> <code>ssh root@192.168.8.1</code>, then <code>logread -e transmog</code>
         for the service log, or <code>transmog failtest</code> to prove the tunnel fails safely.</p>
     </div>
+    <h3>Commands</h3>
+    <p class="cmd-note">Over <code>ssh root@192.168.8.1</code>, when the page is not enough.</p>
+    <dl class="cmds">
+      <dt><code>transmog run -v</code></dt><dd>Run every check now and print all details.</dd>
+      <dt><code>transmog failtest</code></dt><dd>Stop Tailscale for 20 s and report any traffic that leaks. Browse on a device meanwhile.</dd>
+      <dt><code>transmog killswitch</code></dt><dd>Apply the kill switch setting from the config.</dd>
+      <dt><code>/etc/init.d/transmog kick</code></dt><dd>Ask the service for a run now (<code>restart</code> restarts it).</dd>
+      <dt><code>logread -e transmog</code></dt><dd>The service log since the last boot.</dd>
+      <dt><code>cat /etc/transmog/journal.log</code></dt><dd>Recent changes, kept across reboots.</dd>
+    </dl>
+    <h3>Checks</h3>
     <div id="help-checks" class="help-checks"></div>
   </details>
 

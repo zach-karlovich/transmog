@@ -70,6 +70,13 @@ main {
   letter-spacing: 0.04em;
 }
 .masthead .name { font-variant: small-caps; letter-spacing: 0.08em; font-size: 1rem; color: var(--ink); }
+.masthead .help-link {
+  margin-left: 0.9rem;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 1px solid var(--rule);
+}
+.masthead .help-link:hover { color: var(--ink); border-color: var(--ink); }
 
 /* Verdict: the one thing to read. */
 .verdict { margin: 2.2rem 0 1.4rem; }
@@ -233,6 +240,9 @@ svg.strip { display: block; overflow: visible; }
 .help dt { color: var(--ink); padding: 0.2rem 0; border-top: 1px solid var(--rule); }
 .help dd { margin: 0; padding: 0.2rem 0; border-top: 1px solid var(--rule); }
 .row .detail .about { font-style: italic; }
+.help .cmd-note { margin: 0.2rem 0 0.4rem; }
+.help .cmds { grid-template-columns: 16rem minmax(0, 1fr); }
+.help .cmds dt { color: var(--muted); }
 @media (max-width: 42rem) {
   .help dl { grid-template-columns: 1fr; }
   .help dd { border-top: 0; padding-top: 0; }

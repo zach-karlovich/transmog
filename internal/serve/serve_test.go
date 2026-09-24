@@ -303,6 +303,7 @@ var testWeb = fstest.MapFS{
 	"index.html": {Data: []byte(`<link href="{{CSS}}"><script src="{{JS}}"></script><script id="boot" type="application/json">{{BOOT}}</script>`)},
 	"app.js":     {Data: []byte(`console.log("hi")`)},
 	"app.css":    {Data: []byte(`body{}`)},
+	"icon.svg":   {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
 }
 
 func newTestServer(t *testing.T) (*httptest.Server, *Runner, *gatedRun) {
@@ -350,6 +351,18 @@ func TestIndexInlinesEscapedBootData(t *testing.T) {
 	}
 	if resp.Header.Get("Cache-Control") != "no-store" {
 		t.Error("index must not be cached")
+	}
+}
+
+func TestFaviconServesIcon(t *testing.T) {
+	h, err := NewHandler(testWeb, nil, nil, nil, Site{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "svg") {
+		t.Fatalf("favicon: %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }
 

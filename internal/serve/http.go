@@ -66,7 +66,7 @@ func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*
 		return nil, fmt.Errorf("web: %w", err)
 	}
 	h.index = string(index)
-	for _, name := range []string{"app.js", "app.css"} {
+	for _, name := range []string{"app.js", "app.css", "icon.svg"} {
 		body, err := fs.ReadFile(web, name)
 		if err != nil {
 			return nil, fmt.Errorf("web: %w", err)
@@ -80,6 +80,8 @@ func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*
 	}
 
 	h.mux.HandleFunc("GET /{$}", h.serveIndex)
+	// Browsers ask for /favicon.ico on their own; answer with the icon.
+	h.mux.HandleFunc("GET /favicon.ico", h.serveFavicon)
 	h.mux.HandleFunc("GET /{asset}", h.serveAsset)
 	h.mux.HandleFunc("GET /api/state", h.serveState)
 	h.mux.HandleFunc("GET /api/runs", h.serveHistory)
@@ -160,6 +162,7 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	page := strings.NewReplacer(
 		"{{CSS}}", h.byName["app.css"].url,
 		"{{JS}}", h.byName["app.js"].url,
+		"{{ICON}}", h.byName["icon.svg"].url,
 		"{{BOOT}}", string(data),
 	).Replace(h.index)
 
@@ -176,6 +179,13 @@ func (h *Handler) serveAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", a.ctype)
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	writeMaybeGzip(w, r, a.body, a.gz)
+}
+
+func (h *Handler) serveFavicon(w http.ResponseWriter, r *http.Request) {
+	a := h.byName["icon.svg"]
+	w.Header().Set("Content-Type", a.ctype)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
 	writeMaybeGzip(w, r, a.body, a.gz)
 }
 
