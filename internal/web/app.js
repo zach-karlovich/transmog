@@ -22,6 +22,7 @@
     selectedReport: null,
     open: new Set(),              // check ids whose detail is expanded by hand
     openGroups: new Set(),        // section titles expanded by hand
+    journal: boot.journal || [],  // recent changes, oldest first
     message: "",
     error: false,
   };
@@ -365,6 +366,20 @@
     return out;
   }
 
+  // ---- recent changes ---------------------------------------------------
+
+  // Transitions only (tunnel, uplink, switch, verdict), newest first.
+  function renderJournal() {
+    const section = $("journal"), list = $("journal-rows");
+    list.replaceChildren();
+    section.hidden = !state.journal.length;
+    for (const e of state.journal.slice(-8).reverse()) {
+      const li = el("li", "entry " + e.kind);
+      li.append(el("span", "at", dayClock(e.at)), el("span", "text", e.text));
+      list.appendChild(li);
+    }
+  }
+
   // ---- speed ------------------------------------------------------------
 
   function renderPerf() {
@@ -488,6 +503,7 @@
     renderControls();
     renderViewing();
     renderChecks();
+    renderJournal();
     renderPerf();
     renderMeta();
   }
@@ -507,6 +523,7 @@
       renderChecks();
       if (r.id === "speed") renderPerf();
     });
+    on("journal", (e) => { state.journal = state.journal.concat([e]).slice(-50); renderJournal(); });
     on("phase", (p) => { if (state.live) { state.live.phase = p; renderControls(); } });
     on("run-done", (d) => {
       state.live = { running: false };

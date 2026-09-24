@@ -202,6 +202,28 @@ func watchKillSwitch(ctx context.Context, logger *log.Logger, enabled bool, onCh
 	}
 }
 
+// describeIntent says what GL's exit node setting now asks for, and where
+// the side switch is.
+func describeIntent() string {
+	sw := ""
+	if on, err := platform.SwitchOn(); err == nil {
+		sw = " (switch toward the dot)"
+		if on {
+			sw = " (switch away from the dot)"
+		}
+	}
+	in, err := platform.ReadExitNodeIntent()
+	switch {
+	case err != nil:
+		return "exit node setting changed" + sw
+	case !in.Enabled:
+		return "tailscale disabled" + sw
+	case !in.ExitNode.IsValid():
+		return "exit node cleared: direct" + sw
+	}
+	return "exit node set to " + in.ExitNode.String() + ": home" + sw
+}
+
 // stamp identifies a file version by modification time and size.
 func stamp(path string) string {
 	fi, err := os.Stat(path)

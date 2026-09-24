@@ -28,6 +28,7 @@ type Site struct {
 	Version  string
 	Scope    checks.Scope
 	Interval time.Duration
+	Journal  *Journal // nil: no journal on the page
 }
 
 // asset is one embedded static file, prepared once at startup.
@@ -90,6 +91,9 @@ func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
 
+// journalOnPage is how many recent changes the page lists.
+const journalOnPage = 8
+
 // boot is inlined into the page so the first paint already has data.
 type boot struct {
 	Version   string         `json:"version"`
@@ -101,6 +105,8 @@ type boot struct {
 	Viewer    Viewer         `json:"viewer"`
 	// Sections maps check categories to headings (checks.SectionTitles).
 	Sections map[string]string `json:"sections"`
+	// Journal is the most recent changes (tunnel, uplink, switch, verdict).
+	Journal []Entry `json:"journal"`
 }
 
 // Viewer is the browser's address as this server sees it, so the page can
@@ -135,6 +141,9 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 		Version: h.site.Version, Scope: h.site.Scope, IntervalS: int(h.site.Interval.Seconds()),
 		History: h.store.History(), State: h.runner.State(), Viewer: viewerOf(r),
 		Sections: checks.SectionTitles,
+	}
+	if h.site.Journal != nil {
+		b.Journal = h.site.Journal.Recent(journalOnPage)
 	}
 	if latest, ok := h.store.Latest(); ok {
 		b.Latest = &latest

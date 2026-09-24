@@ -40,10 +40,10 @@ func (l *listenFlags) Set(s string) error {
 
 func serveMain(args []string, stderr io.Writer) int {
 	var (
-		configPath, expectFlag, scopeFlag, outFlag string
-		interval                                   time.Duration
-		keep                                       int
-		listen                                     listenFlags
+		configPath, expectFlag, scopeFlag, outFlag, journalFlag string
+		interval                                                time.Duration
+		keep                                                    int
+		listen                                                  listenFlags
 	)
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -53,6 +53,7 @@ func serveMain(args []string, stderr io.Writer) int {
 	fs.StringVar(&outFlag, "out", "", "directory for reports (default: runs/, or /tmp/transmog on the router)")
 	fs.DurationVar(&interval, "interval", 15*time.Minute, "time between scheduled runs")
 	fs.IntVar(&keep, "keep", 96, "number of runs to keep")
+	fs.StringVar(&journalFlag, "journal", "", "file for the change journal (default: /etc/transmog/journal.log on the router, memory elsewhere)")
 	fs.Var(&listen, "listen", "address to serve on, repeatable (default: the Beryl's LAN and tailnet IPs on the router, 127.0.0.1 elsewhere)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
@@ -102,12 +103,31 @@ func serveMain(args []string, stderr io.Writer) int {
 	defer stop()
 
 	hub := serve.NewHub()
+	if journalFlag == "" && scope == checks.ScopeRouter {
+		journalFlag = "/etc/transmog/journal.log"
+	}
+	journal := serve.OpenJournal(journalFlag, hub)
+
 	p := pipeline{cfg: cfg, scope: scope}
+	lastVerdict := ""
+	if latest, ok := store.Latest(); ok {
+		lastVerdict = latest.Verdict().Title
+	}
 	runner := serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
-		return p.run(ctx, expect, speed, runHooks{started: h.Started, checkDone: h.CheckDone, speed: h.Speed})
+		report := p.run(ctx, expect, speed, runHooks{started: h.Started, checkDone: h.CheckDone, speed: h.Speed})
+		// Runs never overlap, so lastVerdict needs no lock.
+		if v := report.Verdict(); v.Title != lastVerdict {
+			text := v.Title
+			if len(v.IDs) > 0 {
+				text += " (" + strings.Join(v.IDs, ", ") + ")"
+			}
+			journal.Add("verdict", text)
+			lastVerdict = v.Title
+		}
+		return report
 	}, store, hub)
 
-	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{Version: version, Scope: scope, Interval: interval})
+	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{Version: version, Scope: scope, Interval: interval, Journal: journal})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
@@ -138,8 +158,12 @@ func serveMain(args []string, stderr io.Writer) int {
 	go runner.Loop(ctx, interval, kickSignal(ctx))
 	if scope == checks.ScopeRouter {
 		go watchKillSwitch(ctx, logger, cfg.KillSwitch, func() {
+			journal.Add("switch", describeIntent())
 			// Let Tailscale settle before checking the new state.
 			time.AfterFunc(15*time.Second, func() { _ = runner.Trigger("exit node change", false) })
+		})
+		go watchLinks(ctx, journal, func() {
+			time.AfterFunc(5*time.Second, func() { _ = runner.Trigger("tunnel change", false) })
 		})
 	}
 	listeners.Run(ctx, fixed)

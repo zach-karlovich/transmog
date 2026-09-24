@@ -178,6 +178,29 @@ svg.strip { display: block; overflow: visible; }
 .t-sel { fill: none; stroke: var(--ink); stroke-width: 1; }
 .tick-hit { fill: transparent; cursor: pointer; outline: none; }
 
+/* Recent changes: a quiet log, time then text. */
+.journal { margin-top: 2rem; }
+.journal h2 {
+  font-weight: 400;
+  font-variant: small-caps;
+  letter-spacing: 0.08em;
+  font-size: 0.95rem;
+  color: var(--muted);
+  margin: 0 0 0.2rem;
+}
+.journal ol { list-style: none; margin: 0; padding: 0; }
+.journal .entry {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  column-gap: 0.8rem;
+  padding: 0.2rem 0;
+  border-top: 1px solid var(--rule);
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.journal .at { color: var(--faint); }
+.journal .entry.tunnel .text, .journal .entry.verdict .text { color: var(--ink); }
+
 /* Speed: numbers first, then their history. */
 .perf { margin-top: 2rem; }
 .perf .prow {

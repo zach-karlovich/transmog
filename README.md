@@ -88,6 +88,11 @@ service and a WAN hotplug hook, and lists them all in `/etc/sysupgrade.conf`. Th
   minutes, because each one uses 50 to 150 MB of data.
 - **History lives in RAM** (`/tmp/transmog`): it survives a service restart, not a reboot, and
   never wears the flash.
+- **Changes are journaled on flash** (`/etc/transmog/journal.log`, capped at about 32 KB): on the
+  router a watcher samples the tunnel and uplink every 10 seconds and records transitions (tunnel
+  down or up, uplink changed, exit node switched, verdict changed). A change must hold for two
+  samples. An outage between runs, or before a reboot, still leaves evidence; the page lists the
+  latest under "Recent changes".
 
 ### Side switch and kill switch
 
