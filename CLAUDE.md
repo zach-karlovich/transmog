@@ -37,7 +37,8 @@ The router's SSID is `your-wifi`.
   (tailnet_routes still supports subnet-routed targets.) Every probe beyond one Plex /identity
   request waits until the identity matches the pinned plex_machine_id, because routing through the
   Beryl alone does not prove the path reaches home.
-- Beryl is a tagged node; ACL should allow only NAS:32400 + exit node
+- Beryl is a tagged node; ACL should allow only NAS:32400, Home Assistant on hassbox:8123 (a Settings
+  service, svc-hass, with svc-hassbox-ssh proving the grant stays narrow) + exit node
 - Beryl DNS: AdGuard Home, upstream Quad9 over DoT; plex.direct allowed through rebind protection;
   iCloud Private Relay opted out (mask.icloud.com, mask-h2.icloud.com blocked) so Apple devices
   use the Beryl's DNS
