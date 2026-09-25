@@ -140,7 +140,7 @@
     }
     if (v.portal) return "Nothing answers through the router's uplink. Checks that need the internet are paused until it does.";
     if (v.status === "fail") {
-      return "Failing: " + v.ids.map((id) => id + (r[id].value ? " (" + r[id].value + ")" : "")).join(", ") + ".";
+      return ["Failing: ", ...listed(v.ids.map((id) => ({ id, status: r[id].status, text: id + (r[id].value ? " (" + r[id].value + ")" : "") }))), "."];
     }
     if (report.off_beryl) {
       return "This device's gateway is another router, so these results describe that network, not the travel setup.";
@@ -151,9 +151,48 @@
     if (ok("dns-sinkhole")) parts.push("ads are blocked");
     if (ok("plex-identity")) parts.push("Plex answers");
     if (ok("acl-blocked")) parts.push("the tailnet ACL holds");
-    let s = parts.length ? cap(joinWords(parts)) + "." : "";
-    if (v.ids.length) s += (s ? " " : "") + "Needs a look: " + v.ids.join(", ") + ".";
-    return s;
+    const out = [parts.length ? cap(joinWords(parts)) + "." : ""];
+    if (v.ids.length) {
+      out.push((out[0] ? " " : "") + "Needs a look: ", ...listed(v.ids.map((id) => ({ id, status: r[id].status, text: id }))), ".");
+    }
+    return out;
+  }
+
+  // listed separates link pieces with commas.
+  function listed(links) {
+    const out = [];
+    links.forEach((l, i) => { if (i) out.push(", "); out.push(l); });
+    return out;
+  }
+
+  // A sentence is text and {id, status, text} pieces; ids become links to
+  // their rows, colored like their status.
+  function sentenceNodes(pieces) {
+    const nodes = [];
+    for (const p of typeof pieces === "string" ? [pieces] : pieces) {
+      if (typeof p === "string") { nodes.push(document.createTextNode(p)); continue; }
+      const a = el("a", p.status, p.text);
+      a.href = "#" + (p.id === "speed" ? "perf-head" : "check-" + p.id);
+      a.addEventListener("click", (e) => { e.preventDefault(); goTo(p.id); });
+      nodes.push(a);
+    }
+    return nodes;
+  }
+
+  // goTo scrolls a check's row (or the speed block) into view and outlines
+  // it for a moment. Problem rows are shown even in a folded section; the
+  // section opens only if the row is not there.
+  function goTo(id) {
+    let target = id === "speed" ? $("perf-head") : $("check-" + id);
+    if (!target && id !== "speed") {
+      const r = resultOf(shownReport(), id);
+      if (r) { state.openGroups.add(SECTIONS[r.category] || "Other"); renderChecks(); }
+      target = $("check-" + id);
+    }
+    if (!target) return;
+    target.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
+    target.classList.add("flash");
+    setTimeout(() => target.classList.remove("flash"), 1600);
   }
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   function joinWords(a) {
@@ -186,7 +225,7 @@
       fn.title = "The Eagle has landed. 20 July 1969.";
       title.appendChild(fn);
     }
-    sentence.textContent = sentenceOf(report, v);
+    sentence.replaceChildren(...sentenceNodes(sentenceOf(report, v)));
 
     const bits = [];
     if (state.selected) bits.push("Run from " + dayClock(report.started_at));
@@ -507,6 +546,7 @@
   function row(r) {
     const cls = "row check " + (r.pending ? "pending" : r.status);
     const div = el("div", cls);
+    div.id = "check-" + r.id;
     div.append(
       el("span", "mark", r.pending ? "·" : MARKS[r.status] || ""),
       el("span", "id", r.id),
@@ -684,6 +724,13 @@
       bits.push(ago(last.started_at));
     }
     meta.replaceChildren(document.createTextNode(bits.join(" · ")));
+    // The block's own status, marked like a check row so a slow link is
+    // found by scanning. Not while a test runs: that result is not in yet.
+    const st = !live && last && (last.status === "warn" || last.status === "fail") ? last.status : "";
+    $("perf-head").className = st;
+    const mark = $("perf-mark");
+    mark.textContent = st ? MARKS[st] : "";
+    mark.setAttribute("aria-label", st ? (st === "fail" ? "failing" : "needs a look") : "");
     if (!live && last && last.grade) {
       meta.append(document.createTextNode(" · "), el("span", "grade " + last.status, last.grade.split(";")[0]));
     }
@@ -699,7 +746,7 @@
     const top = niceMax(Math.max(k4 * 1.5, isNum(down) ? down : 0, isNum(up) ? up : 0, liveMbps, 1));
     const histTop = niceMax(Math.max(k4 * 1.2, ...series("down_mbps").filter(isNum), ...series("up_mbps").filter(isNum), 1));
     const downCls = !isNum(down) ? "" : down >= k4 ? "good" : down >= k1080 ? "warn" : "fail";
-    rows.appendChild(perfRow("download", down, "Mbps", bullet(down, top, downCls, [[k1080, "1080p"], [k4, "4K"]], true), speedHistory(series("down_mbps"), { top: histTop, ref: k4, refLabel: "4K", lowIsBad: true })));
+    rows.appendChild(perfRow("download", down, "Mbps", bullet(down, top, downCls, [[k1080, "1080p"], [k4, "4K"]], true), speedHistory(series("down_mbps"), { top: histTop, ref: k4, refLabel: "4K", lowIsBad: true }), live ? "" : downCls));
     rows.appendChild(perfRow("upload", up, "Mbps", bullet(up, top, "plain", [], false), speedHistory(series("up_mbps"), { top: histTop, lowIsBad: true })));
 
     if (!live && isNum(m.idle_ms)) {
@@ -712,7 +759,7 @@
       const bar = latencyBar(idle, loaded, scale, idle + stutter, added > stutter);
       const lat = series("loaded_ms").map((v, i) => (isNum(v) && isNum(series("idle_ms")[i]) ? v - series("idle_ms")[i] : undefined));
       const latTop = niceMax(Math.max(stutter * 1.4, ...lat.filter(isNum).map((v) => v * 1.1)));
-      rows.appendChild(perfRowNode("latency", num, bar, speedHistory(lat, { top: latTop, ref: stutter, refLabel: "stutter", lowIsBad: false, unit: " ms", prefix: "+" })));
+      rows.appendChild(perfRowNode("latency", num, bar, speedHistory(lat, { top: latTop, ref: stutter, refLabel: "stutter", lowIsBad: false, unit: " ms", prefix: "+" }), added > stutter ? "warn" : ""));
     }
     if (hist.length) {
       const foot = el("div", "prow foot");
@@ -723,19 +770,21 @@
 
   const isNum = (x) => typeof x === "number" && isFinite(x);
 
-  function perfRow(label, value, unit, bar, spark) {
+  function perfRow(label, value, unit, bar, spark, status) {
     const num = el("span", "value");
     num.append(el("span", "num", fmt(value, 0)), document.createTextNode(" "), el("span", "unit", unit));
-    return perfRowNode(label, num, bar, spark);
+    return perfRowNode(label, num, bar, spark, status);
   }
 
-  function perfRowNode(label, num, bar, spark) {
-    const r = el("div", "prow");
+  // status is "warn" or "fail" for the reading that needs a look.
+  function perfRowNode(label, num, bar, spark, status) {
+    const bad = status === "warn" || status === "fail";
+    const r = el("div", "prow" + (bad ? " " + status : ""));
     const mid = el("span", "measure");
     mid.append(num, bar);
     const s = el("span", "strip");
     s.appendChild(spark);
-    r.append(el("span", "mark"), el("span", "id", label), mid, s);
+    r.append(el("span", "mark", bad ? MARKS[status] : ""), el("span", "id", label), mid, s);
     return r;
   }
 

@@ -211,8 +211,19 @@ var (
 	// from the Beryl: whoami.akamai.net answered 74.63.17.x (74.63.16.0/20,
 	// WoodyNet). Other Quad9 sites may use other WoodyNet/PCH ranges; the
 	// resolver check prints the IP so a new range can be added to config.
-	defaultResolverCIDRs = []string{"74.63.16.0/20"}
-	defaultPTRSuffixes   = []string{"quad9.net", "pch.net"}
+	//
+	// Cloudflare (DoH at cloudflare-dns.com, the second upstream that keeps
+	// DNS answering when Quad9's DoT drops a connection) queries from its own
+	// published ranges (cloudflare.com/ips-v4, fetched 2026-09-25). Seen from
+	// the Beryl: whoami.akamai.net answered from 104.16.0.0/13. A resolver in these
+	// ranges is Cloudflare's, whoever pointed at it.
+	defaultResolverCIDRs = append([]string{"74.63.16.0/20"}, cloudflareV4...)
+	cloudflareV4         = []string{
+		"173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+		"108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+		"162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+	}
+	defaultPTRSuffixes = []string{"quad9.net", "pch.net"}
 
 	defaultObserversV4 = []Observer{
 		{URL: "https://www.cloudflare.com/cdn-cgi/trace", Operator: "cloudflare", Format: "trace"},

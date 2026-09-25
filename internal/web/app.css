@@ -3,12 +3,12 @@
 :root {
   --paper: #fffff8;
   --ink: #111111;
-  --muted: #6b6b66;
-  --faint: #a8a8a0;
+  --muted: #5c5c57;
+  --faint: #75756e;
   --rule: #e4e4dc;
   --tick: #cfcfc6;
   --track: #efefe6;
-  --warn: #a8660b;
+  --warn: #935a08;
   --fail: #b3261e;
   --focus: #1f5fbf;
   --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
@@ -20,8 +20,8 @@
   :root:not([data-theme="light"]) {
     --paper: #151513;
     --ink: #e9e7e0;
-    --muted: #9b9a93;
-    --faint: #66655f;
+    --muted: #adaca5;
+    --faint: #8c8b84;
     --rule: #2c2c28;
     --tick: #45443f;
     --track: #22221f;
@@ -34,14 +34,52 @@
 :root[data-theme="dark"] {
   --paper: #151513;
   --ink: #e9e7e0;
-  --muted: #9b9a93;
-  --faint: #66655f;
+  --muted: #adaca5;
+  --faint: #8c8b84;
   --rule: #2c2c28;
   --tick: #45443f;
   --track: #22221f;
   --warn: #e0a63f;
   --fail: #f0736a;
   --focus: #7fb0ff;
+}
+
+/* Every text color meets WCAG AA (4.5:1) on --paper in both themes: ink,
+   muted, faint, warn and fail. --tick and --rule are lines, not text.
+   Warn and fail are close in lightness, so status never rests on hue
+   alone: rows carry a glyph (! or ✗), strips a tick height. */
+
+/* "Increase contrast" in the OS: secondary text moves toward ink and
+   the rules darken. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted: #3f3f3b;
+    --faint: #55554f;
+    --rule: #b8b8ae;
+    --tick: #8f8f86;
+    --warn: #7a4600;
+    --fail: #971a12;
+  }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --muted: #cdccc5;
+    --faint: #b3b2ab;
+    --rule: #55544e;
+    --tick: #77766f;
+    --warn: #ffc261;
+    --fail: #ff8f85;
+  }
+}
+@media (prefers-contrast: more) {
+  :root[data-theme="dark"] {
+    --muted: #cdccc5;
+    --faint: #b3b2ab;
+    --rule: #55544e;
+    --tick: #77766f;
+    --warn: #ffc261;
+    --fail: #ff8f85;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -223,6 +261,30 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 .row.skip .id, .row.skip .value { color: var(--faint); }
 .row.pending .value, .row.pending .id { color: var(--faint); }
 .row .strip { align-self: center; line-height: 0; }
+
+/* Anything that needs a look carries a status rule down its left edge and
+   a faint wash of the same color, so it is found by scanning, not by
+   reading. Passing rows stay ink on paper. */
+.row.warn, .perf .prow.warn, .perf h2.warn { --status: var(--warn); }
+.row.fail, .perf .prow.fail, .perf h2.fail { --status: var(--fail); }
+.row.warn, .row.fail, .perf .prow.warn, .perf .prow.fail {
+  box-shadow: inset 3px 0 0 var(--status);
+  background: color-mix(in srgb, var(--status) 9%, transparent);
+  /* Faint text loses AA on the wash in light mode (4.1:1); muted keeps it. */
+  --faint: var(--muted);
+}
+.row.warn .mark, .row.fail .mark, .perf .prow .mark, .perf h2 .mark { font-weight: 700; color: var(--status); }
+.perf .prow .mark { text-align: center; }
+.row.section.warn .count, .row.section.fail .count { color: var(--status); }
+.perf h2.warn, .perf h2.fail { color: var(--status); }
+.perf h2 .mark { display: inline-block; width: 1.2rem; margin-right: 0.8rem; text-align: center; font-variant: normal; }
+.perf h2 .mark:empty { display: none; }
+
+/* The verdict names what needs a look; each name jumps to its row. */
+.sentence a { color: inherit; text-decoration-color: var(--status, var(--faint)); text-underline-offset: 3px; }
+.sentence a.warn { --status: var(--warn); color: var(--warn); }
+.sentence a.fail { --status: var(--fail); color: var(--fail); }
+.flash { outline: 2px solid var(--status, var(--focus)); outline-offset: 2px; }
 
 /* A section's own row. */
 .row.section { cursor: pointer; }
@@ -586,4 +648,5 @@ button.primary:disabled { background: transparent; color: var(--faint); border-c
 @media (prefers-reduced-motion: no-preference) {
   .row .value, .row .mark { transition: color 160ms ease; }
   .progress i, .bullet .fill { transition: width 240ms ease; }
+  .flash { transition: outline-color 600ms ease; }
 }

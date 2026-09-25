@@ -23,7 +23,6 @@
   "dns": {
     "ad_domains": ["doubleclick.net", "pagead2.googlesyndication.com"],
     "control_domain": "example.com",
-    "resolver_cidrs": ["74.63.16.0/20"],
     "resolver_ptr_suffixes": ["quad9.net", "pch.net"]
   },
 

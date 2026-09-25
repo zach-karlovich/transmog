@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,11 @@ func TestMissingFileGivesDefaults(t *testing.T) {
 	}
 	if len(cfg.ResolverNet) == 0 || cfg.ResolverNet[0].String() != "74.63.16.0/20" {
 		t.Fatalf("Quad9 resolver range not defaulted: %v", cfg.ResolverNet)
+	}
+	// Cloudflare, the second upstream, answers from its published ranges.
+	cloudflare := netip.MustParseAddr("104.16.0.1")
+	if !slices.ContainsFunc(cfg.ResolverNet, func(p netip.Prefix) bool { return p.Contains(cloudflare) }) {
+		t.Fatalf("Cloudflare resolver range not defaulted: %v", cfg.ResolverNet)
 	}
 	if cfg.Profile != ProfileUnset || cfg.NAS.Addr.IsValid() {
 		t.Fatal("site-specific values must stay unset without a config file")

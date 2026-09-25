@@ -5,6 +5,13 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
+- **Problems stand out on the status page:** a row that needs a look carries a status rule down
+  its left edge and a faint wash of its color; the speed block gets the same mark as a check row;
+  names in the verdict ("Needs a look: ...") link to their rows. Every text color now meets WCAG AA
+  in both themes (secondary text was 2.4:1 in light mode), and the OS "increase contrast" setting
+  gets a stronger palette.
+- **Cloudflare counts as an expected resolver** by default, next to Quad9, so a second upstream at
+  cloudflare-dns.com does not fail `dns-resolver`.
 - **DNS reliability** (`dns-reliability`, `dns-adguard`): a burst of 40 lookups plus a short series
   of uncached ones against the router's DNS, reporting silent drops, SERVFAIL and slow answers
   separately. On the router, AdGuard's settings are read for the two that fail silently: a rate limit
