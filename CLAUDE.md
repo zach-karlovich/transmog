@@ -71,7 +71,7 @@ The router's SSID is `your-wifi`.
 - Router mode: results as JSON in /tmp (RAM), keep last N runs; push each run home over the tailnet
 - Router triggers: WAN up, every 15 min, toggle switch change, "Run now" button
 - HTTP server binds ONLY to LAN (192.168.8.1:8088) and the Beryl's Tailscale IP. Never WAN.
-  http://transmog/ is GL's nginx forwarding only that name (install.sh adds DNS + the server block).
+  http://transmog/ is GL's nginx forwarding only that name (install.sh adds an /etc/hosts line, which LAN-facing AdGuard reads, + the server block).
 - Headline: claims only what a finished run proved for the current setting; the page follows GL's
   exit node setting and the switch live (serve's intent watcher). Direct is never "Protected".
 - Router deploy: deploy/install.sh (repo or release archive) installs the binary, procd init,

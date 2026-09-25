@@ -13,7 +13,7 @@ report format; the notes say how to move over.
   (or "Problem found, still checking…" as soon as a check fails) with the last result below it, and
   before the first run "Waiting for the first run." The terminal and the journal use the same titles
   ("Protected", "Protected, with warnings"; "Not verified" when no profile is set).
-- **http://transmog/:** `install.sh` gives the page a short name on the LAN (router DNS plus a server
+- **http://transmog/:** `install.sh` gives the page a short name on the LAN (an /etc/hosts line, which AdGuard answers from, plus a server
   block in GL's web server; checked with `nginx -t` first). `--uninstall` removes both.
 - **`transmog demo` has a side switch:** `kill -USR1 <pid>` flips it.
 - **`transmog run` over ssh on the router uses the installed config:** without `--config` and with

@@ -20,9 +20,11 @@
 #   /etc/hotplug.d/iface/99-transmog  /etc/gl-switch.d/transmog.sh
 #   /etc/nginx/conf.d/transmog.conf
 #
-# http://transmog/ opens the page: two DNS names (transmog, transmog.lan) in
-# the router's DHCP/DNS settings, the way GL maps console.gl-inet.com, and a
-# server block in GL's web server that forwards only those names to :8088.
+# http://transmog/ opens the page: one line in /etc/hosts gives the names
+# transmog and transmog.lan the LAN address (AdGuard Home, which answers the
+# LAN, and dnsmasq both read it; AdGuard notices the change without a
+# restart), and a server block in GL's web server forwards only those names
+# to :8088.
 # nginx checks its config before reloading; if it objects, the block is
 # removed again and the page stays at http://<LAN IP>:8088/.
 #
@@ -68,12 +70,11 @@ if [ -f /etc/nginx/conf.d/transmog.conf ]; then
 	rm -f /etc/nginx/conf.d/transmog.conf
 	/etc/init.d/nginx reload 2>/dev/null
 fi
-changed=
-for name in transmog.lan transmog; do
-	sec=$(uci -q show dhcp | sed -n "s/^dhcp\.\(@domain\[[0-9]*\]\)\.name='$name'\$/\1/p" | head -n 1)
-	[ -n "$sec" ] && uci delete "dhcp.$sec" && changed=1
-done
-[ -n "$changed" ] && uci commit dhcp && /etc/init.d/dnsmasq reload 2>/dev/null
+if grep -q ' # transmog$' /etc/hosts 2>/dev/null; then
+	grep -v ' # transmog$' /etc/hosts >/tmp/hosts.new
+	cat /tmp/hosts.new >/etc/hosts && rm -f /tmp/hosts.new
+	/etc/init.d/dnsmasq reload 2>/dev/null
+fi
 if [ -f /etc/sysupgrade.conf ]; then
 	grep -vxF -e /usr/bin/transmog -e /etc/init.d/transmog -e /etc/hotplug.d/iface/99-transmog \
 		-e /etc/gl-switch.d/transmog.sh -e /etc/nginx/conf.d/transmog.conf /etc/sysupgrade.conf >/tmp/sysupgrade.conf.new || true
@@ -160,20 +161,12 @@ fi
 
 # http://transmog/: the names first, then the web server block.
 lan=$(uci -q get network.lan.ipaddr || echo 192.168.8.1)
-changed=
-for name in transmog transmog.lan; do
-	sec=$(uci -q show dhcp | sed -n "s/^dhcp\.\(@domain\[[0-9]*\]\)\.name='$name'\$/\1/p" | head -n 1)
-	if [ -z "$sec" ]; then
-		sec=$(uci add dhcp domain)
-		uci set "dhcp.$sec.name=$name"
-		changed=1
-	fi
-	if [ "$(uci -q get "dhcp.$sec.ip")" != "$lan" ]; then
-		uci set "dhcp.$sec.ip=$lan"
-		changed=1
-	fi
-done
-[ -n "$changed" ] && uci commit dhcp && /etc/init.d/dnsmasq reload
+entry="$lan transmog transmog.lan # transmog"
+if ! grep -qxF "$entry" /etc/hosts; then
+	{ grep -v ' # transmog$' /etc/hosts; echo "$entry"; } >/tmp/hosts.new
+	cat /tmp/hosts.new >/etc/hosts && rm -f /tmp/hosts.new
+	/etc/init.d/dnsmasq reload
+fi
 if [ -d /etc/nginx/conf.d ] && [ -x /etc/init.d/nginx ]; then
 	sed "s/@LAN@/$lan/g" /tmp/transmog-nginx.new >/etc/nginx/conf.d/transmog.conf
 	if nginx -t >/dev/null 2>&1; then

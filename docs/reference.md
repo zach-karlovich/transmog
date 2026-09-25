@@ -48,7 +48,7 @@ Exit code: `0` nothing failed, `1` something failed, `2` usage or config error.
 
 - **Where:** port 8088 on the router's LAN address and its tailnet address. Never on the network it
   joins. On the LAN it is also **http://transmog/**: `install.sh` adds the names `transmog` and
-  `transmog.lan` to the router's DNS (as GL does for console.gl-inet.com) and a server block to GL's
+  `transmog.lan` to the router's /etc/hosts (AdGuard and dnsmasq both answer from it) and a server block to GL's
   web server that forwards only those names to port 8088, so the GL admin UI is unchanged. A browser
   may treat a bare `transmog` as a search; type `transmog/` or the full `http://transmog/`.
 - **What the headline claims:** only what a finished run proved for the router's current setting.
