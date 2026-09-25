@@ -79,6 +79,10 @@ func TestVerdict(t *testing.T) {
 		{"failure wins", []Result{{ID: "a", Status: Fail}, {ID: "b", Status: Warn}}, true, Fail, "Not fully protected", "a"},
 		{"off beryl", []Result{{ID: "a", Status: Pass}, {ID: "b", Status: Warn}}, true, Warn, "Not on the travel router", "b"},
 		{"off beryl, clean", []Result{{ID: "a", Status: Pass}}, true, Warn, "Not on the travel router", ""},
+		// The headline is about protection: a slow link is marked in the speed block only.
+		{"slow link", []Result{{ID: "a", Status: Pass}, {ID: SpeedID, Status: Warn}}, false, Pass, "All checks passed", ""},
+		{"too slow to stream", []Result{{ID: "a", Status: Pass}, {ID: SpeedID, Status: Fail}}, false, Pass, "All checks passed", ""},
+		{"slow link and a real warning", []Result{{ID: SpeedID, Status: Warn}, {ID: "b", Status: Warn}}, false, Warn, "Passed with warnings", "b"},
 	}
 	for _, c := range cases {
 		v := Report{Results: c.results, OffBeryl: c.off}.Verdict()

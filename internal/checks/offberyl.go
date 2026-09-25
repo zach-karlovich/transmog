@@ -93,9 +93,16 @@ func (r Report) portal() string {
 
 // Verdict summarizes the report. Off the Beryl the headline says so first,
 // because nothing else in the report is about the travel setup.
+//
+// The headline is about protection. Speed is left out: a link too slow for
+// 4K is worth a look (the speed block marks it) but protects nothing, and a
+// headline that warns for it teaches people to ignore the headline.
 func (r Report) Verdict() Verdict {
 	var failed, warned []string
 	for _, res := range r.Results {
+		if res.ID == SpeedID {
+			continue
+		}
 		switch res.Status {
 		case Fail:
 			failed = append(failed, res.ID)

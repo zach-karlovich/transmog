@@ -5,7 +5,7 @@ answer on a page served by the router.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/run-dark.gif">
-  <img src="docs/images/run-light.gif" alt="The status page during a run: the verdict Protected, a row of vitals, five check sections with 24-hour history strips, and speed bars against the 1080p and 4K marks.">
+  <img src="docs/images/run-light.gif" alt="The status page during a run: the verdict Protected, a row of vitals, five check sections with 24-hour history strips, and speed bars against the 1080p and 4K marks, with the download row flagged as too slow for 4K.">
 </picture>
 
 <sub>A run on the demo router. Each strip is the last 24 hours: a night on hotel Wi-Fi with one tunnel

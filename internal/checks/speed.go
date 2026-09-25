@@ -70,8 +70,11 @@ func NewSpeedClient() *http.Client {
 	}
 }
 
+// SpeedID is the speed check's ID. The verdict leaves it out.
+const SpeedID = "speed"
+
 func (Speed) Info() Info {
-	return Info{ID: "speed", Category: "performance", Scope: ScopeBoth, Needs: NeedsInternet}
+	return Info{ID: SpeedID, Category: "performance", Scope: ScopeBoth, Needs: NeedsInternet}
 }
 
 // speedResult holds the raw measurements.

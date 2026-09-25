@@ -197,6 +197,10 @@ func demoResults(st demoState) []checks.Result {
 		res("dns-resolver", "dns", checks.ScopeBoth, checks.Pass, "74.63.16.21 (resolver.pch.net)", "upstream resolver matches 74.63.16.0/20", 61),
 		res("dns-sinkhole", "dns", checks.ScopeBoth, checks.Pass, "blocked", "router "+demoBerylLANIP+": control ok, all ad domains blocked", 48),
 		res("private-relay", "dns", checks.ScopeBoth, checks.Pass, "blocked", "network opts out of iCloud Private Relay, so Apple devices use its DNS", 56),
+		res("dns-reliability", "dns", checks.ScopeBoth, checks.Pass, "burst 40/40, upstream 12/12, p90 96ms",
+			"all 40 queries sent at once answered; 12 uncached names answered by the upstream, p50 41ms p90 96ms", 4380),
+		res("dns-adguard", "dns", checks.ScopeRouter, checks.Pass, "ratelimit off, 2 upstream, 0 fallback",
+			"upstreams tls://dns.quad9.net, https://cloudflare-dns.com/dns-query; fallback none; mode load_balance; optimistic cache true", 2),
 		res("plex-direct", "dns", checks.ScopeBoth, checks.Pass, demoNAS, "router "+demoBerylLANIP+": resolves to the NAS", 40),
 		res("nas-ping", "tailnet", checks.ScopeBoth, checks.Pass, fmt.Sprintf("%dms (icmp-privileged)", st.pingMS), "NAS answered", 130),
 		res("plex-identity", "tailnet", checks.ScopeBoth, checks.Pass, "200, v1.43.3.10896", "Plex answered with the expected machine identifier", 94),
@@ -224,6 +228,8 @@ func demoResults(st demoState) []checks.Result {
 	}
 	if st.dnsHiccup {
 		set("dns-sinkhole", checks.Warn, "inconclusive", "router "+demoBerylLANIP+": control domain example.com did not resolve in time")
+		set("dns-reliability", checks.Warn, "burst 40/40, upstream 11/12, p90 112ms",
+			"1 of 12 uncached queries got SERVFAIL x1: the upstream failed and the app gets an immediate error (a second upstream or fallback in AdGuard avoids this)")
 	}
 	if st.portal {
 		set("captive-portal", checks.Warn, "portal: log in", "a login page answered instead of apple and google")

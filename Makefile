@@ -72,6 +72,7 @@ clean:
 DEMO_ADDR = 127.0.0.1:8095
 demo-gif: build
 	@./bin/$(BINARY) demo --listen $(DEMO_ADDR) >/dev/null & pid=$$!; sleep 2; \
+	kill -0 $$pid 2>/dev/null || { echo "demo did not start: is $(DEMO_ADDR) taken (an old demo still running)?"; exit 1; }; \
 	for m in light dark; do \
 		node tools/record-demo.mjs dist/frames-$$m 1040 800 $$m http://$(DEMO_ADDR)/ \
 			'[[900, "document.getElementById(\"run\").click()"]]' 6500 && \

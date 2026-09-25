@@ -612,6 +612,9 @@ button.primary:disabled { background: transparent; color: var(--faint); border-c
   flex-wrap: wrap;
   gap: 0.3rem 1.2rem;
 }
+.footer a, .help .guide a { color: inherit; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.footer a:hover, .help .guide a:hover { color: var(--ink); }
+.footer .repo { margin-left: auto; }
 
 /* Phone: strips and bars move under the text, full width. */
 @media (max-width: 44rem) {

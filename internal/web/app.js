@@ -114,9 +114,12 @@
 
   // ---- verdict ----------------------------------------------------------
 
+  // The headline is about protection, as in Go's Report.Verdict: speed is
+  // left out and marked in its own block instead.
   function verdictOf(report) {
     const failed = [], warned = [];
     for (const r of report.results) {
+      if (r.id === "speed") continue;
       if (r.status === "fail") failed.push(r.id);
       if (r.status === "warn") warned.push(r.id);
     }
@@ -964,7 +967,17 @@
       el("span", null, "Viewing from " + boot.viewer.addr + " (" + boot.viewer.via + ")"),
       el("span", null, state.history.length + " runs kept"),
       el("span", null, boot.interval_s ? "runs every " + Math.round(boot.interval_s / 60) + " min" : ""),
+      repoLink(),
     );
+  }
+
+  const REPO = "https://github.com/zach-karlovich/transmog";
+  function repoLink() {
+    const a = el("a", "repo", "transmog on GitHub");
+    a.href = REPO;
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
   }
 
   function renderAll() {

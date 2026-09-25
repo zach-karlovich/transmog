@@ -65,10 +65,15 @@
         Checks resume on their own.</p>
       <p><b>No internet at all.</b> Flip toward the dot. If pages load, the tunnel (Tailscale or
         homepi) is the problem; if not, the uplink is. Recent changes shows when the tunnel dropped.</p>
-      <p><b>A check fails.</b> Click its section, then its name, for what it saw and what a pass
+      <p><b>A check fails.</b> Its row is marked in color with a bar on the left. Click its name in
+        the headline to jump there, or its section, then its name, for what it saw and what a pass
         needs. The history strip shows whether it is new or recurring.</p>
+      <p><b>Speed.</b> Marked in its own block when the link is too slow for 4K or video would
+        stutter. It never changes the headline, which is about protection only.</p>
       <p><b>From a laptop.</b> <code>ssh root@192.168.8.1</code>, then <code>logread -e transmog</code>
         for the service log, or <code>transmog failtest</code> to prove the tunnel fails safely.</p>
+      <p><b>More.</b> How each check works, setup and the changelog are on
+        <a href="https://github.com/zach-karlovich/transmog" target="_blank" rel="noopener">GitHub</a>.</p>
     </div>
     <h3>Commands</h3>
     <p class="cmd-note">Over <code>ssh root@192.168.8.1</code>, when the page is not enough.</p>

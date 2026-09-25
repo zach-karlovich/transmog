@@ -5,6 +5,9 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
+- **The headline is about protection only:** speed no longer turns it to "with warnings"; a slow
+  link is flagged in the speed block, where it matters for streaming.
+- **GitHub link** in the page footer and the help panel.
 - **Problems stand out on the status page:** a row that needs a look carries a status rule down
   its left edge and a faint wash of its color; the speed block gets the same mark as a check row;
   names in the verdict ("Needs a look: ...") link to their rows. Every text color now meets WCAG AA
