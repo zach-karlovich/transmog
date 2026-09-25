@@ -68,7 +68,7 @@ fi
 rm -f /usr/bin/transmog /etc/init.d/transmog /etc/hotplug.d/iface/99-transmog /etc/gl-switch.d/transmog.sh
 if [ -f /etc/nginx/conf.d/transmog.conf ]; then
 	rm -f /etc/nginx/conf.d/transmog.conf
-	/etc/init.d/nginx reload 2>/dev/null
+	nginx -s reload 2>/dev/null
 fi
 if grep -q ' # transmog$' /etc/hosts 2>/dev/null; then
 	grep -v ' # transmog$' /etc/hosts >/tmp/hosts.new
@@ -170,7 +170,8 @@ fi
 if [ -d /etc/nginx/conf.d ] && [ -x /etc/init.d/nginx ]; then
 	sed "s/@LAN@/$lan/g" /tmp/transmog-nginx.new >/etc/nginx/conf.d/transmog.conf
 	if nginx -t >/dev/null 2>&1; then
-		/etc/init.d/nginx reload
+		# GL's init script has no reload, so /etc/init.d/nginx reload does nothing.
+		nginx -s reload
 	else
 		rm -f /etc/nginx/conf.d/transmog.conf
 		echo "note: the router's web server did not accept the transmog block; the page stays at http://$lan:8088/"
@@ -203,7 +204,14 @@ done
 echo "running: $(/usr/bin/transmog version)"
 EOF
 lan=$(ssh "$DEST" 'uci -q get network.lan.ipaddr' 2>/dev/null || echo 192.168.8.1)
-if ssh "$DEST" test -f /etc/nginx/conf.d/transmog.conf; then
+# Ask for the page by name, as a browser on the LAN would: a 200 alone could
+# be GL's admin panel answering instead. Skipped without curl or off the LAN.
+page=$(curl -s --max-time 5 --resolve "transmog:80:$lan" http://transmog/ 2>/dev/null | grep -o '<title>[^<]*' | head -n 1 || true)
+if [ "$page" = "<title>transmog" ]; then
+	echo "open http://transmog/ (or http://$lan:8088/)"
+elif [ -n "$page" ]; then
+	echo "note: http://transmog/ shows the router's own page, not transmog; open http://$lan:8088/"
+elif ssh "$DEST" test -f /etc/nginx/conf.d/transmog.conf; then
 	echo "open http://transmog/ (or http://$lan:8088/)"
 else
 	echo "open http://$lan:8088/"
