@@ -39,7 +39,8 @@ Tailscale, with an exit node at home.
 
    It asks for the admin password, installs, then finds your exit node, home IP and NAS for you to
    confirm.
-3. **Open http://192.168.8.1:8088.** Everything should pass. Click anything that does not.
+3. **Open http://transmog/** on any device on the router's Wi-Fi (or http://192.168.8.1:8088). Everything
+   should pass. Click anything that does not.
 
 From a checkout instead of a release: `make deploy-beryl` (needs Go).
 
@@ -48,6 +49,9 @@ From a checkout instead of a release: `make deploy-beryl` (needs Go).
 | The page says | Do this |
 |---|---|
 | **Protected.** | Nothing. |
+| **Not protected: direct mode.** | Expected while the side switch is toward the dot. Move it away from the dot to send traffic home. |
+| **Checking protection…** | The switch just moved to home. Wait for the run; the page says Protected only once it is proven. |
+| **Checking…** | A run is in progress; the last result is in the line below. |
 | **Not protected yet: captive portal** | Flip the side switch toward the dot, open any `http://` page on a device to log in, flip it back. |
 | **No internet on the uplink** | Flip toward the dot. If pages load, the tunnel is down; if not, the network is. Recent changes shows when. |
 | Anything else | Click the check: it says what it saw and what a pass needs. |

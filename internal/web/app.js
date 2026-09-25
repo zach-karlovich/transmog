@@ -33,6 +33,7 @@
     history: boot.history || [],  // summaries, oldest first
     speed: boot.speed_history || [], // speed tests, oldest first
     live: boot.state,             // run in flight
+    intent: boot.intent || null,  // what the router is set to do now (router only)
     selected: null,               // run id being inspected, null = latest
     selectedReport: null,
     open: new Set(),              // check ids whose detail is toggled by hand
@@ -114,12 +115,17 @@
 
   // ---- verdict ----------------------------------------------------------
 
+  // Direct egress restates direct mode itself, as in Go's DirectByDesign.
+  const directByDesign = (r) => r.status === "warn" && /^direct /.test(r.detail || "");
+
   // The headline is about protection, as in Go's Report.Verdict: speed is
-  // left out and marked in its own block instead.
+  // left out and marked in its own block instead. Direct mode is never
+  // "Protected", however clean the run.
   function verdictOf(report) {
+    const direct = report.expected_egress === "direct";
     const failed = [], warned = [];
     for (const r of report.results) {
-      if (r.id === "speed") continue;
+      if (r.id === "speed" || (direct && directByDesign(r))) continue;
       if (r.status === "fail") failed.push(r.id);
       if (r.status === "warn") warned.push(r.id);
     }
@@ -128,20 +134,48 @@
     const portal = resultOf(report, "captive-portal");
     if (portal && portal.value === "portal: log in") return { status: "warn", title: "Not protected yet: captive portal.", ids: ["captive-portal"], portal: true };
     if (portal && portal.value === "no internet") return { status: "warn", title: "No internet on the uplink.", ids: ["captive-portal"], portal: true };
+    if (direct && !report.off_beryl) {
+      return { status: failed.length ? "fail" : "warn", title: "Not protected: direct mode.", ids: failed.concat(warned), direct: true };
+    }
     if (failed.length) return { status: "fail", title: "Not fully protected.", ids: failed };
     if (report.off_beryl) return { status: "warn", title: "Not on the travel router.", ids: warned };
+    if (report.expected_egress === "unset") return { status: "warn", title: "Not verified: no expected profile.", ids: warned };
     if (warned.length) return { status: "warn", title: "Protected, with warnings.", ids: warned };
     return { status: "pass", title: "Protected.", ids: [] };
   }
+
+  // Why traffic is direct and how to send it home. how is "switch" (the side
+  // switch is toward the dot), "setting" (no exit node in the router's
+  // Tailscale settings) or anything else (the config or --expect said so).
+  function directWhy(how) {
+    const exposed = "traffic leaves through this network without the tunnel, so the network can see where it goes.";
+    if (how === "switch") return "The side switch is toward the dot: " + exposed + " Move it away from the dot to send traffic home.";
+    if (how === "setting") return "No exit node is set: " + exposed + " Move the side switch away from the dot, or set the exit node in the router's Tailscale settings, to send traffic home.";
+    return "Direct egress is expected: " + exposed;
+  }
+
+  // How a report came to expect direct, from its expected_source.
+  const directHow = (report) => {
+    const src = report.expected_source || "";
+    return /switch off/.test(src) ? "switch" : /^router/.test(src) ? "setting" : "";
+  };
 
   // One sentence, built from what actually passed, in plain words.
   function sentenceOf(report, v) {
     const r = Object.fromEntries(report.results.map((x) => [x.id, x]));
     const ok = (id) => r[id] && r[id].status === "pass";
     if (v.portal && r["captive-portal"].value === "portal: log in") {
+      if (report.expected_egress === "direct") {
+        return "The network wants a login. Open any http:// page on a device to get the login screen. Traffic stays direct and unprotected until the switch is moved away from the dot.";
+      }
       return "The network wants a login. Flip the switch toward the dot, open any http:// page on a device to get the login screen, then flip it back. Checks resume on their own.";
     }
     if (v.portal) return "Nothing answers through the router's uplink. Checks that need the internet are paused until it does.";
+    if (v.direct) {
+      const out = [directWhy(directHow(report))];
+      if (v.ids.length) out.push(" Also needs a look: ", ...listed(v.ids.map((id) => ({ id, status: r[id].status, text: id }))), ".");
+      return out;
+    }
     if (v.status === "fail") {
       return ["Failing: ", ...listed(v.ids.map((id) => ({ id, status: r[id].status, text: id + (r[id].value ? " (" + r[id].value + ")" : "") }))), "."];
     }
@@ -174,6 +208,7 @@
     const nodes = [];
     for (const p of typeof pieces === "string" ? [pieces] : pieces) {
       if (typeof p === "string") { nodes.push(document.createTextNode(p)); continue; }
+      if (!p.id) { nodes.push(el("span", p.status, p.text)); continue; }
       const a = el("a", p.status, p.text);
       a.href = "#" + (p.id === "speed" ? "perf-head" : "check-" + p.id);
       a.addEventListener("click", (e) => { e.preventDefault(); goTo(p.id); });
@@ -209,30 +244,88 @@
     return d.getMonth() === 6 && d.getDate() === 20;
   }
 
+  // What the router is set to do now (router only, from the intent watcher):
+  // {profile, moving, how}, or null when unknown. A switch that just moved
+  // counts before GL has applied it, so a flip toward the dot reads as
+  // unprotected at once.
+  function intentNow() {
+    const i = state.intent;
+    if (!i || !i.profile) return null;
+    const profile = i.moving || i.profile;
+    return { profile, moving: !!i.moving, how: i.switch === profile ? "switch" : "setting" };
+  }
+
+  // headline decides what the top of the page claims: {status, title,
+  // sentence, settled}. A past run is shown as it was. Otherwise it claims
+  // only what a finished run proved for the router's current setting:
+  // direct is never protected, a switch to home is not protected until a run
+  // proves it, and while a run is in flight the last verdict is history.
+  function headline() {
+    const report = shownReport();
+    if (state.selected) return report ? settled(report) : waiting(false);
+    const live = running(), want = intentNow();
+    const stale = !!(want && (want.moving || !report || report.expected_egress !== want.profile));
+    const soon = live ? " Checking now." : " Checks start shortly.";
+    if (want && want.profile === "direct" && (stale || live)) {
+      return { status: "warn", title: "Not protected: direct mode.", sentence: directWhy(want.how) + soon };
+    }
+    if (stale) {
+      const cause = want.how === "switch" ? "The side switch moved away from the dot" : "An exit node was set";
+      return {
+        status: "pending", title: "Checking protection…",
+        sentence: cause + ", so traffic should now go home through the tunnel. The page says Protected once a run proves it." + soon,
+      };
+    }
+    if (!report) return waiting(!!live);
+    if (live) {
+      const failing = (live.done || []).filter((r) => r.id !== "speed" && r.status === "fail");
+      if (failing.length) {
+        return {
+          status: "fail", title: "Problem found, still checking…",
+          sentence: ["Failing so far: ", ...listed(failing.map((r) => ({ id: r.id, status: "fail", text: r.id }))), "."],
+        };
+      }
+      const last = verdictOf(report);
+      return {
+        status: "pending", title: "Checking…",
+        sentence: ["Last run, " + ago(report.started_at) + ": ", { status: last.status, text: last.title.replace(/\.$/, "") }, ". The headline updates when this run finishes."],
+      };
+    }
+    return settled(report);
+  }
+
+  function settled(report) {
+    const v = verdictOf(report);
+    return { status: v.status, title: v.title, sentence: sentenceOf(report, v), settled: true };
+  }
+
+  function waiting(live) {
+    if (live) return { status: "pending", title: "Checking…", sentence: "The first run is under way. Each result appears below as it finishes." };
+    const every = boot.interval_s ? " and every " + Math.round(boot.interval_s / 60) + " min" : "";
+    return { status: "pending", title: "Waiting for the first run.", sentence: "Checks run when the service starts" + every + ". Run now starts one." };
+  }
+
   function renderVerdict() {
     const report = shownReport();
     const title = $("verdict-title"), sentence = $("verdict-sentence"), when = $("verdict-when");
-    if (!report) {
-      title.textContent = "No runs yet.";
-      title.className = "";
-      sentence.textContent = "The first run starts as soon as the service is up.";
-      when.textContent = "";
-      $("vitals").replaceChildren();
-      return;
-    }
-    const v = verdictOf(report);
-    title.textContent = v.title;
-    title.className = v.status === "pass" ? "" : v.status;
-    if (v.status === "pass" && !state.selected && moonDay()) {
+    const h = headline();
+    title.textContent = h.title;
+    title.className = h.status === "pass" ? "" : h.status;
+    if (h.status === "pass" && h.settled && !state.selected && moonDay()) {
       const fn = el("sup", "footnote", "*");
       fn.title = "The Eagle has landed. 20 July 1969.";
       title.appendChild(fn);
     }
-    sentence.replaceChildren(...sentenceNodes(sentenceOf(report, v)));
+    sentence.replaceChildren(...sentenceNodes(h.sentence));
+    if (!report) {
+      when.textContent = "";
+      $("vitals").replaceChildren();
+      return;
+    }
 
     const bits = [];
     if (state.selected) bits.push("Run from " + dayClock(report.started_at));
-    else bits.push("Checked " + ago(report.started_at));
+    else bits.push((h.settled ? "Checked " : "Last checked ") + ago(report.started_at));
     if (report.duration_ms) bits.push("took " + secs(report.duration_ms));
     if (!state.selected && boot.interval_s && !running()) {
       const next = new Date(report.started_at).getTime() + boot.interval_s * 1000 - Date.now();
@@ -276,7 +369,12 @@
       const r = resultOf(report, id);
       return r && r.status !== "skip" ? r : null;
     };
-    const e = expectation(report);
+    // The current setting, not the one this report ran under, unless a past
+    // run is being inspected.
+    const want = !state.selected && intentNow();
+    const e = want
+      ? { value: want.profile, note: want.moving ? "switching" : want.how === "switch" ? "switch" : "router" }
+      : expectation(report);
     add("Expect", e.value, e.note);
     const up = uplinkParts(report.uplink);
     if (up) add("Uplink", up.value, up.note);
@@ -638,9 +736,8 @@
   const DOT = { warn: "#c98612", fail: "#d23b2f" };
   function renderTab() {
     if (location.hash === "#settings") return;
-    const report = shownReport();
-    const v = report && !state.selected ? verdictOf(report) : null;
-    document.title = running() ? "transmog · Transmogrifying…" : v ? "transmog · " + v.title.replace(/\.$/, "") : "transmog";
+    const v = state.selected ? null : headline();
+    document.title = v ? "transmog · " + v.title.replace(/\.$/, "") : "transmog";
     const link = $("icon");
     if (!link.dataset.base) link.dataset.base = link.href;
     const color = v && DOT[v.status];
@@ -998,7 +1095,7 @@
   function connect() {
     const es = new EventSource("/api/events");
     const on = (name, fn) => es.addEventListener(name, (e) => { fn(JSON.parse(e.data)); });
-    on("state", (s) => { state.live = s; renderControls(); renderChecks(); renderPerf(); renderTab(); });
+    on("state", (s) => { state.live = s; renderVerdict(); renderControls(); renderChecks(); renderPerf(); renderTab(); });
     on("run-started", (s) => { state.live = s; state.message = ""; state.error = false; renderControls(); renderPerf(); renderTab(); renderVerdict(); });
     on("progress", (s) => { state.live = s; renderControls(); renderChecks(); });
     on("check-done", (r) => {
@@ -1006,7 +1103,10 @@
       state.live.done = (state.live.done || []).concat([r]);
       renderControls();
       renderChecks();
+      renderVerdict();
+      renderTab();
     });
+    on("intent", (i) => { state.intent = i; renderVerdict(); renderTab(); });
     on("journal", (e) => { state.journal = state.journal.concat([e]).slice(-50); renderJournal(); });
     on("phase", (p) => { if (state.live) { state.live.phase = p; renderControls(); if (state.live.speed) renderPerf(); } });
     on("run-done", (d) => {

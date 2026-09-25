@@ -5,6 +5,17 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
+- **The headline never claims more than a run proved:** "Not protected: direct mode" whenever the
+  side switch is toward the dot (or no exit node is set), however clean the run; before this, a direct
+  run read "Protected, with warnings". The page follows GL's exit node setting and the switch live,
+  so a flip changes the headline within seconds instead of after the next run; a flip back to home
+  reads "Checking protection…" until a run proves it. During a run the headline reads "Checking…"
+  (or "Problem found, still checking…" as soon as a check fails) with the last result below it, and
+  before the first run "Waiting for the first run." The terminal and the journal use the same titles
+  ("Protected", "Protected, with warnings"; "Not verified" when no profile is set).
+- **http://transmog/:** `install.sh` gives the page a short name on the LAN (router DNS plus a server
+  block in GL's web server; checked with `nginx -t` first). `--uninstall` removes both.
+- **`transmog demo` has a side switch:** `kill -USR1 <pid>` flips it.
 - **`transmog run` over ssh on the router uses the installed config:** without `--config` and with
   no `config.local.json` in the current directory, run and serve now read `/etc/transmog/config.json`
   instead of silently falling back to defaults (which made the egress checks warn that `home_ip`

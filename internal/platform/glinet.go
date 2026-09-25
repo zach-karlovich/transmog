@@ -65,6 +65,21 @@ func parseSwitchGPIO(r io.Reader) (bool, error) {
 	return false, fmt.Errorf("no GPIO labeled switch")
 }
 
+// SwitchFunc returns the script the side switch runs
+// (switch-button.@main[0].func), "transmog" when it drives the exit node.
+func SwitchFunc() (string, error) {
+	sections, err := ReadUCI("switch-button")
+	if err != nil {
+		return "", fmt.Errorf("read switch settings: %w", err)
+	}
+	for _, s := range sections {
+		if s.Type == "main" {
+			return s.Get("func"), nil
+		}
+	}
+	return "", nil
+}
+
 // ExitNodeIntent is the exit node GL is configured to use, from
 // /etc/config/tailscale. It is what the user asked for, independent of
 // whether tailscaled is currently honoring it.

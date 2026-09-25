@@ -74,18 +74,48 @@ func TestVerdict(t *testing.T) {
 		title   string
 		ids     string
 	}{
-		{"all pass", []Result{{ID: "a", Status: Pass}, {ID: "b", Status: Skip}}, false, Pass, "All checks passed", ""},
-		{"warnings", []Result{{ID: "a", Status: Pass}, {ID: "b", Status: Warn}}, false, Warn, "Passed with warnings", "b"},
+		{"all pass", []Result{{ID: "a", Status: Pass}, {ID: "b", Status: Skip}}, false, Pass, "Protected", ""},
+		{"warnings", []Result{{ID: "a", Status: Pass}, {ID: "b", Status: Warn}}, false, Warn, "Protected, with warnings", "b"},
 		{"failure wins", []Result{{ID: "a", Status: Fail}, {ID: "b", Status: Warn}}, true, Fail, "Not fully protected", "a"},
 		{"off beryl", []Result{{ID: "a", Status: Pass}, {ID: "b", Status: Warn}}, true, Warn, "Not on the travel router", "b"},
 		{"off beryl, clean", []Result{{ID: "a", Status: Pass}}, true, Warn, "Not on the travel router", ""},
 		// The headline is about protection: a slow link is marked in the speed block only.
-		{"slow link", []Result{{ID: "a", Status: Pass}, {ID: SpeedID, Status: Warn}}, false, Pass, "All checks passed", ""},
-		{"too slow to stream", []Result{{ID: "a", Status: Pass}, {ID: SpeedID, Status: Fail}}, false, Pass, "All checks passed", ""},
-		{"slow link and a real warning", []Result{{ID: SpeedID, Status: Warn}, {ID: "b", Status: Warn}}, false, Warn, "Passed with warnings", "b"},
+		{"slow link", []Result{{ID: "a", Status: Pass}, {ID: SpeedID, Status: Warn}}, false, Pass, "Protected", ""},
+		{"too slow to stream", []Result{{ID: "a", Status: Pass}, {ID: SpeedID, Status: Fail}}, false, Pass, "Protected", ""},
+		{"slow link and a real warning", []Result{{ID: SpeedID, Status: Warn}, {ID: "b", Status: Warn}}, false, Warn, "Protected, with warnings", "b"},
 	}
 	for _, c := range cases {
 		v := Report{Results: c.results, OffBeryl: c.off}.Verdict()
+		if v.Status != c.status || v.Title != c.title || strings.Join(v.IDs, ",") != c.ids {
+			t.Errorf("%s: got %+v", c.name, v)
+		}
+	}
+}
+
+// Direct mode never reads as protected, however clean the run.
+func TestVerdictDirect(t *testing.T) {
+	directEgress := Result{ID: "egress-ipv4", Status: Warn, Detail: "direct egress: traffic is not tunneled"}
+	homeIP := Result{ID: "egress-ipv4", Status: Warn, Detail: "egress is the home IP but direct was expected"}
+	cases := []struct {
+		name    string
+		expect  string
+		results []Result
+		off     bool
+		status  Status
+		title   string
+		ids     string
+	}{
+		{"clean", "direct", []Result{directEgress, {ID: "a", Status: Pass}}, false, Warn, "Not protected: direct mode", ""},
+		{"a real warning", "direct", []Result{directEgress, {ID: "b", Status: Warn}}, false, Warn, "Not protected: direct mode", "b"},
+		{"still going home", "direct", []Result{homeIP}, false, Warn, "Not protected: direct mode", "egress-ipv4"},
+		{"failure", "direct", []Result{directEgress, {ID: "c", Status: Fail}}, false, Fail, "Not protected: direct mode", "c"},
+		{"portal first", "direct", []Result{{ID: "captive-portal", Status: Warn, Value: PortalPending}}, false, Warn, "Not protected yet: captive portal", "captive-portal"},
+		{"off beryl", "direct", []Result{directEgress}, true, Warn, "Not on the travel router", ""},
+		{"home egress warning is not by design", "home", []Result{directEgress}, false, Warn, "Protected, with warnings", "egress-ipv4"},
+		{"unset", "unset", []Result{{ID: "egress-ipv4", Status: Warn}}, false, Warn, "Not verified: no expected profile", "egress-ipv4"},
+	}
+	for _, c := range cases {
+		v := Report{ExpectedEgress: c.expect, Results: c.results, OffBeryl: c.off}.Verdict()
 		if v.Status != c.status || v.Title != c.title || strings.Join(v.IDs, ",") != c.ids {
 			t.Errorf("%s: got %+v", c.name, v)
 		}

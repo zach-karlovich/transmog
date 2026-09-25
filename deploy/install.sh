@@ -18,6 +18,13 @@
 # keep them:
 #   /usr/bin/transmog  /etc/transmog/  /etc/init.d/transmog
 #   /etc/hotplug.d/iface/99-transmog  /etc/gl-switch.d/transmog.sh
+#   /etc/nginx/conf.d/transmog.conf
+#
+# http://transmog/ opens the page: two DNS names (transmog, transmog.lan) in
+# the router's DHCP/DNS settings, the way GL maps console.gl-inet.com, and a
+# server block in GL's web server that forwards only those names to :8088.
+# nginx checks its config before reloading; if it objects, the block is
+# removed again and the page stays at http://<LAN IP>:8088/.
 #
 # The side switch, when the model has one, is pointed at transmog.sh
 # (switch-button func "transmog"); GL 4.8's UI cannot select custom scripts.
@@ -57,9 +64,19 @@ if [ "$(uci -q get switch-button.@main[0].func)" = transmog ]; then
 	uci delete switch-button.@main[0].func && uci commit switch-button
 fi
 rm -f /usr/bin/transmog /etc/init.d/transmog /etc/hotplug.d/iface/99-transmog /etc/gl-switch.d/transmog.sh
+if [ -f /etc/nginx/conf.d/transmog.conf ]; then
+	rm -f /etc/nginx/conf.d/transmog.conf
+	/etc/init.d/nginx reload 2>/dev/null
+fi
+changed=
+for name in transmog.lan transmog; do
+	sec=$(uci -q show dhcp | sed -n "s/^dhcp\.\(@domain\[[0-9]*\]\)\.name='$name'\$/\1/p" | head -n 1)
+	[ -n "$sec" ] && uci delete "dhcp.$sec" && changed=1
+done
+[ -n "$changed" ] && uci commit dhcp && /etc/init.d/dnsmasq reload 2>/dev/null
 if [ -f /etc/sysupgrade.conf ]; then
 	grep -vxF -e /usr/bin/transmog -e /etc/init.d/transmog -e /etc/hotplug.d/iface/99-transmog \
-		-e /etc/gl-switch.d/transmog.sh /etc/sysupgrade.conf >/tmp/sysupgrade.conf.new || true
+		-e /etc/gl-switch.d/transmog.sh -e /etc/nginx/conf.d/transmog.conf /etc/sysupgrade.conf >/tmp/sysupgrade.conf.new || true
 	cat /tmp/sysupgrade.conf.new >/etc/sysupgrade.conf && rm -f /tmp/sysupgrade.conf.new
 fi
 echo "removed. The exit node setting was left as it is. To remove the config too: rm -rf /etc/transmog"
@@ -91,11 +108,12 @@ scp -O -q "$BIN" "$DEST:/tmp/transmog.new"
 scp -O -q "$ROOT/deploy/transmog.init" "$DEST:/tmp/transmog-init.new"
 scp -O -q "$ROOT/deploy/transmog.hotplug" "$DEST:/tmp/transmog-hotplug.new"
 scp -O -q "$ROOT/deploy/transmog.switch" "$DEST:/tmp/transmog-switch.new"
+scp -O -q "$ROOT/deploy/transmog.nginx" "$DEST:/tmp/transmog-nginx.new"
 
 echo "installing"
 ssh "$DEST" 'sh -s' <<'EOF'
 set -eu
-cleanup() { rm -f /tmp/transmog.new /tmp/transmog-config.new /tmp/transmog-init.new /tmp/transmog-hotplug.new /tmp/transmog-switch.new; }
+cleanup() { rm -f /tmp/transmog.new /tmp/transmog-config.new /tmp/transmog-init.new /tmp/transmog-hotplug.new /tmp/transmog-switch.new /tmp/transmog-nginx.new; }
 trap cleanup EXIT
 
 # Refuse a binary that does not run here (wrong architecture, truncated copy).
@@ -140,8 +158,35 @@ else
 	fi
 fi
 
+# http://transmog/: the names first, then the web server block.
+lan=$(uci -q get network.lan.ipaddr || echo 192.168.8.1)
+changed=
+for name in transmog transmog.lan; do
+	sec=$(uci -q show dhcp | sed -n "s/^dhcp\.\(@domain\[[0-9]*\]\)\.name='$name'\$/\1/p" | head -n 1)
+	if [ -z "$sec" ]; then
+		sec=$(uci add dhcp domain)
+		uci set "dhcp.$sec.name=$name"
+		changed=1
+	fi
+	if [ "$(uci -q get "dhcp.$sec.ip")" != "$lan" ]; then
+		uci set "dhcp.$sec.ip=$lan"
+		changed=1
+	fi
+done
+[ -n "$changed" ] && uci commit dhcp && /etc/init.d/dnsmasq reload
+if [ -d /etc/nginx/conf.d ] && [ -x /etc/init.d/nginx ]; then
+	sed "s/@LAN@/$lan/g" /tmp/transmog-nginx.new >/etc/nginx/conf.d/transmog.conf
+	if nginx -t >/dev/null 2>&1; then
+		/etc/init.d/nginx reload
+	else
+		rm -f /etc/nginx/conf.d/transmog.conf
+		echo "note: the router's web server did not accept the transmog block; the page stays at http://$lan:8088/"
+	fi
+fi
+
 touch /etc/sysupgrade.conf
-for f in /usr/bin/transmog /etc/transmog/ /etc/init.d/transmog /etc/hotplug.d/iface/99-transmog /etc/gl-switch.d/transmog.sh; do
+for f in /usr/bin/transmog /etc/transmog/ /etc/init.d/transmog /etc/hotplug.d/iface/99-transmog /etc/gl-switch.d/transmog.sh \
+	/etc/nginx/conf.d/transmog.conf; do
 	grep -qxF "$f" /etc/sysupgrade.conf || echo "$f" >>/etc/sysupgrade.conf
 done
 /etc/init.d/transmog enable
@@ -165,4 +210,8 @@ done
 echo "running: $(/usr/bin/transmog version)"
 EOF
 lan=$(ssh "$DEST" 'uci -q get network.lan.ipaddr' 2>/dev/null || echo 192.168.8.1)
-echo "open http://$lan:8088/"
+if ssh "$DEST" test -f /etc/nginx/conf.d/transmog.conf; then
+	echo "open http://transmog/ (or http://$lan:8088/)"
+else
+	echo "open http://$lan:8088/"
+fi

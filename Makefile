@@ -43,7 +43,7 @@ release: test
 		mkdir -p $$dir/deploy && \
 		GOOS=linux GOARCH=$$arch $(GOBUILD) -o $$dir/$(BINARY) $(PKG) && \
 		cp deploy/install.sh $$dir/ && \
-		cp deploy/transmog.init deploy/transmog.hotplug deploy/transmog.switch $$dir/deploy/ && \
+		cp deploy/transmog.init deploy/transmog.hotplug deploy/transmog.switch deploy/transmog.nginx $$dir/deploy/ && \
 		cp -R docs $$dir/ && cp config.local.json.example README.md CHANGELOG.md LICENSE $$dir/ && \
 		COPYFILE_DISABLE=1 tar -C dist/release -czf dist/release/$$name.tar.gz $$name && \
 		rm -rf $$dir || exit 1; \

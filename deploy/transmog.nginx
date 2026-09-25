@@ -1,0 +1,20 @@
+# Installed as /etc/nginx/conf.d/transmog.conf by install.sh, with @LAN@
+# replaced by the router's LAN address. It makes http://transmog/ open the
+# transmog page: the router's DNS answers "transmog" with the LAN address,
+# and this block sends requests for that name on to transmog on :8088.
+# Requests for any other name (192.168.8.1, console.gl-inet.com) never match
+# it and reach the GL admin UI as before.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name transmog transmog.lan;
+
+    location / {
+        proxy_pass http://@LAN@:8088;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        # Live progress is a stream of events: pass each one on at once.
+        proxy_buffering off;
+    }
+}

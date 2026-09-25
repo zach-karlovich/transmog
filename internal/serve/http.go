@@ -33,6 +33,8 @@ type Site struct {
 	Speed    SpeedMarks
 	Config   ConfigSource
 	Auth     *Auth // admin sign-in for Settings; nil disables editing
+	// Intent is the router's live exit node setting and switch; nil off the router.
+	Intent *IntentBox
 }
 
 // SpeedMarks are the lines the speed bars are drawn against.
@@ -135,6 +137,8 @@ type boot struct {
 	// SpeedHistory is the kept speed tests, oldest first.
 	SpeedHistory []SpeedPoint `json:"speed_history"`
 	SpeedMarks   SpeedMarks   `json:"speed_marks"`
+	// Intent is what the router is set to do now (router only).
+	Intent *Intent `json:"intent,omitempty"`
 	// Assets are scripts loaded on demand, by name.
 	Assets map[string]string `json:"assets"`
 }
@@ -146,11 +150,48 @@ type Viewer struct {
 	Via  string `json:"via"` // "this machine", "LAN", "tailnet" or "other"
 }
 
-func viewerOf(r *http.Request) Viewer {
+// LocalNames are the short names the router's DNS gives the page
+// (http://transmog/, proxied by the router's own web server on port 80).
+var LocalNames = []string{"transmog", "transmog.lan"}
+
+// peerAddr is the browser's address. A request proxied by the router's web
+// server (for http://transmog/) comes from the router itself and carries
+// the browser's address in X-Real-IP; only the router can make such a
+// connection, so the header is ignored from anywhere else.
+func peerAddr(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
+	if real := r.Header.Get("X-Real-IP"); real != "" && fromSelf(r, host) {
+		if a, err := netip.ParseAddr(real); err == nil {
+			return a.Unmap().String()
+		}
+	}
+	return host
+}
+
+// fromSelf reports whether peer is this machine: loopback, or the address
+// the connection arrived on.
+func fromSelf(r *http.Request, peer string) bool {
+	p, err := netip.ParseAddr(peer)
+	if err != nil {
+		return false
+	}
+	p = p.Unmap()
+	if p.IsLoopback() {
+		return true
+	}
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return false
+	}
+	ap, err := netip.ParseAddrPort(local.String())
+	return err == nil && ap.Addr().Unmap() == p
+}
+
+func viewerOf(r *http.Request) Viewer {
+	host := peerAddr(r)
 	v := Viewer{Addr: host, Via: "other"}
 	if a, err := netip.ParseAddr(host); err == nil {
 		a = a.Unmap()
@@ -173,6 +214,7 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 		Sections: checks.SectionTitles, About: checks.About, Model: h.site.Model,
 		SpeedHistory: h.store.SpeedHistory(), SpeedMarks: h.site.Speed,
 		Assets: map[string]string{"settings": h.byName["settings.js"].url},
+		Intent: h.site.Intent.Get(),
 	}
 	if h.site.Config.Current != nil {
 		c := h.site.Config.Current()
@@ -319,6 +361,12 @@ func (h *Handler) serveEvents(w http.ResponseWriter, r *http.Request) {
 	state, _ := json.Marshal(h.runner.State())
 	if !send(Event{Name: "state", Data: state}) {
 		return
+	}
+	if in := h.site.Intent.Get(); in != nil {
+		data, _ := json.Marshal(in)
+		if !send(Event{Name: "intent", Data: data}) {
+			return
+		}
 	}
 
 	tick := time.NewTicker(keepAlive)

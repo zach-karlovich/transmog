@@ -47,11 +47,20 @@ Exit code: `0` nothing failed, `1` something failed, `2` usage or config error.
 ## The status page
 
 - **Where:** port 8088 on the router's LAN address and its tailnet address. Never on the network it
-  joins.
+  joins. On the LAN it is also **http://transmog/**: `install.sh` adds the names `transmog` and
+  `transmog.lan` to the router's DNS (as GL does for console.gl-inet.com) and a server block to GL's
+  web server that forwards only those names to port 8088, so the GL admin UI is unchanged. A browser
+  may treat a bare `transmog` as a search; type `transmog/` or the full `http://transmog/`.
+- **What the headline claims:** only what a finished run proved for the router's current setting.
+  The page reads GL's exit node setting and the side switch every 2 s, so a flip toward the dot reads
+  "Not protected: direct mode" at once, and a flip back reads "Checking protection…" until a run
+  proves it. During any run the headline says "Checking…" with the last result underneath.
 - **When it runs:** at start, every 15 minutes, when the uplink or tunnel changes, every 30 s behind a
   login page, and from the page.
 - **Safe in a browser:** unknown Host headers are refused (DNS rebinding), changes need a custom header
-  (cross-site forgery), and a strict content policy loads nothing from elsewhere.
+  (cross-site forgery), and a strict content policy loads nothing from elsewhere. The browser's address
+  forwarded by the router's web server (`X-Real-IP`) is believed only on connections from the router
+  itself.
 - **Storage:** run history lives in RAM (`/tmp/transmog`, lost on reboot). Recent changes live on flash
   (`/etc/transmog/journal.log`, about 32 KB) as evidence after an outage.
 - **Cost on a Beryl AX:** about 0.25 s of CPU and 50 KB of traffic per run (5 MB a day), 15 MB of RAM,

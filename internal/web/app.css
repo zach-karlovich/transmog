@@ -137,6 +137,8 @@ main {
 }
 .verdict h1.warn { color: var(--warn); }
 .verdict h1.fail { color: var(--fail); }
+/* Not proven yet (a run in flight, or the setting just changed): no color claims anything. */
+.verdict h1.pending { color: var(--muted); }
 .verdict .footnote { font-size: 0.45em; color: var(--muted); cursor: help; margin-left: 0.1em; }
 .sentence { font-size: 1.15rem; margin: 0 0 0.9rem; max-width: 42em; }
 
@@ -284,6 +286,8 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 .sentence a { color: inherit; text-decoration-color: var(--status, var(--faint)); text-underline-offset: 3px; }
 .sentence a.warn { --status: var(--warn); color: var(--warn); }
 .sentence a.fail { --status: var(--fail); color: var(--fail); }
+.sentence span.warn { color: var(--warn); }
+.sentence span.fail { color: var(--fail); }
 .flash { outline: 2px solid var(--status, var(--focus)); outline-offset: 2px; }
 
 /* A section's own row. */

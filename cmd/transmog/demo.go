@@ -9,6 +9,10 @@ package main
 // network with one tunnel drop, the router off in transit, then a coffee
 // shop with a captive portal on arrival. Every address is a documentation
 // or tailnet example value.
+//
+// The side switch is simulated too: `kill -USR1 <pid>` flips it, and the
+// page moves through what a real flip looks like (switching, then a run
+// under the new setting).
 
 import (
 	"context"
@@ -24,6 +28,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -40,6 +45,8 @@ const (
 	demoNAS    = "100.64.0.10"
 	demoHass   = "100.64.0.30"
 	demoSource = "router: exit node " + demoExit + ", switch on"
+	// demoDirectSource is the expectation with the switch toward the dot.
+	demoDirectSource = "router: no exit node set, switch off"
 )
 
 // demoConfig is what Settings shows.
@@ -113,8 +120,9 @@ func demoMain(args []string, stdout, stderr io.Writer) int {
 	if latest, ok := store.Latest(); ok {
 		lastVerdict = latest.Verdict().Title
 	}
+	var direct atomic.Bool // the simulated switch is toward the dot
 	runner := serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
-		r := demoLiveRun(ctx, speed, h)
+		r := demoLiveRun(ctx, speed, direct.Load(), h)
 		if v := r.Verdict(); v.Title != lastVerdict {
 			journal.Add("verdict", v.Title)
 			lastVerdict = v.Title
@@ -122,9 +130,12 @@ func demoMain(args []string, stdout, stderr io.Writer) int {
 		return r
 	}, store, hub)
 	runner.SpeedCooldown = 5 * time.Second
+	intent := serve.NewIntentBox(hub)
+	intent.Set(serve.Intent{Profile: "home", Switch: "home"})
+	go demoSwitch(ctx, kickSignal(ctx), &direct, intent, journal, runner)
 
 	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{
-		Version: "demo", Scope: checks.ScopeRouter, Interval: 15 * time.Minute, Journal: journal, Model: "GL-MT3000",
+		Version: "demo", Scope: checks.ScopeRouter, Interval: 15 * time.Minute, Journal: journal, Model: "GL-MT3000", Intent: intent,
 		Speed: serve.SpeedMarks{Min1080pMbps: cfg.Speed.Min1080pMbps, Min4KMbps: cfg.Speed.Min4KMbps,
 			StutterMS: float64(checks.BufferbloatLimit.Milliseconds())},
 		Config: serve.ConfigSource{
@@ -147,6 +158,7 @@ func demoMain(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	fmt.Fprintf(stdout, "transmog demo: open http://%s/  (made-up data; nothing is probed; Ctrl-C to stop)\n", *listen)
+	fmt.Fprintf(stdout, "flip the side switch with: kill -USR1 %d\n", os.Getpid())
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -168,6 +180,7 @@ type demoState struct {
 	uplink        checks.Uplink
 	tunnelDown    bool
 	portal        bool
+	direct        bool // switch toward the dot: no exit node, by choice
 	dnsHiccup     bool
 	speed         []float64 // down, up, idle ms, loaded ms; nil: no speed test
 	flows, pingMS int
@@ -226,6 +239,13 @@ func demoResults(st demoState) []checks.Result {
 		set("fail-closed", checks.Warn, "tunnel down (kill switch off)", "Tailscale is restarting; LAN traffic uses the local network until it is back")
 		set("lan-leak", checks.Fail, fmt.Sprintf("4 of %d flows via WAN", st.flows), "4 LAN flows left through the WAN (apcli0) while the tunnel was down")
 	}
+	if st.direct {
+		direct := "direct egress: traffic is not tunneled; the local network and its ISP see destinations"
+		set("egress-ipv4", checks.Warn, demoHotel, direct)
+		set("egress-udp", checks.Warn, demoHotel, direct)
+		set("fail-closed", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
+		set("lan-leak", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
+	}
 	if st.dnsHiccup {
 		set("dns-sinkhole", checks.Warn, "inconclusive", "router "+demoBerylLANIP+": control domain example.com did not resolve in time")
 		set("dns-reliability", checks.Warn, "burst 40/40, upstream 11/12, p90 112ms",
@@ -270,6 +290,9 @@ func demoReport(at time.Time, st demoState) checks.Report {
 	up := st.uplink
 	r := checks.Report{Tool: "transmog", Version: "demo", StartedAt: at, Scope: checks.ScopeRouter,
 		ExpectedEgress: "home", ExpectedSource: demoSource, Uplink: &up, Results: demoResults(st)}
+	if st.direct {
+		r.ExpectedEgress, r.ExpectedSource = "direct", demoDirectSource
+	}
 	r.Summary = checks.Summary(r.Results)
 	var ms int64
 	for _, x := range r.Results {
@@ -367,9 +390,9 @@ func writeDemoJournal(path string, now time.Time) error {
 // demoLiveRun plays a run in about three seconds, each check finishing in
 // proportion to how long it takes on a real router, and a speed test in
 // about eight.
-func demoLiveRun(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
+func demoLiveRun(ctx context.Context, speed, direct bool, h serve.Hooks) checks.Report {
 	now := time.Now().UTC()
-	st := demoState{uplink: demoCafeWiFi, flows: 24 + rand.IntN(20), pingMS: 22 + rand.IntN(10)}
+	st := demoState{uplink: demoCafeWiFi, flows: 24 + rand.IntN(20), pingMS: 22 + rand.IntN(10), direct: direct}
 	if speed {
 		st.speed = []float64{44 + rand.Float64()*4, 36 + rand.Float64()*2, 26, 62 + rand.Float64()*12}
 	}
@@ -431,5 +454,33 @@ func sleepUntil(ctx context.Context, t time.Time) bool {
 		return false
 	case <-timer.C:
 		return true
+	}
+}
+
+// demoSwitch flips the simulated side switch on each kick, as a real flip
+// plays out: the switch moves, GL applies the setting a few seconds later,
+// then a run checks the new state.
+func demoSwitch(ctx context.Context, kick <-chan struct{}, direct *atomic.Bool, intent *serve.IntentBox, j *serve.Journal, runner *serve.Runner) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-kick:
+		}
+		from, to, text := "home", "direct", "exit node cleared: direct (switch toward the dot)"
+		if direct.Load() {
+			from, to, text = "direct", "home", "exit node set to "+demoExit+": home (switch away from the dot)"
+		}
+		intent.Set(serve.Intent{Profile: from, Switch: to, Moving: to})
+		if !sleepUntil(ctx, time.Now().Add(3*time.Second)) {
+			return
+		}
+		direct.Store(to == "direct")
+		intent.Set(serve.Intent{Profile: to, Switch: to})
+		j.Add("switch", text)
+		if !sleepUntil(ctx, time.Now().Add(4*time.Second)) {
+			return
+		}
+		_ = runner.Trigger("exit node change", false)
 	}
 }

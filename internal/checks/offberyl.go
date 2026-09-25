@@ -1,6 +1,10 @@
 package checks
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/zach-karlovich/transmog/internal/config"
+)
 
 // travelChecks judge the travel setup itself: resolver, sinkhole and relay
 // settings belong to the Beryl, and egress through home is only meaningful
@@ -97,10 +101,15 @@ func (r Report) portal() string {
 // The headline is about protection. Speed is left out: a link too slow for
 // 4K is worth a look (the speed block marks it) but protects nothing, and a
 // headline that warns for it teaches people to ignore the headline.
+//
+// Direct mode is never "Protected": traffic leaves without the tunnel by
+// choice, and someone who just flipped the switch must not read otherwise.
+// Its own egress warnings are the mode itself, so they are not listed.
 func (r Report) Verdict() Verdict {
+	direct := r.ExpectedEgress == string(config.ProfileDirect)
 	var failed, warned []string
 	for _, res := range r.Results {
-		if res.ID == SpeedID {
+		if res.ID == SpeedID || (direct && DirectByDesign(res)) {
 			continue
 		}
 		switch res.Status {
@@ -115,12 +124,30 @@ func (r Report) Verdict() Verdict {
 		return Verdict{Status: Fail, Title: "Leak: traffic is leaving outside the tunnel", IDs: failed}
 	case r.portal() != "":
 		return Verdict{Status: Warn, Title: r.portal(), IDs: append(failed, "captive-portal")}
+	case direct && !r.OffBeryl:
+		v := Verdict{Status: Warn, Title: "Not protected: direct mode", IDs: append(failed, warned...)}
+		if len(failed) > 0 {
+			v.Status = Fail
+		}
+		return v
 	case len(failed) > 0:
 		return Verdict{Status: Fail, Title: "Not fully protected", IDs: failed}
 	case r.OffBeryl:
 		return Verdict{Status: Warn, Title: "Not on the travel router", IDs: warned}
+	case r.ExpectedEgress == "unset":
+		return Verdict{Status: Warn, Title: "Not verified: no expected profile", IDs: warned}
 	case len(warned) > 0:
-		return Verdict{Status: Warn, Title: "Passed with warnings", IDs: warned}
+		return Verdict{Status: Warn, Title: "Protected, with warnings", IDs: warned}
 	}
-	return Verdict{Status: Pass, Title: "All checks passed"}
+	return Verdict{Status: Pass, Title: "Protected"}
+}
+
+// directEgressNote starts the detail of an egress result that is direct
+// because direct was asked for.
+const directEgressNote = "direct "
+
+// DirectByDesign reports whether a result only restates direct mode (egress
+// that is not tunneled), which the direct headline already says.
+func DirectByDesign(r Result) bool {
+	return r.Status == Warn && strings.HasPrefix(r.Detail, directEgressNote)
 }

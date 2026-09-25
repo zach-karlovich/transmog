@@ -111,6 +111,10 @@ func serveMain(args []string, stderr io.Writer) int {
 		journalFlag = "/etc/transmog/journal.log"
 	}
 	journal := serve.OpenJournal(journalFlag, hub)
+	var intent *serve.IntentBox // nil off the router: the page goes by each report
+	if scope == checks.ScopeRouter {
+		intent = serve.NewIntentBox(hub)
+	}
 
 	// The running config: Settings can replace it between runs.
 	var live atomic.Pointer[config.Config]
@@ -176,13 +180,22 @@ func serveMain(args []string, stderr io.Writer) int {
 				return testServices(ctx, draft, scope)
 			},
 		},
-		Auth: adminAuth(scope, journal),
+		Auth:   adminAuth(scope, journal),
+		Intent: intent,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
 	hosts := serve.NewHostSet()
+	if scope == checks.ScopeRouter {
+		// http://transmog/ (the router's DNS and web server, set up by
+		// install.sh) and http://transmog:8088/.
+		for _, name := range serve.LocalNames {
+			hosts.Add(name)
+			hosts.Add(fmt.Sprintf("%s:%d", name, servePort))
+		}
+	}
 	srv := &http.Server{
 		Handler:           serve.Guard(hosts, handler),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -207,6 +220,7 @@ func serveMain(args []string, stderr io.Writer) int {
 	logger.Printf("transmog %s serving (%s scope, every %s, keeping %d runs)", version, scope, interval, keep)
 	go runner.Loop(ctx, interval, kickSignal(ctx))
 	if scope == checks.ScopeRouter {
+		go watchIntent(ctx, intent)
 		go watchKillSwitch(ctx, logger, func() bool { return live.Load().KillSwitch }, func() {
 			journal.Add("switch", describeIntent())
 			// Let Tailscale settle before checking the new state.
