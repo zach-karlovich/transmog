@@ -37,7 +37,7 @@ func (h *HostSet) Allowed(host string) bool {
 const csrfHeader = "X-Transmog"
 
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-	"connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	"connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // Guard wraps the API and page with the checks that make a no-login LAN
 // service safe to open in a browser:

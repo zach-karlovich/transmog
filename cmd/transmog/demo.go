@@ -1,0 +1,429 @@
+package main
+
+// `transmog demo`: the status page with a made-up router behind it, for
+// trying transmog before installing it, taking screenshots with nothing
+// personal in them, and working on the page without a router. It serves
+// the real page and API; runs are simulated, so nothing is probed.
+//
+// The history tells a small story over the last day: a night on a hotel
+// network with one tunnel drop, the router off in transit, then a coffee
+// shop with a captive portal on arrival. Every address is a documentation
+// or tailnet example value.
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"syscall"
+	"time"
+
+	"github.com/zach-karlovich/transmog/internal/checks"
+	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/serve"
+	"github.com/zach-karlovich/transmog/internal/web"
+)
+
+const (
+	demoHome   = "203.0.113.7"   // home's public IP
+	demoHotel  = "198.51.100.23" // the hotel's public IP, seen when the tunnel drops
+	demoExit   = "100.64.0.20"   // the exit node
+	demoNAS    = "100.64.0.10"
+	demoHass   = "100.64.0.30"
+	demoSource = "router: exit node " + demoExit + ", switch on"
+)
+
+// demoConfig is what Settings shows.
+const demoConfig = `{
+  "expected_egress": "home",
+  "home_ip": "` + demoHome + `",
+  "router_mac": "94:83:c4:01:02:03",
+  "nas": {"host": "` + demoNAS + `", "plex_machine_id": "0123456789abcdef0123456789abcdef01234567"},
+  "exit_node": {"host": "` + demoExit + `"},
+  "services": [
+    {"name": "hass", "host": "` + demoHass + `", "probe": "http", "port": 8123, "path": "/manifest.json", "contains": "Home Assistant"},
+    {"name": "hass-ssh", "host": "` + demoHass + `", "probe": "blocked", "port": 22}
+  ]
+}`
+
+var (
+	demoHotelWiFi  = checks.Uplink{Kind: "wifi", Interface: "apcli0", Gateway: "10.20.0.1", SSID: "Hotel Guest", Band: "2.4 GHz", SignalDBm: -67}
+	demoCafeWiFi   = checks.Uplink{Kind: "wifi", Interface: "apclix0", Gateway: "10.20.0.1", SSID: "CoffeeShop", Band: "5 GHz", SignalDBm: -52}
+	demoHomeCable  = checks.Uplink{Kind: "ethernet", Interface: "eth0", Gateway: "192.168.50.1"}
+	demoBerylLANIP = "192.168.8.1"
+)
+
+func demoMain(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	listen := fs.String("listen", "127.0.0.1:8088", "address to serve on")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	addr, err := net.ResolveTCPAddr("tcp", *listen)
+	if err != nil || addr.IP == nil {
+		fmt.Fprintln(stderr, "--listen: want host:port, like 127.0.0.1:8088")
+		return exitUsage
+	}
+
+	dir, err := os.MkdirTemp("", "transmog-demo-")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	defer os.RemoveAll(dir)
+
+	now := time.Now().UTC()
+	store, err := serve.OpenStore(dir, 96)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	for _, r := range demoHistory(now) {
+		if err := store.Add(r); err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitUsage
+		}
+	}
+	journalPath := filepath.Join(dir, "journal.log")
+	if err := writeDemoJournal(journalPath, now); err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	cfg, err := config.Parse([]byte(demoConfig))
+	if err != nil {
+		fmt.Fprintln(stderr, "demo config:", err)
+		return exitUsage
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	hub := serve.NewHub()
+	journal := serve.OpenJournal(journalPath, hub)
+	lastVerdict := ""
+	if latest, ok := store.Latest(); ok {
+		lastVerdict = latest.Verdict().Title
+	}
+	runner := serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
+		r := demoLiveRun(ctx, speed, h)
+		if v := r.Verdict(); v.Title != lastVerdict {
+			journal.Add("verdict", v.Title)
+			lastVerdict = v.Title
+		}
+		return r
+	}, store, hub)
+	runner.SpeedCooldown = 5 * time.Second
+
+	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{
+		Version: "demo", Scope: checks.ScopeRouter, Interval: 15 * time.Minute, Journal: journal, Model: "GL-MT3000",
+		Speed: serve.SpeedMarks{Min1080pMbps: cfg.Speed.Min1080pMbps, Min4KMbps: cfg.Speed.Min4KMbps,
+			StutterMS: float64(checks.BufferbloatLimit.Milliseconds())},
+		Config: serve.ConfigSource{
+			Current:  func() *config.Config { return cfg },
+			Path:     "/etc/transmog/config.json",
+			ViewOnly: "this is a demo; on a router, sign in with its admin password to edit",
+		},
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	hosts := serve.NewHostSet()
+	hosts.Add(*listen)
+	hosts.Add(fmt.Sprintf("localhost:%d", addr.Port))
+	srv := &http.Server{Handler: serve.Guard(hosts, handler), ReadHeaderTimeout: 5 * time.Second}
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	fmt.Fprintf(stdout, "transmog demo: open http://%s/  (made-up data; nothing is probed; Ctrl-C to stop)\n", *listen)
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+		log.Println(err)
+		return exitUsage
+	}
+	runner.Wait()
+	return exitOK
+}
+
+// ---- the made-up router ------------------------------------------------------
+
+// demoState is what the router is going through at one moment.
+type demoState struct {
+	uplink        checks.Uplink
+	tunnelDown    bool
+	portal        bool
+	dnsHiccup     bool
+	speed         []float64 // down, up, idle ms, loaded ms; nil: no speed test
+	flows, pingMS int
+}
+
+// demoResults builds one run's results for a state.
+func demoResults(st demoState) []checks.Result {
+	egress, egressDetail := demoHome, "traffic exits through home (the exit node); observers: www.cloudflare.com: "+demoHome+
+		", api.ipify.org: "+demoHome+", ifconfig.me: "+demoHome
+	if st.tunnelDown {
+		egress, egressDetail = demoHotel, "traffic is NOT exiting through home: expected "+demoHome+"; observers: www.cloudflare.com: "+
+			demoHotel+", api.ipify.org: "+demoHotel+", ifconfig.me: "+demoHotel
+	}
+	skipScope := "valid on client only; running as router"
+	r := []checks.Result{
+		res("captive-portal", "connection", checks.ScopeRouter, checks.Pass, "no portal", "untouched answers from apple and google", 27),
+		res("clock", "connection", checks.ScopeBoth, checks.Pass, "in sync", "median offset 0.4s across 3 operators", 233),
+		res("on-beryl", "network", checks.ScopeClient, checks.Skip, "", skipScope, 0),
+		res("client-tunnel", "tunnel", checks.ScopeClient, checks.Skip, "", skipScope, 0),
+		res("egress-ipv4", "egress", checks.ScopeBoth, checks.Pass, egress, egressDetail, 229),
+		res("egress-udp", "egress", checks.ScopeBoth, checks.Pass, egress, "UDP exits through home too; STUN: 3 servers agree", 85),
+		res("egress-ipv6", "egress", checks.ScopeBoth, checks.Pass, "no IPv6 route", "the routing table has no IPv6 route to the internet, so nothing can leak over IPv6", 0),
+		res("fail-closed", "egress", checks.ScopeRouter, checks.Pass, "in tunnel (kill switch off)", "LAN traffic is in the tunnel now; the kill switch is off by choice", 17),
+		res("lan-leak", "egress", checks.ScopeRouter, checks.Pass, fmt.Sprintf("0 of %d flows via WAN", st.flows),
+			fmt.Sprintf("%d active LAN flows in the 3s window, none masqueraded to the WAN (%s)", st.flows, st.uplink.Interface), 3067),
+		res("dns-path", "dns", checks.ScopeClient, checks.Skip, "", skipScope, 0),
+		res("dns-resolver", "dns", checks.ScopeBoth, checks.Pass, "74.63.16.21 (resolver.pch.net)", "upstream resolver matches 74.63.16.0/20", 61),
+		res("dns-sinkhole", "dns", checks.ScopeBoth, checks.Pass, "blocked", "router "+demoBerylLANIP+": control ok, all ad domains blocked", 48),
+		res("private-relay", "dns", checks.ScopeBoth, checks.Pass, "blocked", "network opts out of iCloud Private Relay, so Apple devices use its DNS", 56),
+		res("plex-direct", "dns", checks.ScopeBoth, checks.Pass, demoNAS, "router "+demoBerylLANIP+": resolves to the NAS", 40),
+		res("nas-ping", "tailnet", checks.ScopeBoth, checks.Pass, fmt.Sprintf("%dms (icmp-privileged)", st.pingMS), "NAS answered", 130),
+		res("plex-identity", "tailnet", checks.ScopeBoth, checks.Pass, "200, v1.43.3.10896", "Plex answered with the expected machine identifier", 94),
+		res("acl-blocked", "tailnet", checks.ScopeBoth, checks.Pass, "9/9 blocked", "every target was dropped by the tailnet ACL", 3157),
+		res("tailnet-routes", "tailnet", checks.ScopeRouter, checks.Pass, "WAN not shared", "10.20.0.0/24 (the WAN) is advertised by GL but not approved; approved: 192.168.8.0/24", 63),
+		res("wan-exposure", "router", checks.ScopeRouter, checks.Pass, "nothing open", "WAN input policy DROP and no rule opens a service", 9),
+		res("wan-identity", "router", checks.ScopeRouter, checks.Pass, "random MAC, no hostname sent", "", 1),
+		res("remote-access", "router", checks.ScopeRouter, checks.Pass, "none", "GoodCloud off, no remote terminal", 79),
+		res("firmware", "router", checks.ScopeRouter, checks.Pass, "GL-MT3000, fw 4.8.1", "the switch, Tailscale and routing behavior were verified on this model and firmware", 0),
+		res("svc-hass", "tailnet", checks.ScopeBoth, checks.Pass, "200", "http://"+demoHass+":8123/manifest.json answered as expected; sent from "+demoBerylLANIP+", as devices on the router's LAN are", 177),
+		res("svc-hass-ssh", "tailnet", checks.ScopeBoth, checks.Pass, "blocked", demoHass+":22 was dropped while "+demoHass+":8123 connected", 3175),
+	}
+	set := func(id string, s checks.Status, value, detail string) {
+		for i := range r {
+			if r[i].ID == id {
+				r[i].Status, r[i].Value, r[i].Detail = s, value, detail
+			}
+		}
+	}
+	if st.tunnelDown {
+		set("egress-ipv4", checks.Fail, demoHotel, egressDetail)
+		set("egress-udp", checks.Fail, demoHotel, "UDP is NOT exiting through home")
+		set("fail-closed", checks.Warn, "tunnel down (kill switch off)", "Tailscale is restarting; LAN traffic uses the local network until it is back")
+		set("lan-leak", checks.Fail, fmt.Sprintf("4 of %d flows via WAN", st.flows), "4 LAN flows left through the WAN (apcli0) while the tunnel was down")
+	}
+	if st.dnsHiccup {
+		set("dns-sinkhole", checks.Warn, "inconclusive", "router "+demoBerylLANIP+": control domain example.com did not resolve in time")
+	}
+	if st.portal {
+		set("captive-portal", checks.Warn, "portal: log in", "a login page answered instead of apple and google")
+		for i := range r {
+			if r[i].Scope != checks.ScopeClient && r[i].ID != "captive-portal" && r[i].Category != "router" {
+				r[i].Status, r[i].Value, r[i].Detail = checks.Skip, "", "paused: the network wants a login first"
+			}
+		}
+	}
+	if st.speed != nil {
+		d, u, idle, loaded := st.speed[0], st.speed[1], st.speed[2], st.speed[3]
+		o := checks.Outcome{}
+		switch {
+		case d >= 50:
+			o.Status, o.Detail = checks.Pass, "4K ok"
+		case d >= 12:
+			o.Status, o.Detail = checks.Warn, "1080p ok, 4K marginal"
+		default:
+			o.Status, o.Detail = checks.Warn, "below 1080p: expect buffering"
+		}
+		if loaded-idle > 100 {
+			o.Status = checks.Warn
+			o.Detail += fmt.Sprintf("; latency rises %.0fms under load (bufferbloat)", loaded-idle)
+		}
+		r = append(r, checks.Result{ID: "speed", Category: "performance", Scope: checks.ScopeBoth, Status: o.Status,
+			Value:    fmt.Sprintf("%.0f down / %.0f up Mbps, %.0fms idle, +%.0fms loaded", d, u, idle, loaded-idle),
+			Expected: ">= 50 Mbps down for 4K, >= 12 for 1080p", Detail: o.Detail, DurationMS: 11000,
+			Metrics: map[string]float64{"down_mbps": d, "up_mbps": u, "idle_ms": idle, "loaded_ms": loaded}})
+	}
+	return r
+}
+
+func res(id, cat string, scope checks.Scope, s checks.Status, value, detail string, ms int64) checks.Result {
+	return checks.Result{ID: id, Category: cat, Scope: scope, Status: s, Value: value, Detail: detail, DurationMS: ms}
+}
+
+func demoReport(at time.Time, st demoState) checks.Report {
+	up := st.uplink
+	r := checks.Report{Tool: "transmog", Version: "demo", StartedAt: at, Scope: checks.ScopeRouter,
+		ExpectedEgress: "home", ExpectedSource: demoSource, Uplink: &up, Results: demoResults(st)}
+	r.Summary = checks.Summary(r.Results)
+	var ms int64
+	for _, x := range r.Results {
+		ms = max(ms, x.DurationMS)
+	}
+	r.DurationMS = ms + 150
+	return r
+}
+
+// demoHistory is a few older speed tests (they outlive run pruning), then
+// the last day of runs every 15 minutes.
+func demoHistory(now time.Time) []checks.Report {
+	rng := rand.New(rand.NewPCG(7, 11)) // the same history every time
+	var out []checks.Report
+	home := demoState{uplink: demoHomeCable, flows: 22, pingMS: 3}
+	for i, sp := range [][]float64{{342, 96, 9, 21}, {355, 97, 9, 19}, {318, 94, 10, 24}} {
+		st := home
+		st.speed = sp
+		out = append(out, demoReport(now.Add(-time.Duration(96-i*20)*time.Hour), st))
+	}
+
+	start := demoStart(now)
+	for i := 0; i < 96; i++ {
+		at := start.Add(time.Duration(i)*15*time.Minute + time.Duration(rng.IntN(20))*time.Second)
+		if !at.Before(now.Add(-2 * time.Minute)) {
+			break
+		}
+		st := demoState{uplink: demoHotelWiFi, flows: 20 + rng.IntN(30), pingMS: 28 + rng.IntN(14)}
+		switch {
+		case i >= 58 && i < 63: // router off, in transit
+			continue
+		case i >= 63:
+			st.uplink = demoCafeWiFi
+			st.pingMS = 22 + rng.IntN(10)
+		}
+		st.tunnelDown = i == 31
+		st.portal = i == 63
+		st.dnsHiccup = i == 49 || i == 80
+		switch i {
+		case 4:
+			st.speed = []float64{18, 6, 41, 262}
+		case 40:
+			st.speed = []float64{22, 8, 38, 190}
+		case 66:
+			st.speed = []float64{47, 37, 27, 70}
+		case 88:
+			st.speed = []float64{43, 36, 26, 64}
+		}
+		out = append(out, demoReport(at, st))
+		if st.portal { // the recheck 30 s after logging in
+			st.portal = false
+			out = append(out, demoReport(at.Add(90*time.Second), st))
+		}
+	}
+	return out
+}
+
+// demoStart places the first run so the last one lands three minutes ago.
+func demoStart(now time.Time) time.Time {
+	return now.Add(-95*15*time.Minute - 3*time.Minute).Truncate(time.Minute)
+}
+
+// writeDemoJournal backdates the changes the history implies.
+func writeDemoJournal(path string, now time.Time) error {
+	start := demoStart(now)
+	at := func(run int, sec int) time.Time {
+		return start.Add(time.Duration(run)*15*time.Minute + time.Duration(sec)*time.Second)
+	}
+	entries := []serve.Entry{
+		{At: at(0, -40), Kind: "service", Text: "router started: tunnel up via " + demoExit + ", uplink Wi-Fi Hotel Guest via 10.20.0.1"},
+		{At: at(31, -20), Kind: "tunnel", Text: "tunnel down: tailscale starting"},
+		{At: at(31, 10), Kind: "verdict", Text: "Leak: traffic is leaving outside the tunnel. (egress-ipv4, egress-udp, lan-leak)"},
+		{At: at(31, 70), Kind: "tunnel", Text: "tunnel up via " + demoExit},
+		{At: at(32, 5), Kind: "verdict", Text: "Protected."},
+		{At: at(63, -50), Kind: "service", Text: "router started: tunnel down: tailscale starting, uplink none"},
+		{At: at(63, -20), Kind: "uplink", Text: "uplink Wi-Fi CoffeeShop via 10.20.0.1 (was none)"},
+		{At: at(63, 5), Kind: "verdict", Text: "Not protected yet: captive portal. (captive-portal)"},
+		{At: at(63, 95), Kind: "verdict", Text: "Protected."},
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].At.Before(entries[j].At) })
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	for _, e := range entries {
+		if err := enc.Encode(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// demoLiveRun plays a run in about three seconds, each check finishing in
+// proportion to how long it takes on a real router, and a speed test in
+// about eight.
+func demoLiveRun(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
+	now := time.Now().UTC()
+	st := demoState{uplink: demoCafeWiFi, flows: 24 + rand.IntN(20), pingMS: 22 + rand.IntN(10)}
+	if speed {
+		st.speed = []float64{44 + rand.Float64()*4, 36 + rand.Float64()*2, 26, 62 + rand.Float64()*12}
+	}
+	report := demoReport(now, st)
+	var ids []string
+	for _, r := range report.Results {
+		ids = append(ids, r.ID)
+	}
+	if h.Started != nil {
+		h.Started(ids)
+	}
+	order := append([]checks.Result(nil), report.Results...)
+	sort.SliceStable(order, func(i, j int) bool { return order[i].DurationMS < order[j].DurationMS })
+	start := time.Now()
+	for _, r := range order {
+		if r.ID == "speed" {
+			continue
+		}
+		due := start.Add(time.Duration(float64(r.DurationMS)*0.85)*time.Millisecond + time.Duration(rand.IntN(120))*time.Millisecond)
+		if !sleepUntil(ctx, due) {
+			break
+		}
+		if h.CheckDone != nil {
+			h.CheckDone(r)
+		}
+	}
+	if speed {
+		d, u := st.speed[0], st.speed[1]
+		steps := []string{"measuring latency"}
+		for i := 1; i <= 8; i++ {
+			steps = append(steps, fmt.Sprintf("download %.1fs · %.0f Mbps", float64(i)*0.6, d*(0.6+0.4*float64(i)/8)))
+		}
+		for i := 1; i <= 6; i++ {
+			steps = append(steps, fmt.Sprintf("upload %.1fs · %.0f Mbps", float64(i)*0.8, u*(0.7+0.3*float64(i)/6)))
+		}
+		for _, s := range steps {
+			if h.Speed != nil {
+				h.Speed("speed · " + s)
+			}
+			if !sleepUntil(ctx, time.Now().Add(450*time.Millisecond)) {
+				break
+			}
+		}
+		for _, r := range report.Results {
+			if r.ID == "speed" && h.CheckDone != nil {
+				h.CheckDone(r)
+			}
+		}
+	}
+	report.DurationMS = time.Since(start).Milliseconds()
+	return report
+}
+
+func sleepUntil(ctx context.Context, t time.Time) bool {
+	timer := time.NewTimer(time.Until(t))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}

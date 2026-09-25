@@ -30,6 +30,8 @@ type ConfigSource struct {
 	Apply func(*config.Config) []string
 	// Test runs the service probes of a draft config once, without saving.
 	Test func(context.Context, *config.Config) []checks.Result
+	// ViewOnly, when Apply is nil, says why (shown on the page).
+	ViewOnly string
 }
 
 // maxConfigBody bounds a posted config; real ones are a few KB.
@@ -53,6 +55,8 @@ type editState struct {
 func (h *Handler) editState(r *http.Request) editState {
 	e := editState{SignedIn: h.auth.Session(r)}
 	switch ok, why := h.auth.Available(); {
+	case h.site.Config.Apply == nil && h.site.Config.ViewOnly != "":
+		e.Reason = h.site.Config.ViewOnly
 	case h.site.Config.Apply == nil:
 		e.Reason = "this instance is view-only; edit " + h.site.Config.Path + " and restart"
 	case !ok:

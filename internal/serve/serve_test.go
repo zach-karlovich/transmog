@@ -339,11 +339,13 @@ func TestListenTCPIsPlainTCP(t *testing.T) {
 // ---- handler --------------------------------------------------------------
 
 var testWeb = fstest.MapFS{
-	"index.html":  {Data: []byte(`<link href="{{CSS}}"><script src="{{JS}}"></script><script id="boot" type="application/json">{{BOOT}}</script>`)},
-	"app.js":      {Data: []byte(`console.log("hi")`)},
-	"app.css":     {Data: []byte(`body{}`)},
-	"icon.svg":    {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
-	"settings.js": {Data: []byte(`"use strict";`)},
+	"index.html":   {Data: []byte(`<link href="{{CSS}}"><script src="{{JS}}"></script><script id="boot" type="application/json">{{BOOT}}</script>`)},
+	"app.js":       {Data: []byte(`console.log("hi")`)},
+	"app.css":      {Data: []byte(`body{}`)},
+	"icon.svg":     {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
+	"settings.js":  {Data: []byte(`"use strict";`)},
+	"icon-180.png": {Data: []byte("png")},
+	"icon-512.png": {Data: []byte("png")},
 }
 
 func newTestServer(t *testing.T) (*httptest.Server, *Runner, *gatedRun) {
@@ -530,5 +532,35 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("condition not met in time")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// The page can be added to a phone's home screen with its icon.
+func TestManifestNamesTheIcons(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	res, err := http.Get(srv.URL + "/manifest.webmanifest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var m struct {
+		Display string `json:"display"`
+		Icons   []struct {
+			Src   string `json:"src"`
+			Sizes string `json:"sizes"`
+		} `json:"icons"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&m); err != nil {
+		t.Fatal(err)
+	}
+	if res.Header.Get("Content-Type") != "application/manifest+json" || m.Display != "standalone" || len(m.Icons) != 2 {
+		t.Fatalf("manifest: %s %+v", res.Header.Get("Content-Type"), m)
+	}
+	for _, ic := range m.Icons {
+		r, err := http.Get(srv.URL + ic.Src)
+		if err != nil || r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "image/png" {
+			t.Fatalf("icon %s: %v %v", ic.Src, err, r)
+		}
+		r.Body.Close()
 	}
 }

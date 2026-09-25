@@ -4,8 +4,8 @@ package web
 
 import "embed"
 
-// FS contains index.html, app.css, app.js, icon.svg and settings.js (the
-// Settings view, loaded only when opened).
+// FS contains index.html, app.css, app.js, icon.svg, settings.js (the
+// Settings view, loaded only when opened) and the home-screen icons.
 //
-//go:embed index.html app.css app.js icon.svg settings.js
+//go:embed index.html app.css app.js icon.svg settings.js icon-180.png icon-512.png
 var FS embed.FS

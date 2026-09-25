@@ -12,7 +12,7 @@ GOBUILD       := CGO_ENABLED=0 go build $(GOFLAGS_BUILD) -ldflags "$(LDFLAGS)"
 
 BERYL ?= root@192.168.8.1
 
-.PHONY: build build-linux-amd64 build-beryl deploy-beryl uninstall-beryl release demo test vet clean
+.PHONY: build build-linux-amd64 build-beryl deploy-beryl uninstall-beryl release demo demo-gif test vet clean
 
 build:
 	$(GOBUILD) -o bin/$(BINARY) $(PKG)
@@ -52,8 +52,9 @@ release: test
 	@ls -l dist/release
 
 # Serve the status page from this machine on http://127.0.0.1:8088/.
+# The status page with made-up data, on http://127.0.0.1:8088/.
 demo: build
-	./bin/$(BINARY) serve
+	./bin/$(BINARY) demo
 
 vet:
 	go vet ./...
@@ -65,3 +66,16 @@ test: vet
 
 clean:
 	rm -rf bin dist
+
+# The README animation, recorded from `transmog demo` in light and dark.
+# Optional tooling: Google Chrome (or CHROME=path), Node 22+ and ffmpeg.
+DEMO_ADDR = 127.0.0.1:8095
+demo-gif: build
+	@./bin/$(BINARY) demo --listen $(DEMO_ADDR) >/dev/null & pid=$$!; sleep 2; \
+	for m in light dark; do \
+		node tools/record-demo.mjs dist/frames-$$m 1040 800 $$m http://$(DEMO_ADDR)/ \
+			'[[900, "document.getElementById(\"run\").click()"]]' 6500 && \
+		(cd dist/frames-$$m && ffmpeg -loglevel error -y -f concat -safe 0 -i list.txt \
+			-vf "fps=20,split[a][b];[a]palettegen=max_colors=48:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
+			-loop 0 ../../docs/images/run-$$m.gif) || { kill $$pid; exit 1; }; \
+	done; kill $$pid; rm -rf dist/frames-light dist/frames-dark; ls -l docs/images/run-*.gif

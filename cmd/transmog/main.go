@@ -63,6 +63,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		return setupMain(args[1:], os.Stdin, stdout, stderr)
 	case "failtest":
 		return failtestMain(args[1:], os.Stdin, stdout, stderr)
+	case "demo":
+		return demoMain(args[1:], stdout, stderr)
 	case "version", "-version", "--version":
 		fmt.Fprintln(stdout, version)
 		return exitOK
@@ -78,6 +80,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "       transmog killswitch   (router: match the LAN kill switch to GL's exit node)")
 	fmt.Fprintln(w, "       transmog setup [--yes]   (router: create or update the config)")
 	fmt.Fprintln(w, "       transmog failtest [--seconds 20] [--yes]   (router: stop Tailscale, watch for leaks)")
+	fmt.Fprintln(w, "       transmog demo [--listen 127.0.0.1:8088]   (the status page with made-up data)")
 	fmt.Fprintln(w, "       transmog version")
 }
 

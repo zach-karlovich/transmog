@@ -14,6 +14,17 @@ Over `ssh root@192.168.8.1`:
 | `logread -e transmog` | Service log since boot |
 | `cat /etc/transmog/journal.log` | Recent changes, kept across reboots |
 
+## The demo
+
+`transmog demo` serves the status page with a made-up router behind it: a day of history, a speed
+history across three networks, and a view-only Settings page. Runs and speed tests are simulated, so
+nothing is probed. Use it to try transmog, to work on the page without a router, or for screenshots
+that contain nothing personal.
+
+```sh
+go run ./cmd/transmog demo            # then open http://127.0.0.1:8088
+```
+
 ## Running from a laptop
 
 A laptop on the router's Wi-Fi adds checks only a client can make: its gateway, its own VPN, its DNS.
@@ -64,6 +75,8 @@ make test            # vet (darwin and linux/arm64), gofmt, go test -race
 make build           # this machine
 make deploy-beryl    # build and install on BERYL=root@192.168.8.1
 make release         # archives per architecture and SHA256SUMS in dist/release
+make demo            # the demo page
+make demo-gif        # re-record the README animation (needs Chrome, Node 22+, ffmpeg)
 ```
 
 One CGO-free binary; dependencies are the standard library plus `golang.org/x/net` and

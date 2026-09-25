@@ -78,7 +78,7 @@ func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*
 		return nil, fmt.Errorf("web: %w", err)
 	}
 	h.index = string(index)
-	for _, name := range []string{"app.js", "app.css", "icon.svg", "settings.js"} {
+	for _, name := range []string{"app.js", "app.css", "icon.svg", "settings.js", "icon-180.png", "icon-512.png"} {
 		body, err := fs.ReadFile(web, name)
 		if err != nil {
 			return nil, fmt.Errorf("web: %w", err)
@@ -94,6 +94,7 @@ func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*
 	h.mux.HandleFunc("GET /{$}", h.serveIndex)
 	// Browsers ask for /favicon.ico on their own; answer with the icon.
 	h.mux.HandleFunc("GET /favicon.ico", h.serveFavicon)
+	h.mux.HandleFunc("GET /manifest.webmanifest", h.serveManifest)
 	h.mux.HandleFunc("GET /{asset}", h.serveAsset)
 	h.mux.HandleFunc("GET /api/state", h.serveState)
 	h.mux.HandleFunc("GET /api/config", h.serveConfig)
@@ -194,6 +195,7 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 		"{{CSS}}", h.byName["app.css"].url,
 		"{{JS}}", h.byName["app.js"].url,
 		"{{ICON}}", h.byName["icon.svg"].url,
+		"{{TOUCH}}", h.byName["icon-180.png"].url,
 		"{{BOOT}}", string(data),
 	).Replace(h.index)
 
@@ -218,6 +220,23 @@ func (h *Handler) serveFavicon(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", a.ctype)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	writeMaybeGzip(w, r, a.body, a.gz)
+}
+
+// serveManifest lets a phone add the page to its home screen: the icon, the
+// name, and a full-screen window. Icon URLs are content-addressed, so the
+// manifest is built per request (it is tiny) and never cached for long.
+func (h *Handler) serveManifest(w http.ResponseWriter, _ *http.Request) {
+	m := map[string]any{
+		"name": "transmog", "short_name": "transmog", "start_url": "/", "scope": "/",
+		"display": "standalone", "background_color": "#fffff8", "theme_color": "#fffff8",
+		"icons": []map[string]string{
+			{"src": h.byName["icon-180.png"].url, "sizes": "180x180", "type": "image/png"},
+			{"src": h.byName["icon-512.png"].url, "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+		},
+	}
+	w.Header().Set("Content-Type", "application/manifest+json")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_ = json.NewEncoder(w).Encode(m)
 }
 
 func (h *Handler) serveState(w http.ResponseWriter, _ *http.Request) {

@@ -21,6 +21,12 @@ report format; the notes say how to move over.
   probes for your own gear, under the same safety rules as the Plex checks. Without Plex, an http
   service with a pinned text proves the path reaches home. On the router, probes leave from the LAN
   address, and a service that answers the router but not its LAN is reported as "router only".
+- **`transmog demo`:** the status page with a made-up router (a day of history, three networks,
+  simulated runs), for trying transmog without a router. The README animation is recorded from it
+  (`make demo-gif`).
+- **Home screen:** the page has a web app manifest and icon, so Add to Home Screen opens it
+  full-screen with the transmog icon.
+- **README:** a quick start, one animated figure of a run, and details moved to `docs/`.
 - **Config:** new `services` list. Existing configs load unchanged.
 
 ## v0.1.0 (2026-09-24)

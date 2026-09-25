@@ -154,10 +154,19 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.status { color: var(--muted); font-size: 0.9rem; }
+.status {
+  color: var(--muted);
+  font-size: 0.9rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .status.error { color: var(--fail); }
-.when { color: var(--faint); font-size: 0.85rem; margin-left: auto; }
-.status:empty + .when { margin-left: auto; }
+.when { color: var(--faint); font-size: 0.85rem; margin-left: auto; white-space: nowrap; }
+@media (min-width: 44.01rem) { .controls { flex-wrap: nowrap; } }
+.controls button, .controls .chrono-box { flex: none; white-space: nowrap; }
 
 /* Progress: a hairline along the bottom rule while a run is live. */
 .progress {
