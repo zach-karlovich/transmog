@@ -12,46 +12,53 @@
 <body>
 <main>
   <header class="masthead">
-    <span class="name">transmog <a href="#help" id="help-link" class="help-link">help</a></span>
+    <nav class="name">transmog
+      <a href="#" id="nav-status" class="nav">status</a>
+      <a href="#settings" id="nav-settings" class="nav">settings</a>
+      <a href="#help" id="help-link" class="nav">help</a></nav>
     <span id="meta" class="meta"></span>
   </header>
 
+  <div id="status-view">
   <section class="verdict" aria-live="polite">
     <h1 id="verdict-title">&nbsp;</h1>
     <p id="verdict-sentence" class="sentence"></p>
-    <p id="verdict-when" class="when"></p>
+    <dl id="vitals" class="vitals"></dl>
   </section>
 
   <section class="controls">
     <button id="run" type="button">Run checks</button>
     <button id="speed" type="button" title="Moves about 50 to 150 MB of data">Speed test</button>
+    <span id="chrono" class="chrono-box"></span>
     <span id="status" class="status" aria-live="polite"></span>
+    <span id="verdict-when" class="when"></span>
+    <div id="progress" class="progress" hidden><i></i></div>
   </section>
 
   <p id="viewing" class="viewing" hidden></p>
 
   <section id="checks" class="checks" aria-label="Checks"></section>
 
-  <section id="journal" class="journal" hidden>
-    <h2>Recent changes</h2>
-    <ol id="journal-rows"></ol>
+  <section id="perf" class="perf" hidden>
+    <h2>Speed <span id="perf-meta" class="perf-meta"></span></h2>
+    <div id="perf-rows"></div>
   </section>
 
-  <section id="perf" class="perf" hidden>
-    <h2>Speed</h2>
-    <div id="perf-rows"></div>
+  <section id="journal" class="journal" hidden>
+    <h2>Recent changes <button id="journal-more" class="link" type="button" hidden></button></h2>
+    <ol id="journal-rows"></ol>
   </section>
 
   <details class="help" id="help">
     <summary>Help</summary>
     <div class="guide">
       <p><b>The switch.</b> Away from the dot: protected, traffic exits at home through your exit node.
-        Toward the dot: direct, for getting through a hotel login page. Flip back when done.</p>
+        Toward the dot: direct, for getting through a Wi-Fi login page. Flip back when done.</p>
       <p><b>Captive portal.</b> If the headline says so, flip toward the dot, open any
         <code>http://</code> page on a device to get the login screen, log in, then flip back.
         Checks resume on their own.</p>
       <p><b>No internet at all.</b> Flip toward the dot. If pages load, the tunnel (Tailscale or
-        homepi) is the problem; if not, the hotel link is. Recent changes shows when the tunnel dropped.</p>
+        homepi) is the problem; if not, the uplink is. Recent changes shows when the tunnel dropped.</p>
       <p><b>A check fails.</b> Click its section, then its name, for what it saw and what a pass
         needs. The history strip shows whether it is new or recurring.</p>
       <p><b>From a laptop.</b> <code>ssh root@192.168.8.1</code>, then <code>logread -e transmog</code>
@@ -70,6 +77,10 @@
     <h3>Checks</h3>
     <div id="help-checks" class="help-checks"></div>
   </details>
+
+  </div>
+
+  <div id="settings-view" class="settings" hidden></div>
 
   <footer id="footer" class="footer"></footer>
 </main>

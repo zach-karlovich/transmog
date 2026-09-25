@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -111,13 +112,21 @@ func serveMain(args []string, stderr io.Writer) int {
 	}
 	journal := serve.OpenJournal(journalFlag, hub)
 
-	p := pipeline{cfg: cfg, scope: scope}
+	// The running config: Settings can replace it between runs.
+	var live atomic.Pointer[config.Config]
+	live.Store(cfg)
 	lastVerdict := ""
 	if latest, ok := store.Latest(); ok {
 		lastVerdict = latest.Verdict().Title
 	}
 	var runner *serve.Runner // referenced by the run function for portal rechecks
 	runner = serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
+		cfg := live.Load()
+		p := pipeline{cfg: cfg, scope: scope}
+		expect := expect
+		if e, err := expectedProfile(cfg, expectFlag); err == nil {
+			expect = e
+		}
 		done := h.CheckDone
 		if cfg.Page.MaskIPs && done != nil {
 			done = func(r checks.Result) { checks.MaskResult(&r); h.CheckDone(r) }
@@ -127,6 +136,7 @@ func serveMain(args []string, stderr io.Writer) int {
 			for i := range report.Results {
 				checks.MaskResult(&report.Results[i])
 			}
+			checks.MaskUplink(report.Uplink)
 		}
 		// Runs never overlap, so lastVerdict needs no lock.
 		if v := report.Verdict(); v.Title != lastVerdict {
@@ -148,7 +158,26 @@ func serveMain(args []string, stderr io.Writer) int {
 		return report
 	}, store, hub)
 
-	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{Version: version, Scope: scope, Interval: interval, Journal: journal, Model: platform.RouterModel()})
+	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{
+		Version: version, Scope: scope, Interval: interval, Journal: journal, Model: platform.RouterModel(),
+		Speed: serve.SpeedMarks{
+			Min1080pMbps: cfg.Speed.Min1080pMbps, Min4KMbps: cfg.Speed.Min4KMbps,
+			StutterMS: float64(checks.BufferbloatLimit.Milliseconds()),
+		},
+		Config: serve.ConfigSource{
+			Current: live.Load,
+			Path:    configPath,
+			Apply: func(next *config.Config) []string {
+				prev := live.Swap(next)
+				time.AfterFunc(time.Second, func() { _ = runner.Trigger("settings saved", false) })
+				return applyNotes(prev, next)
+			},
+			Test: func(ctx context.Context, draft *config.Config) []checks.Result {
+				return testServices(ctx, draft, scope)
+			},
+		},
+		Auth: adminAuth(scope, journal),
+	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
@@ -178,18 +207,65 @@ func serveMain(args []string, stderr io.Writer) int {
 	logger.Printf("transmog %s serving (%s scope, every %s, keeping %d runs)", version, scope, interval, keep)
 	go runner.Loop(ctx, interval, kickSignal(ctx))
 	if scope == checks.ScopeRouter {
-		go watchKillSwitch(ctx, logger, cfg.KillSwitch, func() {
+		go watchKillSwitch(ctx, logger, func() bool { return live.Load().KillSwitch }, func() {
 			journal.Add("switch", describeIntent())
 			// Let Tailscale settle before checking the new state.
 			time.AfterFunc(15*time.Second, func() { _ = runner.Trigger("exit node change", false) })
 		})
-		go watchLinks(ctx, journal, func() {
+		go watchLinks(ctx, journal, func() bool { return live.Load().Page.MaskIPs }, func() {
 			time.AfterFunc(5*time.Second, func() { _ = runner.Trigger("tunnel change", false) })
 		})
 	}
 	listeners.Run(ctx, fixed)
 	runner.Wait()
 	return exitOK
+}
+
+// applyNotes tells the page what a saved config cannot change until the
+// service restarts.
+func applyNotes(prev, next *config.Config) []string {
+	var notes []string
+	if prev.RouterLANIP != next.RouterLANIP {
+		notes = append(notes, "router_lan_ip takes effect after a restart (/etc/init.d/transmog restart)")
+	}
+	if prev.KillSwitch != next.KillSwitch {
+		state := "off: the router reports a dropped tunnel but keeps the internet up"
+		if next.KillSwitch {
+			state = "on: all internet stops whenever the tunnel drops"
+		}
+		notes = append(notes, "kill switch "+state)
+	}
+	return notes
+}
+
+// adminAuth enables Settings sign-in on the router, against root's
+// password (the GL admin password). Elsewhere the page is view-only.
+func adminAuth(scope checks.Scope, journal *serve.Journal) *serve.Auth {
+	if scope != checks.ScopeRouter {
+		return nil
+	}
+	return &serve.Auth{
+		ShadowPath: "/etc/shadow",
+		User:       "root",
+		OnEvent:    func(text string) { journal.Add("settings", text) },
+	}
+}
+
+// testServices runs a draft config's service probes (and the Plex identity
+// they may depend on) once, as a run would, without saving anything.
+func testServices(ctx context.Context, draft *config.Config, scope checks.Scope) []checks.Result {
+	network := snapshotNetwork(draft, scope)
+	var control netip.AddrPort
+	if draft.NAS.Addr.IsValid() {
+		control = netip.AddrPortFrom(draft.NAS.Addr, uint16(draft.NAS.PlexPort))
+	}
+	proof := &checks.NASProof{Client: checks.NewHTTPClient("tcp", plexTimeout), NAS: control, MachineID: draft.NAS.PlexMachineID}
+	var list []checks.Check
+	if control.IsValid() {
+		list = append(list, checks.PlexIdentity{Net: network, Proof: proof})
+	}
+	list = append(list, serviceChecks(draft, network, proof)...)
+	return checks.RunAll(ctx, scope, list, nil)
 }
 
 // discoverTailnet finds the router's own tailnet addresses and names, from

@@ -217,3 +217,18 @@ func TestSetupJSONHelpers(t *testing.T) {
 		t.Fatal("pick")
 	}
 }
+
+// A port the user lists as an open service is not also required blocked.
+func TestWithoutServicesDropsOpenPorts(t *testing.T) {
+	hassbox := netip.MustParseAddr("100.64.0.20")
+	cfg := &config.Config{Services: []config.Service{
+		{Name: "hass", Addr: hassbox, Probe: config.ProbeHTTP, Port: 8123},
+		{Name: "hassbox", Addr: hassbox, Probe: config.ProbePing},
+		{Name: "hassbox-ssh", Addr: hassbox, Probe: config.ProbeBlocked, Port: 22},
+	}}
+	in := []netip.AddrPort{netip.AddrPortFrom(hassbox, 22), netip.AddrPortFrom(hassbox, 8123)}
+	got := withoutServices(cfg, in)
+	if len(got) != 1 || got[0].Port() != 22 {
+		t.Fatalf("got %v", got)
+	}
+}

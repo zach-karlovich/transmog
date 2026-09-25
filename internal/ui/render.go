@@ -81,12 +81,16 @@ func writeHeader(b *strings.Builder, p painter, r checks.Report, width int) {
 	if r.ExpectedSource != "" && r.ExpectedSource != "unset" {
 		expect += " (" + r.ExpectedSource + ")"
 	}
-	writeParts(b, p, width, []part{
+	parts := []part{
 		{"transmog " + r.Version, []string{bold}},
 		{string(r.Scope), nil},
 		{"expect " + expect, nil},
-		{r.StartedAt.Local().Format("2006-01-02 15:04"), nil},
-	})
+	}
+	if r.Uplink != nil {
+		parts = append(parts, part{"via " + r.Uplink.Label(), nil})
+	}
+	parts = append(parts, part{r.StartedAt.Local().Format("2006-01-02 15:04"), nil})
+	writeParts(b, p, width, parts)
 }
 
 func writeFooter(b *strings.Builder, p painter, r checks.Report, width int) {

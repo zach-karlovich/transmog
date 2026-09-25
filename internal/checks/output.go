@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -18,9 +19,13 @@ type Report struct {
 	ExpectedSource string    `json:"expected_source"`
 	// OffBeryl is set when a client run happened on another router's
 	// network; travel-setup results were qualified by QualifyOffBeryl.
-	OffBeryl bool           `json:"off_beryl,omitempty"`
-	Results  []Result       `json:"results"`
-	Summary  map[Status]int `json:"summary"`
+	OffBeryl bool `json:"off_beryl,omitempty"`
+	// DurationMS is how long the whole run took, speed test included.
+	DurationMS int64 `json:"duration_ms,omitempty"`
+	// Uplink is the network the run went out on, when it could be read.
+	Uplink  *Uplink        `json:"uplink,omitempty"`
+	Results []Result       `json:"results"`
+	Summary map[Status]int `json:"summary"`
 }
 
 // WriteJSON writes the report to path with mode 0600, creating the parent
@@ -28,6 +33,12 @@ type Report struct {
 // readable by the owner only. The write goes to a temp file first and is
 // renamed into place, so a crash never leaves a half-written report.
 func WriteJSON(path string, r Report) error {
+	return WriteFileJSON(path, r)
+}
+
+// WriteFileJSON writes any value the way WriteJSON writes a report: 0600,
+// indented, through a temp file and a rename.
+func WriteFileJSON(path string, v any) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
@@ -40,17 +51,49 @@ func WriteJSON(path string, r Report) error {
 
 	enc := json.NewEncoder(tmp)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(r); err != nil {
+	if err := enc.Encode(v); err != nil {
 		tmp.Close()
-		return fmt.Errorf("encode report: %w", err)
+		return fmt.Errorf("encode %s: %w", filepath.Base(path), err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write report: %w", err)
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("save report: %w", err)
+		return fmt.Errorf("save %s: %w", filepath.Base(path), err)
 	}
 	return nil
+}
+
+// Uplink is the network a run went out on. Wi-Fi fields are empty on
+// ethernet, and on macOS (the network name needs Location permission).
+type Uplink struct {
+	Kind      string `json:"kind,omitempty"` // "wifi" or "ethernet"
+	Interface string `json:"interface"`
+	Gateway   string `json:"gateway,omitempty"`
+	SSID      string `json:"ssid,omitempty"`
+	Band      string `json:"band,omitempty"` // "2.4 GHz", "5 GHz", "6 GHz"
+	SignalDBm int    `json:"signal_dbm,omitempty"`
+}
+
+// Label is the short form for people: "Wi-Fi CoffeeShop, 5 GHz, -27 dBm",
+// "ethernet eth0", or the interface name.
+func (u Uplink) Label() string {
+	switch {
+	case u.Kind == "wifi" && u.SSID != "":
+		s := "Wi-Fi " + strings.TrimSpace(u.SSID)
+		if u.Band != "" {
+			s += ", " + u.Band
+		}
+		if u.SignalDBm != 0 {
+			s += fmt.Sprintf(", %d dBm", u.SignalDBm)
+		}
+		return s
+	case u.Kind == "wifi":
+		return "Wi-Fi " + u.Interface
+	case u.Kind == "ethernet":
+		return "ethernet " + u.Interface
+	}
+	return u.Interface
 }
 
 // orDash renders an empty value as "-".

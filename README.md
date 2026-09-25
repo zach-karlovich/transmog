@@ -98,13 +98,29 @@ serve` keeps the rule in step with the exit node setting and removes it when the
 ## The status page
 
 `transmog serve` (installed as a procd service) runs the checks every 15 minutes, keeps the last 96
-runs, and serves the page on the router's LAN address and its tailnet address, port 8088. A section
-where everything passed is one line; one with a problem shows that check. Click a section, then a
-check, for what it saw and what a pass needs. The browser tab icon and title show the verdict.
+runs, and serves the page on the router's LAN address and its tailnet address, port 8088. Under the
+headline, a row of vitals: expected egress, the uplink (Wi-Fi name, band, signal), exit IP, resolver,
+home latency and the last speed. Each section is one row with its history strip; a section with a
+problem opens to show that check. Click a section, then a check, for what it saw and what a pass
+needs. Strips are drawn on a true time axis (the last 24 hours), so a burst of manual runs does not
+crowd out the day. The browser tab icon and title show the verdict.
+
+**Speed** draws each result as a bar against what streaming needs (the 1080p and 4K marks from the
+config) and latency as idle time plus what load adds, with a mark where video starts to stutter.
+Every test records the network it ran on and whether traffic went through home, and the last 48 tests
+are kept apart from run history so the trend survives.
+
+**Settings** (`#settings`) shows the running config as a form, masked like the page. Anyone on the LAN
+can read it; changing it needs the router's admin password (root's, the same as the GL admin page).
+The password never crosses the network: the page answers a one-time challenge with a hash of it. Five
+wrong attempts lock sign-in for five minutes, and every sign-in and save lands in Recent changes. A
+save is validated exactly as at startup (nothing invalid is written), the previous file is kept as
+`config.json.bak` for one-click restore, and the service switches to the new config without a
+restart. Turning on the kill switch asks for confirmation first.
 
 - **Never on the WAN.** It binds only to the LAN address and the router's tailnet address. Wildcard
   and public addresses are refused.
-- **No login, and safe in a browser.** Only known Host headers are answered (blocks DNS rebinding),
+- **Safe in a browser.** Only known Host headers are answered (blocks DNS rebinding),
   POST requests need an `X-Transmog: 1` header (blocks cross-site forgery), and a strict CSP means the
   page loads nothing from anywhere else. Anyone on the LAN can read it; see `page.mask_ips`.
 - **Reads the real exit node state.** On the router the expected egress comes from GL's exit node
@@ -168,12 +184,33 @@ Exit code is `0` when nothing failed, `1` on any failure, `2` on a usage or conf
 | `nas-ping` | The NAS answers (method reported: ICMP or TCP) |
 | `plex-identity` | Plex answers with the pinned machine identifier |
 | `acl-blocked` | Known services on home gear, and every other online tailnet device, time out |
+| `svc-<name>` | Your own services (see below) answer, or stay blocked, as configured |
 | `tailnet-routes` | (router) The hotel's subnet, which GL advertises, is not approved in the tailnet |
 | `wan-exposure` | (router) No service and no port forward is open to the hotel network |
 | `wan-identity` | (router) The uplink MAC is randomized and DHCP does not announce the model |
 | `remote-access` | (router) GL's cloud management and remote terminal are off |
 | `firmware` | (router) The model and firmware are ones transmog was verified on |
 | `speed` | Throughput is enough for 4K (opt-in) |
+
+### Your own services
+
+Beyond Plex, `services` in the config (or **Your services** in Settings) lists your own gear to check
+on every run. Four probes:
+
+| Probe | Fields | A pass means |
+|---|---|---|
+| `ping` | host | It answers a ping (method reported) |
+| `tcp` | host, port | The port accepts a connection |
+| `http` | host, port, path, status, contains, https | The page answers with that status (200 by default), and the text when set |
+| `blocked` | host, port | The tailnet ACL drops the port; needs a `tcp` or `http` service on the same host as its positive control |
+
+The same rules as every other probe apply, and the config refuses anything else: hosts are IP
+literals on the tailnet, the router, or inside a subnet route the Plex server shares. Every probe
+waits until the path is proven to reach home, by Plex's machine ID, or without Plex by the first
+`http` service with a `contains` text. A port listed as an open service is dropped from the
+must-be-blocked lists, so your own config never produces a false failure. The router must be allowed
+to reach each service in your tailnet policy, for example
+`{"src": ["tag:beryl"], "dst": ["hassbox"], "ip": ["tcp:8123"]}`.
 
 ## Design principles
 

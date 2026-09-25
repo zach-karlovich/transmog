@@ -89,6 +89,45 @@ func TestSummarizeCarriesSpeedMetrics(t *testing.T) {
 	}
 }
 
+// Speed tests outlive run pruning and a restart, and carry their uplink.
+func TestStoreKeepsSpeedHistoryPastPrune(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wifi := &checks.Uplink{Kind: "wifi", Interface: "apclix0", SSID: "CoffeeShop", Band: "5 GHz", SignalDBm: -27}
+	for i := range 5 {
+		r := report(t0.Add(time.Duration(i)*time.Minute), checks.Pass)
+		if i%2 == 0 {
+			r.Uplink = wifi
+			r.Results = append(r.Results, checks.Result{ID: "speed", Status: checks.Warn, Detail: "1080p ok",
+				Metrics: map[string]float64{"down_mbps": float64(40 + i)}})
+		}
+		if err := s.Add(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(s.History()) != 2 {
+		t.Fatalf("runs kept: %d", len(s.History()))
+	}
+	check := func(label string, sp []SpeedPoint) {
+		t.Helper()
+		if len(sp) != 3 || sp[0].Metrics["down_mbps"] != 40 || sp[2].Metrics["down_mbps"] != 44 {
+			t.Fatalf("%s: %+v", label, sp)
+		}
+		if sp[2].Uplink == nil || sp[2].Uplink.SSID != "CoffeeShop" || sp[2].Grade != "1080p ok" || sp[2].ExpectedEgress != "home" {
+			t.Errorf("%s: point %+v", label, sp[2])
+		}
+	}
+	check("live", s.SpeedHistory())
+	again, err := OpenStore(dir, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("reloaded", again.SpeedHistory()) // not doubled by the kept runs
+}
+
 // ---- runner ---------------------------------------------------------------
 
 // gatedRun is a RunFunc that blocks until released, so tests control timing.
@@ -300,10 +339,11 @@ func TestListenTCPIsPlainTCP(t *testing.T) {
 // ---- handler --------------------------------------------------------------
 
 var testWeb = fstest.MapFS{
-	"index.html": {Data: []byte(`<link href="{{CSS}}"><script src="{{JS}}"></script><script id="boot" type="application/json">{{BOOT}}</script>`)},
-	"app.js":     {Data: []byte(`console.log("hi")`)},
-	"app.css":    {Data: []byte(`body{}`)},
-	"icon.svg":   {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
+	"index.html":  {Data: []byte(`<link href="{{CSS}}"><script src="{{JS}}"></script><script id="boot" type="application/json">{{BOOT}}</script>`)},
+	"app.js":      {Data: []byte(`console.log("hi")`)},
+	"app.css":     {Data: []byte(`body{}`)},
+	"icon.svg":    {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
+	"settings.js": {Data: []byte(`"use strict";`)},
 }
 
 func newTestServer(t *testing.T) (*httptest.Server, *Runner, *gatedRun) {

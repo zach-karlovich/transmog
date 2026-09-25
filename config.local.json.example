@@ -27,6 +27,12 @@
     "resolver_ptr_suffixes": ["quad9.net", "pch.net"]
   },
 
+  "services": [
+    { "name": "home-assistant", "host": "100.64.0.30", "probe": "http", "port": 8123, "path": "/manifest.json", "contains": "Home Assistant" },
+    { "name": "pi", "host": "100.64.0.30", "probe": "ping" },
+    { "name": "pi-ssh", "host": "100.64.0.30", "probe": "blocked", "port": 22 }
+  ],
+
   "kill_switch": false,
   "page": { "mask_ips": false },
 

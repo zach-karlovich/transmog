@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/platform"
 	"github.com/zach-karlovich/transmog/internal/serve"
 )
@@ -23,15 +24,16 @@ const bootWindow = 5 * time.Minute
 // linkState is one sample: human-readable, compared as strings.
 type linkState struct {
 	tunnel string // "up via homepi-ip", "off (no exit node set)", "down: ..."
-	uplink string // "apclix0 via 172.20.10.1", or "none"
+	uplink string // "Wi-Fi CoffeeShop via 10.20.0.1", "eth1 via 172.20.10.1", or "none"
 }
 
 // sampleLinks reads the tunnel and the uplink. Read-only and cheap: the
-// LocalAPI socket, GL's settings file and one netlink dump.
-func sampleLinks(ctx context.Context) linkState {
+// LocalAPI socket, GL's settings file, one routing table read and two
+// wireless ioctls. mask hides the Wi-Fi name (page.mask_ips).
+func sampleLinks(ctx context.Context, mask func() bool) linkState {
 	var s linkState
-	if gw, err := platform.DefaultGateway(); err == nil {
-		s.uplink = gw.Interface + " via " + gw.IP.String()
+	if u, err := platform.ReadUplink(); err == nil {
+		s.uplink = uplinkName(u, mask()) + " via " + u.Gateway.String()
 	} else {
 		s.uplink = "none"
 	}
@@ -61,8 +63,8 @@ func sampleLinks(ctx context.Context) linkState {
 
 // watchLinks records tunnel and uplink changes. onTunnel runs after a
 // tunnel change is recorded (to schedule a run).
-func watchLinks(ctx context.Context, j *serve.Journal, onTunnel func()) {
-	cur := sampleLinks(ctx)
+func watchLinks(ctx context.Context, j *serve.Journal, mask func() bool, onTunnel func()) {
+	cur := sampleLinks(ctx, mask)
 	// A router boot is always worth a line (it may follow an outage). A
 	// plain service restart (a deploy) is only if the state changed.
 	state := fmt.Sprintf("tunnel %s, uplink %s", cur.tunnel, cur.uplink)
@@ -81,7 +83,7 @@ func watchLinks(ctx context.Context, j *serve.Journal, onTunnel func()) {
 			return
 		case <-t.C:
 		}
-		s := sampleLinks(ctx)
+		s := sampleLinks(ctx, mask)
 		if s == cur {
 			pending = linkState{}
 			continue
@@ -101,4 +103,18 @@ func watchLinks(ctx context.Context, j *serve.Journal, onTunnel func()) {
 		}
 		cur, pending = s, linkState{}
 	}
+}
+
+// uplinkName is the uplink as the journal names it: the Wi-Fi network when
+// known (signal and band change too often to be worth a line), otherwise
+// the interface.
+func uplinkName(u platform.Uplink, mask bool) string {
+	if u.Kind != "wifi" || strings.TrimSpace(u.SSID) == "" {
+		return u.Interface
+	}
+	c := checks.Uplink{SSID: u.SSID}
+	if mask {
+		checks.MaskUplink(&c)
+	}
+	return "Wi-Fi " + strings.TrimSpace(c.SSID)
 }

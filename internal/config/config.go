@@ -80,6 +80,9 @@ type Config struct {
 	// internet that lan-leak and fail-closed report.
 	KillSwitch bool `json:"kill_switch"`
 	Page       Page `json:"page"`
+	// Services are the user's own gear to check, beyond Plex: a Pi, a Home
+	// Assistant box, a second NAS. See Service.
+	Services []Service `json:"services"`
 
 	Profile     Profile          `json:"-"`
 	HomeAddr    netip.Addr       `json:"-"` // zero if unset
@@ -102,6 +105,44 @@ type NAS struct {
 
 	Addr netip.Addr `json:"-"`
 }
+
+// Service is one piece of the user's own gear to probe over the tailnet.
+//
+// Probe types, and the fields each one uses:
+//   - ping:    host only. A reply passes; the method used is reported.
+//   - tcp:     host, port. A connection passes.
+//   - http:    host, port, path, status, contains, https. The status (200 by
+//     default) and, when set, the text in the first 4 KB must match.
+//   - blocked: host, port. The ACL must drop it (a timeout). It needs a tcp
+//     or http service on the same host as its positive control, since a
+//     timeout alone cannot tell "blocked" from "host is down".
+type Service struct {
+	Name     string `json:"name"`
+	Host     string `json:"host"`
+	Probe    string `json:"probe"`
+	Port     int    `json:"port,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Status   int    `json:"status,omitempty"`
+	Contains string `json:"contains,omitempty"`
+	HTTPS    bool   `json:"https,omitempty"`
+
+	Addr netip.Addr `json:"-"`
+}
+
+// Probe types for Service.Probe.
+const (
+	ProbePing    = "ping"
+	ProbeTCP     = "tcp"
+	ProbeHTTP    = "http"
+	ProbeBlocked = "blocked"
+)
+
+// Limits for services, so a config stays readable and a run stays short.
+const (
+	MaxServices    = 16
+	maxServiceName = 24
+	maxContains    = 64
+)
 
 // ExitNode is the home Pi (homepi). The ACL allows it as an exit node only.
 type ExitNode struct {
@@ -202,10 +243,10 @@ func Default() *Config {
 // site-specific values skip with a reason. warnings lists non-fatal issues
 // (e.g. the file is readable by other users).
 func Load(path string) (cfg *Config, found bool, warnings []string, err error) {
-	cfg = &Config{}
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		cfg = &Config{}
 		return cfg, false, nil, cfg.finish()
 	case err != nil:
 		return nil, false, nil, fmt.Errorf("read config: %w", err)
@@ -216,12 +257,37 @@ func Load(path string) (cfg *Config, found bool, warnings []string, err error) {
 			path, info.Mode().Perm(), path))
 	}
 
+	cfg, err = Parse(raw)
+	if err != nil {
+		var pe *ParseError
+		if errors.As(err, &pe) {
+			return nil, true, warnings, fmt.Errorf("parse %s: %w", path, pe.Err)
+		}
+		return cfg, true, warnings, err
+	}
+	return cfg, true, warnings, nil
+}
+
+// ParseError means the JSON itself is malformed or has an unknown key.
+type ParseError struct{ Err error }
+
+func (e *ParseError) Error() string { return "parse: " + e.Err.Error() }
+func (e *ParseError) Unwrap() error { return e.Err }
+
+// Parse decodes and validates a config, exactly as Load does for a file.
+// The Settings page saves through it, so the page can never write a config
+// that the service would refuse to start with.
+func Parse(raw []byte) (*Config, error) {
+	cfg := &Config{}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields() // a misspelled key must not silently fall back to a default
 	if err := dec.Decode(cfg); err != nil {
-		return nil, true, warnings, fmt.Errorf("parse %s: %w", path, err)
+		return nil, &ParseError{err}
 	}
-	return cfg, true, warnings, cfg.finish()
+	if dec.More() {
+		return nil, &ParseError{errors.New("trailing data after the config object")}
+	}
+	return cfg, cfg.finish()
 }
 
 // finish applies defaults, then parses and validates every field, returning
@@ -321,6 +387,7 @@ func (c *Config) finish() error {
 			fail("egress observer %q: needs an https url, an operator and format text|trace", o.URL)
 		}
 	}
+	c.checkServices(fail)
 	if !strings.HasPrefix(c.Speed.URL, "https://") {
 		fail("speed.url %q: must be https", c.Speed.URL)
 	}
@@ -371,6 +438,136 @@ func (c *Config) applyDefaults() {
 	if c.Speed.Min1080pMbps == 0 {
 		c.Speed.Min1080pMbps = defaultMin1080pMbps
 	}
+}
+
+// checkServices validates services; see Service for the rules.
+func (c *Config) checkServices(fail func(string, ...any)) {
+	if len(c.Services) > MaxServices {
+		fail("services: at most %d", MaxServices)
+	}
+	names := map[string]bool{}
+	reachable := map[netip.Addr]map[int]bool{} // host -> ports of tcp/http services
+	for i := range c.Services {
+		s := &c.Services[i]
+		where := fmt.Sprintf("services[%d]", i)
+		if s.Name != "" {
+			where = fmt.Sprintf("services %q", s.Name)
+		}
+		if !validServiceName(s.Name) {
+			fail("%s: name must be 1 to %d lowercase letters, digits or dashes, starting with a letter or digit", where, maxServiceName)
+		} else if names[s.Name] {
+			fail("%s: name used twice", where)
+		}
+		names[s.Name] = true
+
+		a, err := c.probeAddr(s.Host)
+		if err != nil {
+			fail("%s: host %w", where, err)
+		}
+		s.Addr = a
+
+		usesPort := s.Probe == ProbeTCP || s.Probe == ProbeHTTP || s.Probe == ProbeBlocked
+		switch s.Probe {
+		case ProbePing, ProbeTCP, ProbeHTTP, ProbeBlocked:
+		default:
+			fail("%s: probe %q: must be ping, tcp, http or blocked", where, s.Probe)
+			continue
+		}
+		if usesPort && (s.Port < 1 || s.Port > 65535) {
+			fail("%s: port %d: must be 1 to 65535", where, s.Port)
+		}
+		if !usesPort && s.Port != 0 {
+			fail("%s: port is not used by a ping probe; remove it", where)
+		}
+		if s.Probe == ProbeHTTP {
+			if s.Path == "" {
+				s.Path = "/"
+			}
+			if s.Status == 0 {
+				s.Status = 200
+			}
+			if !strings.HasPrefix(s.Path, "/") || strings.ContainsAny(s.Path, " \t\r\n#") {
+				fail("%s: path %q: must start with / and contain no spaces", where, s.Path)
+			}
+			if s.Status < 100 || s.Status > 599 {
+				fail("%s: status %d: must be an HTTP status, 100 to 599", where, s.Status)
+			}
+			if len(s.Contains) > maxContains {
+				fail("%s: contains: at most %d characters", where, maxContains)
+			}
+		} else if s.Path != "" || s.Status != 0 || s.Contains != "" || s.HTTPS {
+			fail("%s: path, status, contains and https only apply to http probes; remove them", where)
+		}
+		if (s.Probe == ProbeTCP || s.Probe == ProbeHTTP) && a.IsValid() {
+			if reachable[a] == nil {
+				reachable[a] = map[int]bool{}
+			}
+			reachable[a][s.Port] = true
+		}
+	}
+	// Second pass: blocked probes need a reachable service on the same host.
+	for _, s := range c.Services {
+		if s.Probe != ProbeBlocked || !s.Addr.IsValid() {
+			continue
+		}
+		switch ports := reachable[s.Addr]; {
+		case len(ports) == 0:
+			fail("services %q: a blocked probe needs a tcp or http service on %s as its positive control; "+
+				"a timeout alone cannot tell a blocked port from a host that is down", s.Name, s.Host)
+		case ports[s.Port]:
+			fail("services %q: port %d is also listed as reachable on %s; it cannot be both", s.Name, s.Port, s.Host)
+		}
+	}
+	if len(c.Services) > 0 && c.NAS.Host == "" {
+		if _, ok := c.ServiceAnchor(); !ok {
+			fail("services: with no nas.host, one http service needs a \"contains\" text that only your server " +
+				"returns; it proves the path reaches your network before anything else is probed")
+		}
+	}
+}
+
+// ServiceAnchor is the http service whose pinned text proves the path
+// reaches home when there is no Plex server to do it: the first http
+// service with contains set.
+func (c *Config) ServiceAnchor() (Service, bool) {
+	for _, s := range c.Services {
+		if s.Probe == ProbeHTTP && s.Contains != "" && s.Addr.IsValid() {
+			return s, true
+		}
+	}
+	return Service{}, false
+}
+
+func validServiceName(n string) bool {
+	if n == "" || len(n) > maxServiceName || n[0] == '-' {
+		return false
+	}
+	for _, r := range n {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// probeAddr accepts what a service or ACL target may point at: a tailnet
+// address, the router's LAN address, or an address inside a tailnet route
+// that nas.host shares (the NAS identity proves that route reaches home).
+func (c *Config) probeAddr(host string) (netip.Addr, error) {
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("%q: must be an IP literal (hostnames are not accepted: a DNS answer on a foreign network could be spoofed)", host)
+	}
+	if IsTailnet(a) || a == c.RouterAddr {
+		return a, nil
+	}
+	if route, routed := c.SubnetRoute(a); routed {
+		if nasRoute, ok := c.SubnetRoute(c.NAS.Addr); ok && nasRoute == route {
+			return a, nil
+		}
+		return netip.Addr{}, fmt.Errorf("%q: inside tailnet route %s, but nas.host is not, so nothing proves that route reaches home", host, route)
+	}
+	return netip.Addr{}, fmt.Errorf("%q: not a tailnet address (100.64.0.0/10), not router_lan_ip and not inside tailnet_routes; refusing to probe it", host)
 }
 
 // SubnetRoute returns the configured tailnet route containing a, if any.

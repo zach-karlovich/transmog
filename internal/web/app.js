@@ -11,19 +11,34 @@
   const RANK = { skip: 0, pass: 1, warn: 2, fail: 3 };
   const ABOUT = boot.about || {};
   const MARKS = { pass: "✓", warn: "!", fail: "✗", skip: "–" };
-  const STRIP_RUNS = 96; // ticks drawn per strip, newest at the right
+  const STRIP_RUNS = 96; // slots per strip, newest at the right
   const TICK_W = 3;
   const STRIP_H = 14;
+  const INTERVAL_S = boot.interval_s || 900;
+  const WINDOW_MS = STRIP_RUNS * INTERVAL_S * 1000; // a strip spans this much time
+  const SPEED_MARKS = boot.speed_marks || {};
+
+  // The checks that best sum up each section when it is folded, in order.
+  const KEY_CHECKS = {
+    "Connection": ["captive-portal", "clock"],
+    "This device": ["on-beryl", "client-tunnel"],
+    "Tunnel": ["lan-leak", "fail-closed"],
+    "DNS": ["dns-sinkhole", "dns-resolver"],
+    "Home & tailnet": ["plex-identity", "acl-blocked"],
+    "The router": ["wan-exposure", "wan-identity"],
+  };
 
   const state = {
     latest: boot.latest,          // newest stored report
     history: boot.history || [],  // summaries, oldest first
+    speed: boot.speed_history || [], // speed tests, oldest first
     live: boot.state,             // run in flight
     selected: null,               // run id being inspected, null = latest
     selectedReport: null,
-    open: new Set(),              // check ids whose detail is expanded by hand
+    open: new Set(),              // check ids whose detail is toggled by hand
     openGroups: new Set(),        // section titles expanded by hand
     journal: boot.journal || [],  // recent changes, oldest first
+    journalAll: false,
     message: "",
     error: false,
   };
@@ -41,6 +56,13 @@
     for (const k in attrs) e.setAttribute(k, attrs[k]);
     return e;
   };
+  const titled = (node, text) => {
+    const t = svg("title", {});
+    t.textContent = text;
+    node.appendChild(t);
+    return node;
+  };
+  const reducedMotion = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // ---- time -------------------------------------------------------------
 
@@ -48,15 +70,17 @@
     const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
     if (s < 45) return "just now";
     if (s < 90) return "a minute ago";
-    if (s < 3600) return Math.round(s / 60) + " minutes ago";
+    if (s < 3600) return Math.round(s / 60) + " min ago";
     if (s < 5400) return "an hour ago";
-    if (s < 86400) return Math.round(s / 3600) + " hours ago";
-    return new Date(iso).toLocaleString();
+    if (s < 86400) return Math.round(s / 3600) + " h ago";
+    return dayClock(iso);
   }
   const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const dayClock = (iso) => new Date(iso).toLocaleString([], {
     weekday: "short", hour: "2-digit", minute: "2-digit",
   });
+  const day = (iso) => new Date(iso).toLocaleDateString([], { weekday: "short" });
+  const secs = (ms) => (ms < 10000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)) + " s";
 
   // ---- what to show -----------------------------------------------------
 
@@ -67,10 +91,14 @@
     return state.latest;
   }
 
+  function running() {
+    return state.live && state.live.running ? state.live : null;
+  }
+
   function shownResults() {
     const base = shownReport();
     const byId = new Map((base ? base.results : []).map((r) => [r.id, r]));
-    const live = state.live && state.live.running && !state.selected ? state.live : null;
+    const live = running() && !state.selected ? state.live : null;
     if (!live || !live.ids || !live.ids.length) {
       return (base ? base.results : []).map((r) => ({ ...r, pending: false }));
     }
@@ -82,6 +110,8 @@
     });
   }
 
+  const resultOf = (report, id) => report && report.results.find((r) => r.id === id);
+
   // ---- verdict ----------------------------------------------------------
 
   function verdictOf(report) {
@@ -90,9 +120,9 @@
       if (r.status === "fail") failed.push(r.id);
       if (r.status === "warn") warned.push(r.id);
     }
-    const leak = report.results.find((r) => r.id === "lan-leak");
+    const leak = resultOf(report, "lan-leak");
     if (leak && leak.status === "fail") return { status: "fail", title: "Leak: traffic is leaving outside the tunnel.", ids: failed };
-    const portal = report.results.find((r) => r.id === "captive-portal");
+    const portal = resultOf(report, "captive-portal");
     if (portal && portal.value === "portal: log in") return { status: "warn", title: "Not protected yet: captive portal.", ids: ["captive-portal"], portal: true };
     if (portal && portal.value === "no internet") return { status: "warn", title: "No internet on the uplink.", ids: ["captive-portal"], portal: true };
     if (failed.length) return { status: "fail", title: "Not fully protected.", ids: failed };
@@ -106,7 +136,7 @@
     const r = Object.fromEntries(report.results.map((x) => [x.id, x]));
     const ok = (id) => r[id] && r[id].status === "pass";
     if (v.portal && r["captive-portal"].value === "portal: log in") {
-      return "The hotel network wants a login. Flip the switch toward the dot, open any http:// page on a device to get the login screen, then flip it back. Checks resume on their own.";
+      return "The network wants a login. Flip the switch toward the dot, open any http:// page on a device to get the login screen, then flip it back. Checks resume on their own.";
     }
     if (v.portal) return "Nothing answers through the router's uplink. Checks that need the internet are paused until it does.";
     if (v.status === "fail") {
@@ -116,9 +146,8 @@
       return "This device's gateway is another router, so these results describe that network, not the travel setup.";
     }
     const parts = [];
-    if (ok("egress-ipv4")) parts.push("traffic exits at " + r["egress-ipv4"].value);
+    if (ok("egress-ipv4")) parts.push(report.expected_egress === "direct" ? "traffic exits directly, as expected" : "traffic exits at home");
     if (ok("lan-leak")) parts.push("nothing leaks around the tunnel");
-    if (ok("dns-resolver")) parts.push("DNS resolves through " + r["dns-resolver"].value.replace(/ \(.*\)$/, ""));
     if (ok("dns-sinkhole")) parts.push("ads are blocked");
     if (ok("plex-identity")) parts.push("Plex answers");
     if (ok("acl-blocked")) parts.push("the tailnet ACL holds");
@@ -132,6 +161,12 @@
     return a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
   }
 
+  // 20 July 1969: the one day a year the headline gets a footnote.
+  function moonDay() {
+    const d = new Date();
+    return d.getMonth() === 6 && d.getDate() === 20;
+  }
+
   function renderVerdict() {
     const report = shownReport();
     const title = $("verdict-title"), sentence = $("verdict-sentence"), when = $("verdict-when");
@@ -140,40 +175,154 @@
       title.className = "";
       sentence.textContent = "The first run starts as soon as the service is up.";
       when.textContent = "";
+      $("vitals").replaceChildren();
       return;
     }
     const v = verdictOf(report);
     title.textContent = v.title;
     title.className = v.status === "pass" ? "" : v.status;
+    if (v.status === "pass" && !state.selected && moonDay()) {
+      const fn = el("sup", "footnote", "*");
+      fn.title = "The Eagle has landed. 20 July 1969.";
+      title.appendChild(fn);
+    }
     sentence.textContent = sentenceOf(report, v);
 
-    const bits = [(state.selected ? dayClock(report.started_at) : "Checked " + ago(report.started_at))];
-    if (!state.selected && boot.interval_s) {
+    const bits = [];
+    if (state.selected) bits.push("Run from " + dayClock(report.started_at));
+    else bits.push("Checked " + ago(report.started_at));
+    if (report.duration_ms) bits.push("took " + secs(report.duration_ms));
+    if (!state.selected && boot.interval_s && !running()) {
       const next = new Date(report.started_at).getTime() + boot.interval_s * 1000 - Date.now();
       if (next > 0) bits.push("next in " + Math.ceil(next / 60000) + " min");
     }
-    bits.push("expected egress " + report.expected_egress + (report.expected_source ? " (" + report.expected_source + ")" : ""));
     when.textContent = bits.join(" · ");
+    renderVitals(report);
+  }
+
+  // ---- vitals: the handful of numbers worth reading at a glance ------------
+
+  function expectation(report) {
+    const src = report.expected_source || "";
+    const sw = src.match(/switch (on|off)/);
+    let how = sw ? "switch " + sw[1] : src.startsWith("router") ? "router" : src || "";
+    return { value: report.expected_egress, note: how };
+  }
+
+  function uplinkParts(u) {
+    if (!u) return null;
+    if (u.kind === "wifi" && u.ssid) {
+      const note = [u.band, u.signal_dbm ? u.signal_dbm + " dBm" : ""].filter(Boolean).join(", ");
+      return { value: u.ssid.trim(), note };
+    }
+    return { value: u.interface, note: u.kind === "ethernet" ? "ethernet" : "" };
+  }
+
+  function renderVitals(report) {
+    const dl = $("vitals");
+    dl.replaceChildren();
+    const add = (label, value, note, cls) => {
+      if (!value) return;
+      const box = el("div", "vital" + (cls ? " " + cls : ""));
+      const dd = el("dd");
+      dd.append(el("span", "v", value));
+      if (note) dd.append(el("span", "note", note));
+      box.append(el("dt", null, label), dd);
+      dl.appendChild(box);
+    };
+    const val = (id) => {
+      const r = resultOf(report, id);
+      return r && r.status !== "skip" ? r : null;
+    };
+    const e = expectation(report);
+    add("Expect", e.value, e.note);
+    const up = uplinkParts(report.uplink);
+    if (up) add("Uplink", up.value, up.note);
+    const eg = val("egress-ipv4");
+    if (eg) add("Exit IP", eg.value, "", eg.status === "pass" ? "" : eg.status);
+    const res = val("dns-resolver");
+    if (res) {
+      const m = res.value.match(/^(\S+)(?: \((.*)\))?$/);
+      const host = m && m[2] ? m[2].split(".").slice(-2).join(".") : "";
+      add("Resolver", m ? m[1] : res.value, host, res.status === "pass" ? "" : res.status);
+    }
+    const ping = val("nas-ping");
+    if (ping) {
+      const m = ping.value.match(/^([\d.]+)\s*ms/);
+      add("Home", m ? m[1] + " ms" : ping.value, "", ping.status === "pass" ? "" : ping.status);
+    }
+    const sp = state.speed.length ? state.speed[state.speed.length - 1] : null;
+    if (sp && sp.metrics) {
+      add("Speed", fmt(sp.metrics.down_mbps, 0) + " / " + fmt(sp.metrics.up_mbps, 0), "Mbps", sp.status === "pass" ? "" : sp.status);
+    }
   }
 
   // ---- controls ---------------------------------------------------------
 
   function renderControls() {
-    const live = state.live && state.live.running ? state.live : null;
+    const live = running();
     $("run").disabled = !!live;
     $("speed").disabled = !!live;
     const status = $("status");
     status.className = "status" + (state.error ? " error" : "");
+    const bar = $("progress");
     if (live) {
       const total = (live.ids || []).length, done = (live.done || []).length;
-      let msg = live.speed ? "Speed test" : "Running checks";
+      let msg = (live.speed ? "Speed test" : "Transmogrifying");
       if (total) msg += " · " + done + " of " + total;
       const waiting = (live.ids || []).filter((id) => !(live.done || []).some((r) => r.id === id));
       if (live.phase && waiting.includes("speed")) msg += " · " + live.phase.replace(/^speed · /, "");
       else if (waiting.length && waiting.length <= 3) msg += " · waiting on " + waiting.join(", ");
       status.textContent = msg;
+      bar.hidden = false;
+      bar.firstElementChild.style.width = (total ? Math.round((100 * done) / total) : 0) + "%";
     } else {
       status.textContent = state.message;
+      bar.hidden = true;
+    }
+    chrono();
+  }
+
+  // ---- chronograph: a subdial that sweeps while a run is live ---------------
+
+  let chronoTimer = 0;
+  function buildChrono() {
+    const s = svg("svg", { class: "chrono", width: 22, height: 22, viewBox: "-11 -11 22 22", role: "img", "aria-hidden": "true" });
+    titled(s, "Run chronograph. Hesalite: it may scratch, but it will not shatter.");
+    s.appendChild(svg("circle", { class: "chrono-face", r: 10 }));
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6, long = i % 3 === 0;
+      const r1 = long ? 6.8 : 8.2;
+      s.appendChild(svg("line", {
+        class: "chrono-tick", x1: (r1 * Math.sin(a)).toFixed(2), y1: (-r1 * Math.cos(a)).toFixed(2),
+        x2: (9.3 * Math.sin(a)).toFixed(2), y2: (-9.3 * Math.cos(a)).toFixed(2),
+      }));
+    }
+    s.appendChild(svg("line", { class: "chrono-hand", id: "chrono-hand", x1: 0, y1: 2.5, x2: 0, y2: -8.6 }));
+    s.appendChild(svg("circle", { class: "chrono-hub", r: 1.3 }));
+    $("chrono").appendChild(s);
+  }
+
+  // The hand shows elapsed seconds of the live run, and rests at twelve.
+  function chrono() {
+    const hand = $("chrono-hand");
+    if (!hand) return;
+    const live = running();
+    const box = $("chrono");
+    box.classList.toggle("live", !!live);
+    const start = live && live.started_at ? new Date(live.started_at).getTime() : 0;
+    const draw = () => {
+      const s = start ? (Date.now() - start) / 1000 : 0;
+      const deg = ((reducedMotion ? Math.floor(s) : s) % 60) * 6;
+      hand.setAttribute("transform", "rotate(" + deg.toFixed(1) + ")");
+    };
+    draw();
+    if (live && !chronoTimer) {
+      chronoTimer = setInterval(draw, reducedMotion ? 1000 : 100);
+    } else if (!live && chronoTimer) {
+      clearInterval(chronoTimer);
+      chronoTimer = 0;
+      draw();
     }
   }
 
@@ -190,20 +339,20 @@
       if (res.ok) {
         // The event stream usually gets here first with more detail; only
         // fill in when it has not.
-        if (!state.live || !state.live.running) state.live = body;
+        if (!running()) state.live = body;
         state.selected = null;
       } else {
         state.message = body.error || "Request failed (" + res.status + ")";
         state.error = true;
       }
     } catch (e) {
-      state.message = "Cannot reach the service.";
+      state.message = "Houston, we've had a problem: cannot reach the service.";
       state.error = true;
     }
     renderAll();
   }
 
-  // ---- checks table -----------------------------------------------------
+  // ---- history strips on a true time axis -----------------------------------
 
   function statusAt(summary, id) {
     return summary && summary.checks ? summary.checks[id] : undefined;
@@ -222,64 +371,86 @@
     return w;
   }
 
-  // One strip per row, all aligned: tick i is the i-th most recent run. A
-  // group's strip shows the worst of its checks in each run.
+  // Runs placed by when they happened: slot i covers a fixed stretch of the
+  // window ending now. Runs sharing a slot (a burst of manual runs) show as
+  // one tick with the worst status; clicking it opens the newest of them.
+  function slots(ids) {
+    const now = Date.now(), from = now - WINDOW_MS, width = WINDOW_MS / STRIP_RUNS;
+    const out = new Map();
+    for (const run of state.history) {
+      const t = new Date(run.started_at).getTime();
+      if (t < from) continue;
+      const i = Math.min(STRIP_RUNS - 1, Math.floor((t - from) / width));
+      const st = worstAt(run, ids);
+      if (!st) continue;
+      const s = out.get(i) || { st, runs: [] };
+      if (RANK[st] > RANK[s.st]) s.st = st;
+      s.runs.push(run);
+      out.set(i, s);
+    }
+    return out;
+  }
+
   function strip(ids, label) {
-    const runs = state.history.slice(-STRIP_RUNS);
     const width = STRIP_RUNS * TICK_W;
     const s = svg("svg", {
       class: "strip", width, height: STRIP_H, viewBox: "0 0 " + width + " " + STRIP_H,
       preserveAspectRatio: "none", role: "img",
-      "aria-label": label + " history, " + runs.length + " runs",
+      "aria-label": label + " history, " + state.history.length + " runs",
     });
-    const offset = STRIP_RUNS - runs.length;
-    runs.forEach((run, i) => {
-      const st = worstAt(run, ids);
-      if (!st) return;
-      const x = (offset + i) * TICK_W;
+    for (const [i, slot] of slots(ids)) {
+      const st = slot.st, x = i * TICK_W;
       const h = st === "fail" ? STRIP_H : st === "warn" ? STRIP_H * 0.7 : st === "skip" ? 2 : STRIP_H * 0.45;
       s.appendChild(svg("rect", { class: "t-" + st, x, y: STRIP_H - h, width: TICK_W - 1, height: h }));
-      if (run.id === state.selected) {
+      const newest = slot.runs[slot.runs.length - 1];
+      if (slot.runs.some((r) => r.id === state.selected)) {
         s.appendChild(svg("rect", { class: "t-sel", x: x - 0.5, y: -1.5, width: TICK_W, height: STRIP_H + 3 }));
       }
       const hit = svg("rect", { class: "tick-hit", x, y: 0, width: TICK_W, height: STRIP_H });
-      const title = svg("title", {});
-      title.textContent = dayClock(run.started_at) + " · " + st;
-      hit.appendChild(title);
-      hit.addEventListener("click", () => select(run.id));
+      const n = slot.runs.length;
+      titled(hit, dayClock(newest.started_at) + " · " + st + (n > 1 ? " · " + n + " runs" : ""));
+      hit.addEventListener("click", (e) => { e.stopPropagation(); select(newest.id); });
       s.appendChild(hit);
-    });
+    }
     return s;
   }
 
-  // Checks are grouped by section. A group where everything passed is one
-  // line; a group with problems shows only those, plus a line for the rest.
-  // Clicking a heading or summary line expands the whole group.
-  function renderChecks() {
-    const root = $("checks");
-    root.replaceChildren();
+  function axis() {
+    const a = el("div", "axis");
+    a.append(el("span"), el("span"), el("span"));
+    const span = el("span");
+    const hours = WINDOW_MS / 3600000;
+    span.append(el("span", null, "← " + (hours >= 1 ? Math.round(hours) + " h" : Math.round(hours * 60) + " min")), el("span", null, "now"));
+    a.appendChild(span);
+    return a;
+  }
+
+  // ---- checks table: one row per section ----------------------------------
+
+  function groupsOf(results) {
     const groups = [];
-    for (const r of shownResults()) {
+    for (const r of results) {
       if (r.id === "speed" || outOfScope(r)) continue;
       const title = SECTIONS[r.category] || "Other";
       let g = groups.find((x) => x.title === title);
       if (!g) groups.push((g = { title, rows: [] }));
       g.rows.push(r);
     }
-    groups.forEach((g, i) => {
-      const box = el("div", "group");
-      const h = el("h2", null, g.title);
-      h.addEventListener("click", () => toggleGroup(g.title));
-      box.appendChild(h);
-      if (i === 0) box.appendChild(axis());
+    return groups;
+  }
 
-      const open = state.openGroups.has(g.title);
+  function renderChecks() {
+    const root = $("checks");
+    root.replaceChildren(axis());
+    for (const g of groupsOf(shownResults())) {
       const problems = g.rows.filter((r) => !r.pending && (r.status === "warn" || r.status === "fail"));
+      const open = state.openGroups.has(g.title);
+      const box = el("div", "group" + (open ? " open" : ""));
+      box.appendChild(sectionRow(g, problems, open));
       const shown = open ? g.rows : problems;
       for (const r of shown) box.appendChild(row(r));
-      if (!open && shown.length < g.rows.length) box.appendChild(summaryRow(g, problems.length > 0));
       root.appendChild(box);
-    });
+    }
   }
 
   function toggleGroup(title) {
@@ -287,47 +458,54 @@
     renderChecks();
   }
 
-  // The collapsed remainder of a group: "all 4 passed", or "3 more passed"
-  // under its problems, or live progress while a run is in flight.
-  function summaryRow(g, afterProblems) {
-    const rest = g.rows.filter((r) => r.pending || (r.status !== "warn" && r.status !== "fail"));
-    const pending = rest.filter((r) => r.pending).length;
-    const passed = rest.filter((r) => !r.pending && r.status === "pass").length;
-    const skipped = rest.filter((r) => !r.pending && r.status === "skip").length;
-    let label;
-    if (pending) label = "checking, " + (g.rows.length - pending) + " of " + g.rows.length + " done";
-    else if (afterProblems) label = passed + " more passed";
-    else label = (passed === 1 ? "passed" : "all " + passed + " passed");
-    if (!pending && skipped) label += ", " + skipped + " skipped";
+  // The section's own line: its worst status, how many passed, the values
+  // that sum it up, and the history of all its checks together.
+  function sectionRow(g, problems, open) {
+    const pending = g.rows.filter((r) => r.pending).length;
+    const counted = g.rows.filter((r) => !r.pending && r.status !== "skip");
+    const passed = counted.filter((r) => r.status === "pass").length;
+    let worst = "pass";
+    for (const r of g.rows) if (!r.pending && RANK[r.status] > RANK[worst]) worst = r.status;
+    if (!counted.length && !pending) worst = "skip";
 
-    const div = el("div", "row summary " + (pending ? "pending" : passed ? "pass" : "skip"));
-    div.title = "Show every check in " + g.title;
-    div.append(el("span", "mark", pending ? "·" : passed ? MARKS.pass : MARKS.skip), el("span", "id", label), el("span", "value"));
+    const div = el("div", "row section " + (pending ? "pending" : worst));
+    div.tabIndex = 0;
+    div.setAttribute("role", "button");
+    div.setAttribute("aria-expanded", open ? "true" : "false");
+    div.title = (open ? "Fold " : "Show every check in ") + g.title;
+    const name = el("span", "id");
+    name.append(el("span", "name", g.title), el("span", "count", pending ? (g.rows.length - pending) + "/" + g.rows.length : passed + "/" + counted.length));
+    let summary;
+    if (pending) summary = "checking…";
+    else if (problems.length) summary = problems.map((r) => r.id).join(", ");
+    else summary = keyValues(g).join(" · ");
+    div.append(el("span", "mark", pending ? "·" : MARKS[worst]), name, el("span", "value", summary));
     const st = el("span", "strip");
-    st.appendChild(strip(rest.map((r) => r.id), g.title));
+    st.appendChild(strip(g.rows.map((r) => r.id), g.title));
     div.appendChild(st);
     div.addEventListener("click", () => toggleGroup(g.title));
+    div.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleGroup(g.title); }
+    });
     return div;
   }
 
-  function axis() {
-    const a = el("div", "axis");
-    a.append(el("span"), el("span"), el("span"));
-    // The strip has a fixed width in runs, so its left edge is a fixed
-    // time back: label that, not the oldest run we happen to have.
-    const span = el("span");
-    span.append(el("span", null, spanLabel()), el("span", null, "now"));
-    a.appendChild(span);
-    return a;
-  }
-
-  function spanLabel() {
-    const hours = (STRIP_RUNS * (boot.interval_s || 900)) / 3600;
-    return "← " + (hours >= 1 ? Math.round(hours) + " h" : Math.round(hours * 60) + " min") + " of runs";
+  function keyValues(g) {
+    const ids = KEY_CHECKS[g.title] || [];
+    const out = [];
+    for (const id of ids) {
+      const r = g.rows.find((x) => x.id === id);
+      if (r && r.status === "pass" && r.value) out.push(r.value);
+    }
+    if (!out.length) {
+      const r = g.rows.find((x) => x.status === "pass" && x.value);
+      if (r) out.push(r.value);
+    }
+    return out;
   }
 
   function row(r) {
-    const cls = "row " + (r.pending ? "pending" : r.status);
+    const cls = "row check " + (r.pending ? "pending" : r.status);
     const div = el("div", cls);
     div.append(
       el("span", "mark", r.pending ? "·" : MARKS[r.status] || ""),
@@ -346,9 +524,15 @@
       if (r.expected && r.status !== "pass") d.appendChild(el("p", "expected", "expected: " + r.expected));
       div.appendChild(d);
     }
-    div.querySelector(".id").addEventListener("click", () => {
+    const id = div.querySelector(".id");
+    id.tabIndex = 0;
+    const toggle = () => {
       state.open.has(r.id) ? state.open.delete(r.id) : state.open.add(r.id);
       renderChecks();
+    };
+    id.addEventListener("click", toggle);
+    id.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
     });
     return div;
   }
@@ -401,7 +585,7 @@
   function openHelp(scroll) {
     const d = $("help");
     d.open = true;
-    if (scroll) d.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scroll) d.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
   }
 
   // ---- tab icon and title ------------------------------------------------
@@ -410,9 +594,10 @@
   // and the title carries the headline, so a glance at the tab is enough.
   const DOT = { warn: "#c98612", fail: "#d23b2f" };
   function renderTab() {
+    if (location.hash === "#settings") return;
     const report = shownReport();
     const v = report && !state.selected ? verdictOf(report) : null;
-    document.title = v ? "transmog · " + v.title.replace(/\.$/, "") : "transmog";
+    document.title = running() ? "transmog · Transmogrifying…" : v ? "transmog · " + v.title.replace(/\.$/, "") : "transmog";
     const link = $("icon");
     if (!link.dataset.base) link.dataset.base = link.href;
     const color = v && DOT[v.status];
@@ -420,82 +605,253 @@
       link.href = link.dataset.base;
       return;
     }
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><style>.a{fill:none;stroke:#111;stroke-width:3.4;stroke-linecap:round}@media (prefers-color-scheme:dark){.a{stroke:#e9e7e0}}</style>' +
+    const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><style>.a{fill:none;stroke:#111;stroke-width:3.4;stroke-linecap:round}@media (prefers-color-scheme:dark){.a{stroke:#e9e7e0}}</style>' +
       '<path class="a" d="M6 28V15a10 10 0 0 1 20 0v13"/><circle fill="' + color + '" cx="16" cy="21" r="5"/></svg>';
-    link.href = "data:image/svg+xml," + encodeURIComponent(svg);
+    link.href = "data:image/svg+xml," + encodeURIComponent(icon);
   }
 
   // ---- recent changes ---------------------------------------------------
 
-  // Transitions only (tunnel, uplink, switch, verdict), newest first.
+  // Transitions only (tunnel, uplink, switch, verdict), newest first. The
+  // weekday is printed only where the day changes.
   function renderJournal() {
-    const section = $("journal"), list = $("journal-rows");
+    const section = $("journal"), list = $("journal-rows"), more = $("journal-more");
     list.replaceChildren();
     section.hidden = !state.journal.length;
-    for (const e of state.journal.slice(-8).reverse()) {
+    const limit = state.journalAll ? 8 : 5;
+    const rows = state.journal.slice(-8).reverse();
+    let lastDay = "";
+    for (const e of rows.slice(0, limit)) {
       const li = el("li", "entry k-" + e.kind); // prefixed: "verdict" is also the headline's class
-      li.append(el("span", "at", dayClock(e.at)), el("span", "text", e.text));
+      const d = day(e.at);
+      const at = el("span", "at");
+      at.append(el("span", "day", d === lastDay ? "" : d), el("span", null, clock(e.at)));
+      lastDay = d;
+      li.append(el("span", "dot"), at, el("span", "text", e.text));
       list.appendChild(li);
     }
+    more.hidden = rows.length <= 5;
+    more.textContent = state.journalAll ? "fewer" : "all " + rows.length;
   }
 
-  // ---- speed ------------------------------------------------------------
+  // ---- speed: bullet bars against what streaming needs ----------------------
+
+  const fmt = (x, d) => (typeof x === "number" ? x.toFixed(d) : "–");
+
+  // A round top for a Mbps scale: 60, 80, 100, 150, 200, 300, 500, 1000...
+  function niceMax(v) {
+    const steps = [20, 40, 60, 80, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 5000, 10000];
+    for (const s of steps) if (v <= s) return s;
+    return Math.ceil(v / 1000) * 1000;
+  }
+
+  function uplinkLabel(u) {
+    const p = uplinkParts(u);
+    if (!p) return "";
+    return "on " + p.value + (p.note ? " (" + p.note + ")" : "");
+  }
 
   function renderPerf() {
-    const runs = state.history.filter((h) => h.speed);
-    const section = $("perf");
-    const rows = $("perf-rows");
+    const section = $("perf"), rows = $("perf-rows"), meta = $("perf-meta");
     rows.replaceChildren();
-    const live = shownResults().find((r) => r.id === "speed" && !r.pending);
-    const latest = live && live.metrics ? live.metrics : runs.length ? runs[runs.length - 1].speed : null;
-    if (!latest) {
+    const live = running() && running().speed ? running() : null;
+    const hist = state.speed;
+    const last = hist.length ? hist[hist.length - 1] : null;
+    if (!last && !live) {
       section.hidden = true;
       return;
     }
     section.hidden = false;
-    const when = live && shownReport() ? null : runs.length ? runs[runs.length - 1].started_at : null;
-    const metric = (key, label, unit, digits, lowIsBad) => {
-      const series = runs.map((h) => h.speed[key]).filter((x) => typeof x === "number");
-      const r = el("div", "prow");
+
+    // While a test runs, the phase line ("download 2.1s · 21 Mbps") drives
+    // the matching bar so the test is visibly alive.
+    let liveDir = "", liveMbps = 0;
+    if (live && live.phase) {
+      const m = live.phase.match(/(download|upload)[^·]*·\s*([\d.]+)\s*Mbps/);
+      if (m) { liveDir = m[1]; liveMbps = parseFloat(m[2]); }
+    }
+
+    const m = last ? last.metrics : {};
+    const bits = [];
+    if (live) bits.push(live.phase ? live.phase.replace(/^speed · /, "") : "starting");
+    else if (last) {
+      if (last.uplink) bits.push(uplinkLabel(last.uplink));
+      if (last.expected_egress && last.expected_egress !== "unset") bits.push(last.expected_egress === "home" ? "through home" : "direct");
+      bits.push(ago(last.started_at));
+    }
+    meta.replaceChildren(document.createTextNode(bits.join(" · ")));
+    if (!live && last && last.grade) {
+      meta.append(document.createTextNode(" · "), el("span", "grade " + last.status, last.grade.split(";")[0]));
+    }
+
+    const series = (key) => hist.map((p) => (p.metrics ? p.metrics[key] : undefined));
+    const k4 = SPEED_MARKS.min_4k_mbps || 0, k1080 = SPEED_MARKS.min_1080p_mbps || 0;
+    const down = live && liveDir === "download" ? liveMbps : live ? undefined : m.down_mbps;
+    const up = live && liveDir === "upload" ? liveMbps : live ? undefined : m.up_mbps;
+    // The bar is about this test: its scale fits this result and the 4K
+    // mark. History gets its own scale, so a fast link at home does not
+    // shrink a hotel result to a sliver (and a result past the router's
+    // rating just gets a longer scale, never a clipped bar).
+    const top = niceMax(Math.max(k4 * 1.5, isNum(down) ? down : 0, isNum(up) ? up : 0, liveMbps, 1));
+    const histTop = niceMax(Math.max(k4 * 1.2, ...series("down_mbps").filter(isNum), ...series("up_mbps").filter(isNum), 1));
+    const downCls = !isNum(down) ? "" : down >= k4 ? "good" : down >= k1080 ? "warn" : "fail";
+    rows.appendChild(perfRow("download", down, "Mbps", bullet(down, top, downCls, [[k1080, "1080p"], [k4, "4K"]], true), history(series("down_mbps"), { top: histTop, ref: k4, refLabel: "4K", lowIsBad: true })));
+    rows.appendChild(perfRow("upload", up, "Mbps", bullet(up, top, "plain", [], false), history(series("up_mbps"), { top: histTop, lowIsBad: true })));
+
+    if (!live && isNum(m.idle_ms)) {
+      const idle = m.idle_ms, loaded = Math.max(m.loaded_ms || idle, idle), added = loaded - idle;
+      const stutter = SPEED_MARKS.stutter_ms || 100;
+      const scale = niceMax(Math.max(idle + stutter * 1.4, loaded * 1.1));
       const num = el("span", "value");
-      num.append(el("span", "num", fmt(latest[key], digits)), document.createTextNode(" "), el("span", "unit", unit));
-      const s = el("span", "strip");
-      s.appendChild(sparkline(series, lowIsBad));
-      r.append(el("span", "mark"), el("span", "id", label), num, s);
-      rows.appendChild(r);
-    };
-    metric("down_mbps", "download", "Mbps", 0, true);
-    metric("up_mbps", "upload", "Mbps", 0, true);
-    metric("idle_ms", "latency, idle", "ms", 0, false);
-    metric("loaded_ms", "latency, loaded", "ms", 0, false);
-    if (when) {
-      const note = el("div", "prow");
-      note.append(el("span"), el("span"), el("span", "unit", "measured " + ago(when) + "; " + runs.length + " test" + (runs.length === 1 ? "" : "s") + " kept"));
-      rows.appendChild(note);
+      num.append(el("span", "num", fmt(idle, 0)), document.createTextNode(" "), el("span", "unit", "ms"));
+      if (added >= 1) num.append(el("span", "added" + (added > stutter ? " warn" : ""), "+" + fmt(added, 0) + " loaded"));
+      const bar = latencyBar(idle, loaded, scale, idle + stutter, added > stutter);
+      const lat = series("loaded_ms").map((v, i) => (isNum(v) && isNum(series("idle_ms")[i]) ? v - series("idle_ms")[i] : undefined));
+      const latTop = niceMax(Math.max(stutter * 1.4, ...lat.filter(isNum).map((v) => v * 1.1)));
+      rows.appendChild(perfRowNode("latency", num, bar, history(lat, { top: latTop, ref: stutter, refLabel: "stutter", lowIsBad: false, unit: " ms", prefix: "+" })));
+    }
+    if (hist.length) {
+      const foot = el("div", "prow foot");
+      foot.append(el("span"), el("span"), el("span", "unit", hist.length + " test" + (hist.length === 1 ? "" : "s") + " kept, oldest " + dayClock(hist[0].started_at)));
+      rows.appendChild(foot);
     }
   }
 
-  const fmt = (x, d) => (typeof x === "number" ? x.toFixed(d) : "–");
+  const isNum = (x) => typeof x === "number" && isFinite(x);
 
-  // Tufte sparkline: the line, the last value as a dot, the worst value
-  // marked in the accent color.
-  function sparkline(series, lowIsBad) {
-    const width = STRIP_RUNS * TICK_W, h = STRIP_H + 4;
-    const s = svg("svg", { class: "strip", width, height: h, viewBox: "0 0 " + width + " " + h, preserveAspectRatio: "none" });
-    if (series.length < 2) return s;
-    // Anchored at zero: Mbps and ms are ratio scales, and a min-to-max
-    // scale would turn 77 -> 103 Mbps into a cliff.
-    const min = Math.min(...series), max = Math.max(...series), span = max || 1;
-    const x = (i) => width - (series.length - 1 - i) * (width / Math.max(series.length - 1, STRIP_RUNS / 4));
-    const y = (v) => 2 + (h - 4) * (1 - v / span);
-    const d = series.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join("");
-    s.appendChild(svg("path", { class: "spark-line", d }));
-    const worst = lowIsBad ? series.indexOf(min) : series.indexOf(max);
-    s.appendChild(svg("circle", { class: "spark-min", cx: x(worst), cy: y(series[worst]), r: 1.8 }));
-    const last = series.length - 1;
-    s.appendChild(svg("circle", { class: "spark-dot", cx: x(last), cy: y(series[last]), r: 1.8 }));
+  function perfRow(label, value, unit, bar, spark) {
+    const num = el("span", "value");
+    num.append(el("span", "num", fmt(value, 0)), document.createTextNode(" "), el("span", "unit", unit));
+    return perfRowNode(label, num, bar, spark);
+  }
+
+  function perfRowNode(label, num, bar, spark) {
+    const r = el("div", "prow");
+    const mid = el("span", "measure");
+    mid.append(num, bar);
+    const s = el("span", "strip");
+    s.appendChild(spark);
+    r.append(el("span", "mark"), el("span", "id", label), mid, s);
+    return r;
+  }
+
+  // A bullet bar: the measured value as a bar on a zero-based scale, with
+  // the thresholds as marks. The fine scale underneath follows the
+  // tachymeter bezel: units per stretch, read against a fixed ring.
+  function bullet(v, top, cls, marks, tachy) {
+    const b = el("span", "bullet" + (tachy ? " tachy" : ""));
+    b.title = tachy ? "Scale after the tachymeter bezel: read the rate straight off the ring." : "";
+    const fill = el("span", "fill " + cls);
+    fill.style.width = isNum(v) ? Math.min(100, (100 * v) / top).toFixed(1) + "%" : "0";
+    b.appendChild(fill);
+    const shown = marks.filter(([at]) => at && at <= top);
+    shown.forEach(([at, label], i) => {
+      const mk = el("span", "mk");
+      const pct = (100 * at) / top;
+      mk.style.left = pct.toFixed(1) + "%";
+      // Marks closer than a label's width: only the higher one is labeled.
+      const next = shown[i + 1];
+      if (!next || (100 * next[0]) / top - pct >= 12) mk.appendChild(el("span", "mk-label", label));
+      mk.title = label + ": " + at + " Mbps";
+      b.appendChild(mk);
+    });
+    b.appendChild(el("span", "top", String(top)));
+    return b;
+  }
+
+  // Latency: solid to idle, hatched for what load adds, a mark where video
+  // starts to stutter.
+  function latencyBar(idle, loaded, top, stutterAt, bad) {
+    const b = el("span", "bullet latency");
+    const f = el("span", "fill plain");
+    f.style.width = Math.min(100, (100 * idle) / top).toFixed(1) + "%";
+    const add = el("span", "added-fill" + (bad ? " warn" : ""));
+    add.style.left = f.style.width;
+    add.style.width = Math.max(0, Math.min(100, (100 * loaded) / top) - (100 * idle) / top).toFixed(1) + "%";
+    const mk = el("span", "mk");
+    mk.style.left = Math.min(100, (100 * stutterAt) / top).toFixed(1) + "%";
+    mk.appendChild(el("span", "mk-label", "stutter"));
+    mk.title = "Video stutters when load adds more than " + (SPEED_MARKS.stutter_ms || 100) + " ms";
+    b.append(f, add, mk, el("span", "top", top + " ms"));
+    return b;
+  }
+
+  // Speed history: one dot per kept test, oldest at the left, on the same
+  // zero-based scale as the bar, so a dot's height reads like the bar. A
+  // faint line marks what matters (4K, or where video stutters). Tests are
+  // joined only within one network, and each network's stretch is labeled,
+  // so a home result next to a hotel one reads as two places, not a drop.
+  // The newest value is printed; hover any dot for when and where.
+  function history(series, o) {
+    const width = STRIP_RUNS * TICK_W, h = 30, padTop = 9, padBot = 3;
+    const s = svg("svg", { class: "strip hist", width, height: h, viewBox: "0 0 " + width + " " + h, preserveAspectRatio: "xMinYMid meet" });
+    const n = state.speed.length;
+    const pts = series.map((v, i) => ({ v, i, p: state.speed[i] })).filter((d) => isNum(d.v));
+    if (!pts.length) return s;
+    const labelW = 30; // room for the newest value at the right
+    const step = n > 1 ? (width - labelW - 4) / (n - 1) : 0;
+    const x = (i) => (n > 1 ? 4 + i * step : (width - labelW) / 2);
+    const top = o.top || Math.max(...pts.map((d) => d.v)) || 1;
+    const y = (v) => padTop + (h - padTop - padBot) * (1 - Math.min(v, top) / top);
+
+    if (o.ref && o.ref < top) {
+      const ry = y(o.ref);
+      s.appendChild(svg("line", { class: "hist-ref", x1: 0, x2: width - labelW, y1: ry, y2: ry }));
+    }
+    // Networks: split into stretches, label each at its start.
+    let segStart = 0;
+    const segments = [];
+    for (let i = 1; i <= n; i++) {
+      if (i === n || netKey(state.speed[i]) !== netKey(state.speed[i - 1])) {
+        segments.push([segStart, i - 1]);
+        segStart = i;
+      }
+    }
+    segments.forEach(([a, b], k) => {
+      if (k > 0) {
+        const xm = (x(a) + x(a - 1)) / 2;
+        s.appendChild(svg("line", { class: "spark-net", x1: xm, y1: 0, x2: xm, y2: h }));
+      }
+      const name = netName(state.speed[a]);
+      if (name) {
+        const t = svg("text", { class: "hist-net", x: x(a) + (k > 0 || a > 0 ? 3 : 0), y: 7 });
+        t.textContent = name;
+        s.appendChild(t);
+      }
+      const seg = pts.filter((q) => q.i >= a && q.i <= b);
+      if (seg.length > 1) {
+        const d = seg.map((q, j) => (j ? "L" : "M") + x(q.i).toFixed(1) + " " + y(q.v).toFixed(1)).join("");
+        s.appendChild(svg("path", { class: "spark-line", d }));
+      }
+    });
+    let worst = pts[0];
+    for (const q of pts) if (o.lowIsBad ? q.v < worst.v : q.v > worst.v) worst = q;
+    const last = pts[pts.length - 1];
+    for (const q of pts) {
+      const cls = q === last ? "spark-dot" : q === worst && pts.length > 2 ? "spark-min" : "hist-dot";
+      s.appendChild(svg("circle", { class: cls, cx: x(q.i), cy: y(q.v), r: q === last ? 2.2 : 1.8 }));
+    }
+    const lab = svg("text", { class: "hist-val", x: width - labelW + 6, y: Math.max(padTop + 3, Math.min(h - 1, y(last.v) + 3.5)) });
+    lab.textContent = (o.prefix || "") + fmt(last.v, 0);
+    s.appendChild(lab);
+    for (const q of pts) {
+      const where = uplinkLabel(q.p.uplink);
+      s.appendChild(titled(svg("circle", { class: "spark-hit", cx: x(q.i), cy: y(q.v), r: 6 }),
+        (o.prefix || "") + fmt(q.v, 0) + (o.unit || "") + " · " + dayClock(q.p.started_at) + (where ? " · " + where : "") +
+        (q.p.expected_egress === "direct" ? " · direct" : "")));
+    }
     return s;
   }
+
+  // Short network name for the history labels.
+  function netName(p) {
+    if (!p || !p.uplink) return "";
+    const u = p.uplink;
+    const n = u.kind === "wifi" && u.ssid ? u.ssid.trim() : u.interface || "";
+    return n.length > 14 ? n.slice(0, 13) + "…" : n;
+  }
+
+  const netKey = (p) => (p && p.uplink ? (p.uplink.ssid || p.uplink.interface || "") : "");
 
   // ---- history navigation ------------------------------------------------
 
@@ -528,6 +884,7 @@
     select(ids[next]);
   }
 
+  // Looking at a past run: the cardboard box doubles as a time machine.
   function renderViewing() {
     const p = $("viewing");
     if (!state.selected || !state.selectedReport) {
@@ -535,11 +892,11 @@
       return;
     }
     p.hidden = false;
-    p.replaceChildren(document.createTextNode("Showing the run from " + dayClock(state.selectedReport.started_at) + ". "));
-    const back = el("a", null, "Back to latest");
+    p.replaceChildren(document.createTextNode("Time machine set to " + dayClock(state.selectedReport.started_at) + ". "));
+    const back = el("a", null, "Back to now");
     back.href = "#";
     back.addEventListener("click", (e) => { e.preventDefault(); select(null); });
-    p.append(back, document.createTextNode(" (or use ← →)"));
+    p.append(back, document.createTextNode(" (← → step, Esc returns)"));
   }
 
   // ---- chrome -----------------------------------------------------------
@@ -562,10 +919,10 @@
     renderControls();
     renderViewing();
     renderChecks();
+    renderPerf();
     renderJournal();
     renderHelp();
     renderTab();
-    renderPerf();
     renderMeta();
   }
 
@@ -574,48 +931,93 @@
   function connect() {
     const es = new EventSource("/api/events");
     const on = (name, fn) => es.addEventListener(name, (e) => { fn(JSON.parse(e.data)); });
-    on("state", (s) => { state.live = s; renderControls(); renderChecks(); });
-    on("run-started", (s) => { state.live = s; state.message = ""; state.error = false; renderControls(); });
+    on("state", (s) => { state.live = s; renderControls(); renderChecks(); renderPerf(); renderTab(); });
+    on("run-started", (s) => { state.live = s; state.message = ""; state.error = false; renderControls(); renderPerf(); renderTab(); renderVerdict(); });
     on("progress", (s) => { state.live = s; renderControls(); renderChecks(); });
     on("check-done", (r) => {
       if (!state.live) return;
       state.live.done = (state.live.done || []).concat([r]);
       renderControls();
       renderChecks();
-      if (r.id === "speed") renderPerf();
     });
     on("journal", (e) => { state.journal = state.journal.concat([e]).slice(-50); renderJournal(); });
-    on("phase", (p) => { if (state.live) { state.live.phase = p; renderControls(); } });
+    on("phase", (p) => { if (state.live) { state.live.phase = p; renderControls(); if (state.live.speed) renderPerf(); } });
     on("run-done", (d) => {
       state.live = { running: false };
       state.latest = d.report;
       state.history = state.history.concat([d.summary]).slice(-STRIP_RUNS);
+      if (d.speed) state.speed = state.speed.concat([d.speed]).slice(-48);
       renderAll();
     });
     es.onerror = () => {
-      state.message = "Reconnecting…";
+      state.message = "Houston, we've had a problem. Reconnecting…";
       renderControls();
     };
     es.onopen = () => {
-      if (state.message === "Reconnecting…") { state.message = ""; renderControls(); }
+      if (/Reconnecting/.test(state.message)) { state.message = ""; renderControls(); }
     };
   }
 
   // ---- start ------------------------------------------------------------
 
+  // ---- views: status, or Settings (its script loads on first visit) ------------
+
+  let settingsLoading = null;
+  function route() {
+    const settings = location.hash === "#settings";
+    $("status-view").hidden = settings;
+    $("settings-view").hidden = !settings;
+    $("nav-status").classList.toggle("here", !settings);
+    $("nav-settings").classList.toggle("here", settings);
+    if (settings) {
+      document.title = "transmog · Settings";
+      if (window.transmogSettings) window.transmogSettings.mount($("settings-view"));
+      else if (!settingsLoading && boot.assets && boot.assets.settings) {
+        settingsLoading = new Promise((resolve, reject) => {
+          const sc = document.createElement("script");
+          sc.src = boot.assets.settings;
+          sc.onload = resolve;
+          sc.onerror = reject;
+          document.head.appendChild(sc);
+        }).then(() => window.transmogSettings.mount($("settings-view")))
+          .catch(() => { $("settings-view").textContent = "Could not load Settings."; settingsLoading = null; });
+      }
+    } else {
+      renderTab();
+      if (location.hash === "#help") openHelp(true);
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
+    buildChrono();
     $("run").addEventListener("click", () => start(false));
-    $("help-link").addEventListener("click", (e) => { e.preventDefault(); openHelp(true); });
-    if (location.hash === "#help") openHelp(false);
     $("speed").addEventListener("click", () => start(true));
+    $("help-link").addEventListener("click", (e) => {
+      e.preventDefault();
+      if (location.hash === "#settings") history.pushState(null, "", "#help");
+      route();
+      openHelp(true);
+    });
+    $("nav-status").addEventListener("click", (e) => {
+      e.preventDefault();
+      history.pushState(null, "", location.pathname);
+      route();
+      window.scrollTo(0, 0);
+    });
+    window.addEventListener("hashchange", route);
+    window.addEventListener("popstate", route);
+    $("journal-more").addEventListener("click", () => { state.journalAll = !state.journalAll; renderJournal(); });
     document.addEventListener("keydown", (e) => {
-      if (e.target.closest && e.target.closest("input, textarea")) return;
+      if (location.hash === "#settings") return;
+      if (e.target.closest && e.target.closest("input, textarea, select")) return;
       if (e.key === "ArrowLeft") step(-1);
       if (e.key === "ArrowRight") step(1);
       if (e.key === "Escape") select(null);
     });
     renderAll();
+    route();
     connect();
-    setInterval(() => { renderVerdict(); }, 30000);
+    // Ages and the strips' time axis move with the clock.
+    setInterval(() => { renderVerdict(); if (!running()) renderChecks(); }, 60000);
   });
 })();

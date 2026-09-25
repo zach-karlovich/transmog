@@ -45,3 +45,16 @@ func MaskResult(r *Result) {
 	r.Detail = MaskPublicIPs(r.Detail)
 	r.Expected = MaskPublicIPs(r.Expected)
 }
+
+// MaskUplink hides the Wi-Fi network name, which says where the router has
+// been, keeping its first letter so a run can still be told apart.
+func MaskUplink(u *Uplink) {
+	if u == nil || u.SSID == "" {
+		return
+	}
+	r := []rune(strings.TrimSpace(u.SSID))
+	if len(r) == 0 {
+		return
+	}
+	u.SSID = string(r[0]) + "…"
+}

@@ -4,7 +4,8 @@ package web
 
 import "embed"
 
-// FS contains index.html, app.css, app.js and icon.svg.
+// FS contains index.html, app.css, app.js, icon.svg and settings.js (the
+// Settings view, loaded only when opened).
 //
-//go:embed index.html app.css app.js icon.svg
+//go:embed index.html app.css app.js icon.svg settings.js
 var FS embed.FS

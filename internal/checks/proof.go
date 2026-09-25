@@ -72,9 +72,16 @@ func (p *NASProof) Verify(ctx context.Context) error {
 	return nil
 }
 
+// Prover proves, once per run, that the path reaches home. NASProof does it
+// with Plex's machine identifier; ServiceProof with a user's own service
+// and a pinned piece of text, for setups without Plex.
+type Prover interface {
+	Verify(ctx context.Context) error
+}
+
 // admit decides whether dst may be probed: the routing guard first, then
-// proof that the path reaches our NAS (see NASProof).
-func admit(ctx context.Context, n Network, proof *NASProof, dst netip.Addr) probeGate {
+// proof that the path reaches home (see NASProof).
+func admit(ctx context.Context, n Network, proof Prover, dst netip.Addr) probeGate {
 	gate := n.guardOwnGear(dst)
 	if !gate.allowed {
 		return gate

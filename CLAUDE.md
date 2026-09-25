@@ -74,6 +74,11 @@ The router's SSID is `your-wifi`.
   hotplug and switch scripts, lists them in /etc/sysupgrade.conf, and never overwrites an existing
   router config; `transmog setup` writes the config by discovery. `make release` builds archives.
 - Config in config.local.json (gitignored); ship config.local.json.example
+- Settings page: anyone on the LAN may read the config (masked like the page); saving needs the router
+  admin (root) password via challenge-response (the password and hash never cross the network),
+  validates through config.Parse exactly as at startup, keeps config.json.bak, and swaps the config live.
+- User services (`services`, checks `svc-<name>`): ping | tcp | http | blocked, same own-gear and
+  proof rules as the Plex checks; without Plex the first http service with `contains` is the proof.
 
 ## Checks (by milestone)
 v0 (CLI, run from the Mac on the Beryl's Wi-Fi):

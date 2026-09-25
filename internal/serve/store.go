@@ -49,6 +49,39 @@ func Summarize(r checks.Report) Summary {
 	return s
 }
 
+// SpeedPoint is one speed test, kept apart from run history so tests
+// outlive run pruning: a test every few days would otherwise never show a
+// trend. Uplink says which network it measured; ExpectedEgress whether the
+// traffic went through home or out directly (different paths).
+type SpeedPoint struct {
+	ID             string             `json:"id"`
+	StartedAt      time.Time          `json:"started_at"`
+	Status         checks.Status      `json:"status"`
+	Grade          string             `json:"grade"`
+	ExpectedEgress string             `json:"expected_egress"`
+	Uplink         *checks.Uplink     `json:"uplink,omitempty"`
+	Metrics        map[string]float64 `json:"metrics"`
+}
+
+// speedPointOf returns the report's speed test, if it ran and measured.
+func speedPointOf(r checks.Report) (SpeedPoint, bool) {
+	for _, res := range r.Results {
+		if res.ID == "speed" && len(res.Metrics) > 0 {
+			return SpeedPoint{
+				ID: RunID(r), StartedAt: r.StartedAt, Status: res.Status, Grade: res.Detail,
+				ExpectedEgress: r.ExpectedEgress, Uplink: r.Uplink, Metrics: res.Metrics,
+			}, true
+		}
+	}
+	return SpeedPoint{}, false
+}
+
+// speedKeep is how many speed tests are kept, and speedFile where.
+const (
+	speedKeep = 48
+	speedFile = "speed.json"
+)
+
 type stored struct {
 	report checks.Report
 	path   string
@@ -61,8 +94,9 @@ type Store struct {
 	dir  string
 	keep int
 
-	mu   sync.RWMutex
-	runs []stored // oldest first
+	mu    sync.RWMutex
+	runs  []stored     // oldest first
+	speed []SpeedPoint // oldest first, at most speedKeep
 }
 
 // OpenStore loads existing reports from dir (including ones written by
@@ -89,8 +123,30 @@ func OpenStore(dir string, keep int) (*Store, error) {
 	sort.SliceStable(s.runs, func(i, j int) bool {
 		return s.runs[i].report.StartedAt.Before(s.runs[j].report.StartedAt)
 	})
+	s.loadSpeed()
 	s.prune()
 	return s, nil
+}
+
+// loadSpeed reads speed.json and adds tests from kept runs it lacks (runs
+// written before the file existed, or by `transmog run --speed`).
+func (s *Store) loadSpeed() {
+	if b, err := os.ReadFile(filepath.Join(s.dir, speedFile)); err == nil {
+		_ = json.Unmarshal(b, &s.speed) // damaged: start over from the runs
+	}
+	have := map[string]bool{}
+	for _, p := range s.speed {
+		have[p.ID] = true
+	}
+	for _, st := range s.runs {
+		if p, ok := speedPointOf(st.report); ok && !have[p.ID] {
+			s.speed = append(s.speed, p)
+		}
+	}
+	sort.SliceStable(s.speed, func(i, j int) bool { return s.speed[i].StartedAt.Before(s.speed[j].StartedAt) })
+	if len(s.speed) > speedKeep {
+		s.speed = s.speed[len(s.speed)-speedKeep:]
+	}
 }
 
 func readReport(path string) (checks.Report, error) {
@@ -120,7 +176,23 @@ func (s *Store) Add(r checks.Report) error {
 	}
 	s.runs = append(s.runs, stored{report: r, path: path})
 	s.prune()
+	if p, ok := speedPointOf(r); ok {
+		s.speed = append(s.speed, p)
+		if len(s.speed) > speedKeep {
+			s.speed = append([]SpeedPoint(nil), s.speed[len(s.speed)-speedKeep:]...)
+		}
+		if werr := checks.WriteFileJSON(filepath.Join(s.dir, speedFile), s.speed); err == nil {
+			err = werr
+		}
+	}
 	return err
+}
+
+// SpeedHistory returns the kept speed tests, oldest first.
+func (s *Store) SpeedHistory() []SpeedPoint {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]SpeedPoint(nil), s.speed...)
 }
 
 // prune drops the oldest reports beyond keep. Callers hold mu (or own s).

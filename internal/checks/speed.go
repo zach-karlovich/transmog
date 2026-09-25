@@ -31,7 +31,7 @@ const (
 	uploadStartChunk  = 1_000_000  // first upload size; doubles while requests are fast
 	uploadMaxChunk    = 32_000_000
 	latencyInterval   = 250 * time.Millisecond
-	bufferbloatLimit  = 100 * time.Millisecond // added latency under load that causes visible stutter
+	BufferbloatLimit  = 100 * time.Millisecond // added latency under load that causes visible stutter
 )
 
 // Speed measures throughput and latency.
@@ -133,7 +133,7 @@ func gradeSpeed(r speedResult, min4K, min1080p float64, expected string) Outcome
 	default:
 		status, grade = Warn, "below 1080p: expect buffering or transcoding to low quality"
 	}
-	if bloat > bufferbloatLimit {
+	if bloat > BufferbloatLimit {
 		status = Worst(status, Warn)
 		grade += fmt.Sprintf("; latency rises %v under load (bufferbloat): expect stutter while other traffic runs",
 			bloat.Round(time.Millisecond))

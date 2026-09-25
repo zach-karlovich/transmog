@@ -30,6 +30,16 @@ type Site struct {
 	Interval time.Duration
 	Journal  *Journal // nil: no journal on the page
 	Model    string   // router model for the page header, e.g. "GL-MT3000"
+	Speed    SpeedMarks
+	Config   ConfigSource
+	Auth     *Auth // admin sign-in for Settings; nil disables editing
+}
+
+// SpeedMarks are the lines the speed bars are drawn against.
+type SpeedMarks struct {
+	Min1080pMbps float64 `json:"min_1080p_mbps"`
+	Min4KMbps    float64 `json:"min_4k_mbps"`
+	StutterMS    float64 `json:"stutter_ms"` // added latency under load that stutters video
 }
 
 // asset is one embedded static file, prepared once at startup.
@@ -49,6 +59,7 @@ type Handler struct {
 	assets map[string]*asset // by content-addressed URL
 	byName map[string]*asset // by file name, for the index template
 	mux    *http.ServeMux
+	auth   *Auth // nil: nobody can sign in
 }
 
 // keepAlive is how often an idle event stream sends a comment, so proxies
@@ -59,7 +70,7 @@ const keepAlive = 25 * time.Second
 // the routes. Assets get content-hashed URLs and are cached forever; the
 // index is never cached, so a new binary shows up on the next reload.
 func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*Handler, error) {
-	h := &Handler{runner: runner, store: store, hub: hub, site: site,
+	h := &Handler{runner: runner, store: store, hub: hub, site: site, auth: site.Auth,
 		assets: map[string]*asset{}, byName: map[string]*asset{}, mux: http.NewServeMux()}
 
 	index, err := fs.ReadFile(web, "index.html")
@@ -67,7 +78,7 @@ func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*
 		return nil, fmt.Errorf("web: %w", err)
 	}
 	h.index = string(index)
-	for _, name := range []string{"app.js", "app.css", "icon.svg"} {
+	for _, name := range []string{"app.js", "app.css", "icon.svg", "settings.js"} {
 		body, err := fs.ReadFile(web, name)
 		if err != nil {
 			return nil, fmt.Errorf("web: %w", err)
@@ -85,6 +96,13 @@ func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*
 	h.mux.HandleFunc("GET /favicon.ico", h.serveFavicon)
 	h.mux.HandleFunc("GET /{asset}", h.serveAsset)
 	h.mux.HandleFunc("GET /api/state", h.serveState)
+	h.mux.HandleFunc("GET /api/config", h.serveConfig)
+	h.mux.HandleFunc("POST /api/config", h.requireAdmin(h.saveConfig))
+	h.mux.HandleFunc("POST /api/config/test", h.requireAdmin(h.testConfig))
+	h.mux.HandleFunc("POST /api/config/revert", h.requireAdmin(h.revertConfig))
+	h.mux.HandleFunc("POST /api/auth/challenge", h.serveChallenge)
+	h.mux.HandleFunc("POST /api/auth/login", h.serveLogin)
+	h.mux.HandleFunc("POST /api/auth/logout", h.serveLogout)
 	h.mux.HandleFunc("GET /api/runs", h.serveHistory)
 	h.mux.HandleFunc("GET /api/runs/{id}", h.serveRun)
 	h.mux.HandleFunc("POST /api/run", h.startRun)
@@ -113,6 +131,11 @@ type boot struct {
 	Model   string  `json:"model,omitempty"`
 	// About is one plain sentence per check (checks.About).
 	About map[string]string `json:"about"`
+	// SpeedHistory is the kept speed tests, oldest first.
+	SpeedHistory []SpeedPoint `json:"speed_history"`
+	SpeedMarks   SpeedMarks   `json:"speed_marks"`
+	// Assets are scripts loaded on demand, by name.
+	Assets map[string]string `json:"assets"`
 }
 
 // Viewer is the browser's address as this server sees it, so the page can
@@ -147,6 +170,12 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 		Version: h.site.Version, Scope: h.site.Scope, IntervalS: int(h.site.Interval.Seconds()),
 		History: h.store.History(), State: h.runner.State(), Viewer: viewerOf(r),
 		Sections: checks.SectionTitles, About: checks.About, Model: h.site.Model,
+		SpeedHistory: h.store.SpeedHistory(), SpeedMarks: h.site.Speed,
+		Assets: map[string]string{"settings": h.byName["settings.js"].url},
+	}
+	if h.site.Config.Current != nil {
+		c := h.site.Config.Current()
+		b.SpeedMarks.Min1080pMbps, b.SpeedMarks.Min4KMbps = c.Speed.Min1080pMbps, c.Speed.Min4KMbps
 	}
 	if h.site.Journal != nil {
 		b.Journal = h.site.Journal.Recent(journalOnPage)

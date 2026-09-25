@@ -83,7 +83,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 	// (addresses) and clock (Date headers).
 	observers := &checks.ObserverRound{Client: checks.NewHTTPClient("tcp4", observerTimeout), Observers: cfg.Egress.ObserversV4}
 
-	return []checks.Check{
+	return append([]checks.Check{
 		checks.Clock{Round: observers},
 		checks.OnBeryl{
 			Net:         network,
@@ -132,7 +132,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Proof:   proof,
 			Dialer:  &net.Dialer{},
 			Control: control,
-			Targets: append(aclTargets(cfg), peerTargets(cfg, network)...),
+			Targets: withoutServices(cfg, append(aclTargets(cfg), peerTargets(cfg, network)...)),
 		},
 		checks.TailnetRoutes{
 			Net: network,
@@ -162,7 +162,67 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 		},
 		checks.RemoteAccess{ReadUCI: platform.ReadUCI, Processes: platform.ProcessNames},
 		checks.Firmware{Model: platform.RouterModel(), Version: platform.GLFirmware()},
+	}, serviceChecks(cfg, network, proof)...)
+}
+
+// serviceChecks builds one check per configured service. The path to home
+// is proven by the NAS when there is one, otherwise by the anchor service
+// (config.ServiceAnchor), which is itself the one probe allowed first.
+func serviceChecks(cfg *config.Config, network checks.Network, nasProof *checks.NASProof) []checks.Check {
+	if len(cfg.Services) == 0 {
+		return nil
 	}
+	client := checks.NewHTTPClient("tcp", serviceTimeout)
+	var proof checks.Prover = nasProof
+	var anchor *checks.ServiceProof
+	if !cfg.NAS.Addr.IsValid() {
+		if spec, ok := cfg.ServiceAnchor(); ok {
+			anchor = &checks.ServiceProof{Client: client, Spec: spec}
+			proof = anchor
+		}
+	}
+	// A reachable tcp/http port per host: the positive control for blocked
+	// probes and the TCP fallback for ping.
+	control := map[netip.Addr]netip.AddrPort{}
+	for _, s := range cfg.Services {
+		if _, ok := control[s.Addr]; !ok && (s.Probe == config.ProbeTCP || s.Probe == config.ProbeHTTP) {
+			control[s.Addr] = netip.AddrPortFrom(s.Addr, uint16(s.Port))
+		}
+	}
+	var out []checks.Check
+	for _, s := range cfg.Services {
+		c := checks.Service{
+			Net: network, Proof: proof, Spec: s, Client: client, Dialer: &net.Dialer{},
+			Control: control[s.Addr], Ping: platform.Ping,
+		}
+		if anchor != nil && s.Name == anchor.Spec.Name {
+			c.Anchor = anchor
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// serviceTimeout bounds one service probe.
+const serviceTimeout = 5 * time.Second
+
+// withoutServices drops ACL targets that a tcp or http service expects to
+// be open: the user's explicit service wins over a default "must be
+// blocked" port (NAS SSH, every peer's SSH), instead of a false fail.
+func withoutServices(cfg *config.Config, targets []netip.AddrPort) []netip.AddrPort {
+	open := map[netip.AddrPort]bool{}
+	for _, s := range cfg.Services {
+		if s.Probe == config.ProbeTCP || s.Probe == config.ProbeHTTP {
+			open[netip.AddrPortFrom(s.Addr, uint16(s.Port))] = true
+		}
+	}
+	var out []netip.AddrPort
+	for _, t := range targets {
+		if !open[t] {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // peerTargets, on the router, adds every other online tailnet device (SSH
@@ -336,6 +396,7 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 	}
 
 	network := snapshotNetwork(p.cfg, p.scope)
+	report.Uplink = readUplink()
 	pre := preconditions(p.scope)
 	list := buildChecks(p.cfg, expect, network)
 	if speed {
@@ -389,7 +450,20 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 
 	report.OffBeryl = checks.QualifyOffBeryl(network, report.Results)
 	report.Summary = checks.Summary(report.Results)
+	report.DurationMS = time.Since(report.StartedAt).Milliseconds()
 	return report
+}
+
+// readUplink describes the network this run goes out on, or nil.
+func readUplink() *checks.Uplink {
+	u, err := platform.ReadUplink()
+	if err != nil {
+		return nil
+	}
+	return &checks.Uplink{
+		Kind: u.Kind, Interface: u.Interface, Gateway: u.Gateway.String(),
+		SSID: u.SSID, Band: u.Band(), SignalDBm: u.SignalDBm,
+	}
 }
 
 // preconditions run before everything else and can hold the rest back.

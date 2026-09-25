@@ -174,9 +174,11 @@ func killSwitchMain(args []string, stdout, stderr io.Writer) int {
 // watchKillSwitch keeps the kill switch in step with GL's setting while
 // serve runs: once at start, then whenever the config file changes (the GL
 // UI, the switch script). onChange runs after a change was applied.
-func watchKillSwitch(ctx context.Context, logger *log.Logger, enabled bool, onChange func()) {
+func watchKillSwitch(ctx context.Context, logger *log.Logger, enabled func() bool, onChange func()) {
+	applied := enabled()
 	apply := func(why string) {
-		if state, err := reconcileKillSwitch(enabled); err != nil {
+		applied = enabled()
+		if state, err := reconcileKillSwitch(applied); err != nil {
 			logger.Printf("kill switch (%s): %v", why, err)
 		} else {
 			logger.Printf("kill switch %s (%s)", state, why)
@@ -191,6 +193,9 @@ func watchKillSwitch(ctx context.Context, logger *log.Logger, enabled bool, onCh
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if enabled() != applied {
+				apply("setting changed in Settings")
+			}
 			if s := stamp(glTailscaleConfig); s != last {
 				last = s
 				apply("exit node setting changed")

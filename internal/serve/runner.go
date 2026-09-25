@@ -136,10 +136,15 @@ func (r *Runner) execute(speed bool) {
 	r.cur = nil
 	close(r.done)
 	r.mu.Unlock()
+	var point *SpeedPoint
+	if p, ok := speedPointOf(report); ok {
+		point = &p
+	}
 	r.hub.Publish("run-done", struct {
 		Summary Summary       `json:"summary"`
 		Report  checks.Report `json:"report"`
-	}{Summarize(report), report})
+		Speed   *SpeedPoint   `json:"speed,omitempty"`
+	}{Summarize(report), report, point})
 }
 
 // State returns the run in flight, or Running false.
