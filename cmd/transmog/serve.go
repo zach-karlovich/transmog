@@ -51,7 +51,7 @@ func serveMain(args []string, stderr io.Writer) int {
 	)
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&configPath, "config", "config.local.json", "path to the config file")
+	fs.StringVar(&configPath, "config", defaultConfigPath(), "path to the config file")
 	fs.StringVar(&expectFlag, "expect", "", "expected egress, overrides config and tailscale: home or direct")
 	fs.StringVar(&scopeFlag, "scope", "", "override scope detection: client or router")
 	fs.StringVar(&outFlag, "out", "", "directory for reports (default: runs/, or /tmp/transmog on the router)")

@@ -94,11 +94,39 @@ type options struct {
 	outDir     string
 }
 
+// Config locations: the repo checkout on a laptop, the installed file on
+// the router.
+const (
+	localConfig     = "config.local.json"
+	installedConfig = "/etc/transmog/config.json"
+)
+
+// defaultConfigPath is config.local.json in the current directory when there
+// is one, else the installed router config when that exists. Without the
+// fallback, `transmog run` over ssh on the router (as the help panel
+// suggests) found no config in /root and silently ran on defaults, so the
+// egress checks warned that home_ip was unset.
+func defaultConfigPath() string {
+	return pickConfigPath(fileExists)
+}
+
+func pickConfigPath(exists func(string) bool) string {
+	if !exists(localConfig) && exists(installedConfig) {
+		return installedConfig
+	}
+	return localConfig
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	var opt options
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&opt.configPath, "config", "config.local.json", "path to the config file")
+	fs.StringVar(&opt.configPath, "config", defaultConfigPath(), "path to the config file")
 	fs.StringVar(&opt.expect, "expect", "", "expected egress, overrides config: home or direct")
 	fs.StringVar(&opt.scope, "scope", "", "override scope detection: client or router")
 	fs.BoolVar(&opt.speed, "speed", false, "also run the throughput test (~15s, uses ~50-150 MB of data)")

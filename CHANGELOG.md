@@ -5,6 +5,10 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
+- **`transmog run` over ssh on the router uses the installed config:** without `--config` and with
+  no `config.local.json` in the current directory, run and serve now read `/etc/transmog/config.json`
+  instead of silently falling back to defaults (which made the egress checks warn that `home_ip`
+  was unset).
 - **The headline is about protection only:** speed no longer turns it to "with warnings"; a slow
   link is flagged in the speed block, where it matters for streaming.
 - **GitHub link** in the page footer and the help panel.

@@ -232,3 +232,33 @@ func TestWithoutServicesDropsOpenPorts(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// On the router, `transmog run` over ssh starts in /root, where there is no
+// config.local.json: it must use the installed config, not defaults.
+func TestPickConfigPath(t *testing.T) {
+	has := func(paths ...string) func(string) bool {
+		return func(p string) bool {
+			for _, x := range paths {
+				if x == p {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	cases := []struct {
+		name   string
+		exists func(string) bool
+		want   string
+	}{
+		{"laptop checkout", has(localConfig), localConfig},
+		{"router over ssh", has(installedConfig), installedConfig},
+		{"both: the local file wins", has(localConfig, installedConfig), localConfig},
+		{"neither: local, so the not-found note names it", has(), localConfig},
+	}
+	for _, c := range cases {
+		if got := pickConfigPath(c.exists); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+	}
+}
