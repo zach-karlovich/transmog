@@ -22,6 +22,12 @@ const (
 	portalDeadline  = 5 * time.Second
 	// leakWindow is how long lan-leak watches the connection table.
 	leakWindow = 3 * time.Second
+	// dnsLoadTimeout is how long dns-reliability waits for each reply: the
+	// same budget the other DNS checks give a lookup.
+	dnsLoadTimeout = 2 * time.Second
+	// dnsLoadDelay lets the other DNS checks finish before the burst, so a
+	// rate limit it trips does not make them inconclusive too.
+	dnsLoadDelay = 2 * time.Second
 )
 
 // snapshotNetwork reads local routing state once per run.
@@ -124,6 +130,16 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Skipped:       skippedBeryl,
 		},
 		checks.PrivateRelay{Resolver: relayResolver},
+		checks.DNSReliability{
+			Net:            network,
+			Exchange:       checks.UDPExchange(netip.AddrPortFrom(cfg.RouterAddr, 53), dnsLoadTimeout),
+			BurstNames:     checks.DefaultBurstNames,
+			Upstream:       12,
+			UpstreamGap:    100 * time.Millisecond,
+			UpstreamSuffix: "example.com",
+			Delay:          dnsLoadDelay,
+		},
+		checks.AdGuardConfig{ReadConfig: func() (io.ReadCloser, error) { return os.Open("/etc/AdGuardHome/config.yaml") }},
 		checks.PlexDirect{Resolvers: dnsResolvers, NAS: cfg.NAS.Addr},
 		checks.NASPing{Net: network, Proof: proof, NAS: cfg.NAS.Addr, PlexPort: cfg.NAS.PlexPort, Ping: platform.Ping},
 		checks.PlexIdentity{Net: network, Proof: proof},

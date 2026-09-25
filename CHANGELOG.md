@@ -5,6 +5,11 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
+- **DNS reliability** (`dns-reliability`, `dns-adguard`): a burst of 40 lookups plus a short series
+  of uncached ones against the router's DNS, reporting silent drops, SERVFAIL and slow answers
+  separately. On the router, AdGuard's settings are read for the two that fail silently: a rate limit
+  the whole LAN shares (AdGuard's default of 20 q/s drops the excess with no reply) and a single
+  upstream with no fallback (each upstream error reaches apps as SERVFAIL).
 - **Status page, denser:** a vitals row under the headline (expected egress, uplink Wi-Fi with band
   and signal, exit IP, resolver, home latency, last speed); one row per section with its history;
   history strips on a true 24 hour time axis; a chronograph while a run is live.
