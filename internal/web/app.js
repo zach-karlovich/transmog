@@ -665,11 +665,15 @@
 
     // While a test runs, the phase line ("download 2.1s · 21 Mbps") drives
     // the matching bar so the test is visibly alive.
-    let liveDir = "", liveMbps = 0;
-    if (live && live.phase) {
+    // Each bar keeps its latest reading for the rest of the test, so the
+    // download result stays up while upload is measured.
+    let liveMbps = 0;
+    if (!live) state.liveSpeed = {};
+    else if (live.phase) {
       const m = live.phase.match(/(download|upload)[^·]*·\s*([\d.]+)\s*Mbps/);
-      if (m) { liveDir = m[1]; liveMbps = parseFloat(m[2]); }
+      if (m) { state.liveSpeed = state.liveSpeed || {}; state.liveSpeed[m[1]] = parseFloat(m[2]); liveMbps = parseFloat(m[2]); }
     }
+    const ls = state.liveSpeed || {};
 
     const m = last ? last.metrics : {};
     const bits = [];
@@ -686,8 +690,8 @@
 
     const series = (key) => hist.map((p) => (p.metrics ? p.metrics[key] : undefined));
     const k4 = SPEED_MARKS.min_4k_mbps || 0, k1080 = SPEED_MARKS.min_1080p_mbps || 0;
-    const down = live && liveDir === "download" ? liveMbps : live ? undefined : m.down_mbps;
-    const up = live && liveDir === "upload" ? liveMbps : live ? undefined : m.up_mbps;
+    const down = live ? ls.download : m.down_mbps;
+    const up = live ? ls.upload : m.up_mbps;
     // The bar is about this test: its scale fits this result and the 4K
     // mark. History gets its own scale, so a fast link at home does not
     // shrink a hotel result to a sliver (and a result past the router's
@@ -695,8 +699,8 @@
     const top = niceMax(Math.max(k4 * 1.5, isNum(down) ? down : 0, isNum(up) ? up : 0, liveMbps, 1));
     const histTop = niceMax(Math.max(k4 * 1.2, ...series("down_mbps").filter(isNum), ...series("up_mbps").filter(isNum), 1));
     const downCls = !isNum(down) ? "" : down >= k4 ? "good" : down >= k1080 ? "warn" : "fail";
-    rows.appendChild(perfRow("download", down, "Mbps", bullet(down, top, downCls, [[k1080, "1080p"], [k4, "4K"]], true), history(series("down_mbps"), { top: histTop, ref: k4, refLabel: "4K", lowIsBad: true })));
-    rows.appendChild(perfRow("upload", up, "Mbps", bullet(up, top, "plain", [], false), history(series("up_mbps"), { top: histTop, lowIsBad: true })));
+    rows.appendChild(perfRow("download", down, "Mbps", bullet(down, top, downCls, [[k1080, "1080p"], [k4, "4K"]], true), speedHistory(series("down_mbps"), { top: histTop, ref: k4, refLabel: "4K", lowIsBad: true })));
+    rows.appendChild(perfRow("upload", up, "Mbps", bullet(up, top, "plain", [], false), speedHistory(series("up_mbps"), { top: histTop, lowIsBad: true })));
 
     if (!live && isNum(m.idle_ms)) {
       const idle = m.idle_ms, loaded = Math.max(m.loaded_ms || idle, idle), added = loaded - idle;
@@ -708,7 +712,7 @@
       const bar = latencyBar(idle, loaded, scale, idle + stutter, added > stutter);
       const lat = series("loaded_ms").map((v, i) => (isNum(v) && isNum(series("idle_ms")[i]) ? v - series("idle_ms")[i] : undefined));
       const latTop = niceMax(Math.max(stutter * 1.4, ...lat.filter(isNum).map((v) => v * 1.1)));
-      rows.appendChild(perfRowNode("latency", num, bar, history(lat, { top: latTop, ref: stutter, refLabel: "stutter", lowIsBad: false, unit: " ms", prefix: "+" })));
+      rows.appendChild(perfRowNode("latency", num, bar, speedHistory(lat, { top: latTop, ref: stutter, refLabel: "stutter", lowIsBad: false, unit: " ms", prefix: "+" })));
     }
     if (hist.length) {
       const foot = el("div", "prow foot");
@@ -782,7 +786,7 @@
   // joined only within one network, and each network's stretch is labeled,
   // so a home result next to a hotel one reads as two places, not a drop.
   // The newest value is printed; hover any dot for when and where.
-  function history(series, o) {
+  function speedHistory(series, o) {
     const width = STRIP_RUNS * TICK_W, h = 30, padTop = 9, padBot = 3;
     const s = svg("svg", { class: "strip hist", width, height: h, viewBox: "0 0 " + width + " " + h, preserveAspectRatio: "xMinYMid meet" });
     const n = state.speed.length;
@@ -915,6 +919,7 @@
   }
 
   function renderAll() {
+    window.transmogLatest = state.latest; // Settings shows each service's last result
     renderVerdict();
     renderControls();
     renderViewing();

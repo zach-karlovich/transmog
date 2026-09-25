@@ -436,6 +436,14 @@
       box.appendChild(ul);
       rootEl.appendChild(box);
     }
+    if (S.copyText) {
+      const ta = el("textarea", "set-copy");
+      ta.value = S.copyText;
+      ta.readOnly = true;
+      ta.rows = Math.min(24, S.copyText.split("\n").length);
+      ta.addEventListener("focus", () => ta.select());
+      rootEl.appendChild(ta);
+    }
     if (!S.view) return;
     for (const sec of SCHEMA) rootEl.appendChild(section(sec));
     rootEl.appendChild(actions());
@@ -548,8 +556,10 @@
     const cell = el("div", "set-in");
     cell.appendChild(input);
     if (fd.unit) cell.appendChild(el("span", "unit", fd.unit));
+    const empty = value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length);
+    if (empty && !editing() && fd.type !== "bool") cell.appendChild(el("span", "none", "none"));
     const def = get(S.view.defaults, fd.key);
-    if (def !== undefined && !(def === "" || (Array.isArray(def) && !def.length) || def === false) && same(value, def)) {
+    if (!empty && def !== undefined && def !== null && !(def === "" || (Array.isArray(def) && !def.length) || def === false) && same(value, def)) {
       cell.appendChild(el("span", "tag", "default"));
     }
     row.append(label, cell);
@@ -634,7 +644,7 @@
     if (!list.length) {
       wrap.appendChild(el("p", "hint", "Your own gear, checked over the tailnet on every run: a Pi, Home Assistant, another NAS. Addresses must be tailnet IPs (100.x), the router, or inside a subnet route shared with the Plex server."));
     }
-    list.forEach((svc, i) => wrap.appendChild(serviceRow(svc, i)));
+    if (list.length) wrap.appendChild(editing() ? serviceForms(list) : serviceTable(list));
     if (editing()) {
       const add = el("div", "set-add");
       add.appendChild(el("span", "hint", list.length >= 16 ? "At most 16 services." : "Add a service:"));
@@ -661,43 +671,97 @@
     return wrap;
   }
 
+  // What a service must do to pass, in words.
+  function passesWhen(svc) {
+    switch (svc.probe) {
+      case "ping": return "it answers a ping";
+      case "tcp": return "port " + (svc.port || "?") + " accepts a connection";
+      case "http": {
+        let t = "GET " + (svc.path || "/") + (svc.https ? " over https" : "") + " answers " + (svc.status || 200);
+        if (svc.contains) t += " and contains “" + svc.contains + "”";
+        return t;
+      }
+      case "blocked": {
+        const ctl = (S.draft.services || []).find((x) => x.host === svc.host && (x.probe === "tcp" || x.probe === "http"));
+        return "the tailnet policy drops port " + (svc.port || "?") + (ctl ? " (while " + ctl.name + " answers)" : "");
+      }
+    }
+    return "";
+  }
+
+  // The latest run's result for a service, from the status page.
+  function lastResult(name) {
+    const latest = root.transmogLatest;
+    if (!latest || !name) return null;
+    return latest.results.find((r) => r.id === "svc-" + name) || null;
+  }
+
+  const MARK = { pass: "✓", warn: "!", fail: "✗", skip: "–" };
+
+  // Viewing: a table, one service per row, with what a pass requires.
+  function serviceTable(list) {
+    const t = el("table", "set-table");
+    const head = el("tr");
+    for (const h of ["", "Name", "Probe", "Host", "Port", "Passes when"]) head.appendChild(el("th", null, h));
+    t.appendChild(el("thead")).appendChild(head);
+    const body = el("tbody");
+    list.forEach((svc) => {
+      const r = (S.tests && S.tests["svc-" + svc.name]) || lastResult(svc.name);
+      const tr = el("tr");
+      const m = el("td", "mark " + (r ? r.status : ""), r ? MARK[r.status] : "");
+      if (r) m.title = (r.value ? r.value + ": " : "") + (r.detail || "");
+      tr.append(m, el("td", null, svc.name), el("td", "muted", svc.probe), el("td", "num", svc.host),
+        el("td", "num", svc.port ? String(svc.port) : "–"), el("td", "muted", passesWhen(svc)));
+      body.appendChild(tr);
+    });
+    t.appendChild(body);
+    return t;
+  }
+
+  // Editing: each service as labeled fields, aligned from one to the next.
+  function serviceForms(list) {
+    const box = el("div");
+    list.forEach((svc, i) => box.appendChild(serviceRow(svc, i)));
+    return box;
+  }
+
+  function field(label, input, cls) {
+    const f = el("label", "fld" + (cls ? " " + cls : ""));
+    f.append(el("span", "fld-label", label), input);
+    return f;
+  }
+
   function serviceRow(svc, i) {
-    const ro = !editing();
     const row = el("div", "svc");
     const errs = S.errors.filter((e) => (svc.name && e.startsWith('services "' + svc.name + '"')) || e.startsWith("services[" + i + "]"));
     if (errs.length) row.classList.add("bad");
     const test = S.tests && svc.name ? S.tests["svc-" + svc.name] : null;
 
-    const line = el("div", "svc-line");
-    const mark = el("span", "mark " + (test ? test.status : ""), test ? { pass: "✓", warn: "!", fail: "✗", skip: "–" }[test.status] : "");
-    line.appendChild(mark);
-    const inp = (key, ph, cls, parse) => {
-      const x = el("input", cls);
+    const inp = (key, ph, parse) => {
+      const x = el("input");
       x.value = svc[key] === undefined || svc[key] === null ? "" : String(svc[key]);
-      if (!ro) x.placeholder = ph;
-      x.readOnly = ro;
+      x.placeholder = ph;
       x.spellcheck = false;
       x.autocapitalize = "off";
       x.dataset.key = "svc" + i + key;
-      x.setAttribute("aria-label", ph);
       x.addEventListener("input", () => {
         const v = parse ? parse(x.value) : x.value.trim();
         if (v === "" || v === undefined) delete svc[key]; else svc[key] = v;
+        const pw = row.querySelector(".svc-passes");
+        if (pw) pw.textContent = "Passes when " + passesWhen(svc) + ".";
         refreshActions();
       });
       return x;
     };
     const num = (s) => (s.trim() === "" ? undefined : Number.isFinite(+s) ? Math.trunc(+s) : s.trim());
-    line.appendChild(inp("name", "name", "svc-name", (s) => s.trim().toLowerCase()));
-    const probe = el("select", "svc-probe");
+
+    const probe = el("select");
     for (const k of Object.keys(PROBES)) {
       const o = el("option", null, k);
       o.value = k;
       if (svc.probe === k) o.selected = true;
       probe.appendChild(o);
     }
-    probe.disabled = ro;
-    probe.setAttribute("aria-label", "probe");
     probe.addEventListener("change", () => {
       svc.probe = probe.value;
       for (const k of ["port", "path", "status", "contains", "https"]) if (!PROBES[svc.probe].fields.includes(k)) delete svc[k];
@@ -705,36 +769,46 @@
       if (svc.probe === "http") { svc.path = svc.path || "/"; svc.status = svc.status || 200; }
       render();
     });
-    line.appendChild(probe);
-    line.appendChild(inp("host", "100.x.y.z", "svc-host"));
-    if (PROBES[svc.probe] && PROBES[svc.probe].fields.includes("port")) line.appendChild(inp("port", "port", "svc-port", num));
-    if (!ro) {
-      const rm = el("button", "link svc-rm", "remove");
-      rm.type = "button";
-      rm.addEventListener("click", () => { S.draft.services.splice(i, 1); render(); });
-      line.appendChild(rm);
-    }
+
+    const line = el("div", "svc-fields");
+    line.append(
+      el("span", "mark " + (test ? test.status : ""), test ? MARK[test.status] : ""),
+      field("Name", inp("name", "hass", (v) => v.trim().toLowerCase())),
+      field("Probe", probe),
+      field("Host", inp("host", "100.x.y.z"), "wide"),
+    );
+    if (PROBES[svc.probe] && PROBES[svc.probe].fields.includes("port")) line.appendChild(field("Port", inp("port", "8123", num)));
+    else line.appendChild(el("span"));
+    const rm = el("button", "link svc-rm", "Remove");
+    rm.type = "button";
+    rm.addEventListener("click", () => { S.draft.services.splice(i, 1); render(); });
+    line.appendChild(rm);
     row.appendChild(line);
 
     if (svc.probe === "http") {
-      const more = el("div", "svc-line more");
-      more.appendChild(el("span", "mark"));
-      more.appendChild(inp("path", "/path", "svc-path"));
-      more.appendChild(inp("status", "200", "svc-status", num));
-      more.appendChild(inp("contains", "text the page must contain", "svc-contains"));
-      const tls = el("button", "toggle small" + (svc.https ? " on" : ""), svc.https ? "https" : "http");
-      tls.type = "button";
-      tls.disabled = ro;
+      const more = el("div", "svc-fields http");
+      const tls = el("select");
+      for (const v of ["http", "https"]) {
+        const o = el("option", null, v);
+        o.value = v;
+        if ((svc.https ? "https" : "http") === v) o.selected = true;
+        tls.appendChild(o);
+      }
       tls.title = "https verifies the certificate; a self-signed one fails, visibly";
-      tls.addEventListener("click", () => { if (svc.https) delete svc.https; else svc.https = true; render(); });
-      more.appendChild(tls);
+      tls.addEventListener("change", () => { if (tls.value === "https") svc.https = true; else delete svc.https; render(); });
+      // Same columns as the line above: Path under Name, Scheme under
+      // Probe, the text under Host, the status under Port.
+      more.append(el("span"), field("Path", inp("path", "/")), field("Scheme", tls),
+        field("Page must contain", inp("contains", "optional text"), "wide"), field("Expect status", inp("status", "200", num)), el("span"));
       row.appendChild(more);
     }
-    const hint = el("p", "hint" + (errs.length ? " error" : ""));
+    const hint = el("p", "hint svc-hint" + (errs.length ? " error" : test ? " " + test.status : ""));
     if (errs.length) hint.textContent = errs.join("; ");
     else if (test) hint.textContent = (test.value ? test.value + ": " : "") + (test.detail || "");
-    else hint.textContent = PROBES[svc.probe] ? PROBES[svc.probe].hint : "";
-    if (test && !errs.length) hint.classList.add(test.status);
+    else {
+      hint.classList.add("svc-passes");
+      hint.textContent = "Passes when " + passesWhen(svc) + ".";
+    }
     row.appendChild(hint);
     return row;
   }
@@ -746,47 +820,52 @@
     wrap.appendChild(el("p", "hint", "Public IP echoes, run by distinct operators. At least two must agree before egress can pass."));
     for (const fam of ["observers_v4", "observers_v6"]) {
       const list = S.draft.egress[fam] || (S.draft.egress[fam] = []);
-      const block = el("div", "obs");
-      block.appendChild(el("span", "obs-fam", fam === "observers_v4" ? "IPv4" : "IPv6"));
+      const t = el("table", "set-table obs");
+      const cap = el("caption", null, fam === "observers_v4" ? "IPv4" : "IPv6");
+      t.appendChild(cap);
+      const head = el("tr");
+      for (const h of ["URL", "Operator", "Format", ""]) head.appendChild(el("th", null, h));
+      t.appendChild(el("thead")).appendChild(head);
+      const body = el("tbody");
       list.forEach((o, i) => {
-        const line = el("div", "svc-line");
-        const inp = (key, ph, cls) => {
-          const x = el("input", cls);
-          x.value = o[key] || "";
-          if (editing()) x.placeholder = ph;
-          x.readOnly = !editing();
-          x.spellcheck = false;
-          x.dataset.key = fam + i + key;
-          x.setAttribute("aria-label", ph);
-          x.addEventListener("input", () => { o[key] = x.value.trim(); refreshActions(); });
-          return x;
-        };
-        line.append(inp("url", "https://…", "obs-url"), inp("operator", "operator", "obs-op"));
-        const fmt = el("select", "obs-fmt");
-        for (const v of ["text", "trace"]) {
-          const op = el("option", null, v);
-          op.value = v;
-          if (o.format === v) op.selected = true;
-          fmt.appendChild(op);
-        }
-        fmt.disabled = !editing();
-        fmt.addEventListener("change", () => { o.format = fmt.value; refreshActions(); });
-        line.appendChild(fmt);
-        if (editing()) {
-          const rm = el("button", "link", "remove");
+        const tr = el("tr");
+        if (!editing()) {
+          tr.append(el("td", "url", o.url), el("td", null, o.operator), el("td", "muted", o.format), el("td"));
+        } else {
+          const inp = (key, ph) => {
+            const x = el("input");
+            x.value = o[key] || "";
+            x.placeholder = ph;
+            x.spellcheck = false;
+            x.dataset.key = fam + i + key;
+            x.setAttribute("aria-label", ph);
+            x.addEventListener("input", () => { o[key] = x.value.trim(); refreshActions(); });
+            return x;
+          };
+          const fmt = el("select");
+          for (const v of ["text", "trace"]) {
+            const op = el("option", null, v);
+            op.value = v;
+            if (o.format === v) op.selected = true;
+            fmt.appendChild(op);
+          }
+          fmt.addEventListener("change", () => { o.format = fmt.value; refreshActions(); });
+          const rm = el("button", "link", "Remove");
           rm.type = "button";
           rm.addEventListener("click", () => { list.splice(i, 1); render(); });
-          line.appendChild(rm);
+          const td = (n) => { const c = el("td"); c.appendChild(n); return c; };
+          tr.append(td(inp("url", "https://…")), td(inp("operator", "operator")), td(fmt), td(rm));
         }
-        block.appendChild(line);
+        body.appendChild(tr);
       });
+      t.appendChild(body);
+      wrap.appendChild(t);
       if (editing()) {
         const add = el("button", "link", "+ observer");
         add.type = "button";
         add.addEventListener("click", () => { list.push({ url: "", operator: "", format: "text" }); render(); });
-        block.appendChild(add);
+        wrap.appendChild(add);
       }
-      wrap.appendChild(block);
     }
     return wrap;
   }
@@ -895,27 +974,32 @@
     await load();
   }
 
+  // Copies the config. The router serves plain http, where browsers may
+  // refuse both clipboard routes; then the JSON is shown to copy by hand,
+  // rather than claiming a copy that did not happen.
   async function copyJSON() {
     const text = JSON.stringify(payload(), null, 2) + "\n";
+    let copied = false;
     try {
-      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
-      else {
-        const ta = el("textarea");
-        ta.value = text;
-        ta.setAttribute("readonly", "");
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
       }
-      S.message = "Copied the config as JSON.";
-      S.error = false;
-    } catch (e) {
-      S.message = "Could not copy: " + e.message;
-      S.error = true;
+    } catch (e) { /* try the older route */ }
+    if (!copied) {
+      const ta = el("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { copied = document.execCommand("copy"); } catch (e) { copied = false; }
+      ta.remove();
     }
+    S.copyText = copied ? "" : text;
+    S.message = copied ? "Copied the config as JSON." : "Your browser blocked copying here; select the JSON below.";
+    S.error = false;
     render();
   }
 
