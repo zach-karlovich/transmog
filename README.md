@@ -212,6 +212,16 @@ must-be-blocked lists, so your own config never produces a false failure. The ro
 to reach each service in your tailnet policy, for example
 `{"src": ["tag:beryl"], "dst": ["hassbox"], "ip": ["tcp:8123"]}`.
 
+On the router, service probes are sent from its LAN address, the way a phone's request arrives. A
+tailnet host that does not accept the router's subnet route answers the router but not its LAN; the
+check then fails as "router only". The fix is one NAT rule on the router, so LAN devices reach tailnet
+addresses from the router's tailnet address (internet traffic through the exit node is untouched, and
+the tailnet policy still decides what is reachable). Add it to `/etc/firewall.user`, which firmware
+upgrades keep:
+
+    iptables -t nat -C postrouting_rule -s 192.168.8.0/24 -d 100.64.0.0/10 -o tailscale0 -j MASQUERADE 2>/dev/null ||
+      iptables -t nat -A postrouting_rule -s 192.168.8.0/24 -d 100.64.0.0/10 -o tailscale0 -j MASQUERADE
+
 ## Design principles
 
 - **No pass without a positive control.** If a check cannot prove its own measurement worked, the

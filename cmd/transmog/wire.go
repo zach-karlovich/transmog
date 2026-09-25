@@ -172,7 +172,17 @@ func serviceChecks(cfg *config.Config, network checks.Network, nasProof *checks.
 	if len(cfg.Services) == 0 {
 		return nil
 	}
+	// On the router, probe from its LAN address: that is how a phone's
+	// request arrives at the service, and a tailnet host that cannot route
+	// replies back to the LAN answers the router but not the phone.
+	var source netip.Addr
 	client := checks.NewHTTPClient("tcp", serviceTimeout)
+	var dialer checks.Dialer = &net.Dialer{}
+	if network.OnRouter && cfg.RouterAddr.IsValid() {
+		source = cfg.RouterAddr
+		client = checks.NewHTTPClientFrom("tcp", serviceTimeout, source)
+		dialer = &net.Dialer{LocalAddr: &net.TCPAddr{IP: source.AsSlice()}}
+	}
 	var proof checks.Prover = nasProof
 	var anchor *checks.ServiceProof
 	if !cfg.NAS.Addr.IsValid() {
@@ -192,8 +202,11 @@ func serviceChecks(cfg *config.Config, network checks.Network, nasProof *checks.
 	var out []checks.Check
 	for _, s := range cfg.Services {
 		c := checks.Service{
-			Net: network, Proof: proof, Spec: s, Client: client, Dialer: &net.Dialer{},
-			Control: control[s.Addr], Ping: platform.Ping,
+			Net: network, Proof: proof, Spec: s, Client: client, Dialer: dialer,
+			Control: control[s.Addr], Ping: platform.Ping, Source: source,
+		}
+		if source.IsValid() {
+			c.RouterClient, c.RouterDialer = checks.NewHTTPClient("tcp", serviceTimeout), &net.Dialer{}
 		}
 		if anchor != nil && s.Name == anchor.Spec.Name {
 			c.Anchor = anchor

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"syscall"
 	"time"
 )
@@ -36,7 +37,17 @@ func NewHTTPClient(network string, timeout time.Duration) *http.Client {
 // NewHTTPClientControl is NewHTTPClient with a socket control function, for
 // example platform.MarkControl to route around the tunnel.
 func NewHTTPClientControl(network string, timeout time.Duration, control func(network, address string, c syscall.RawConn) error) *http.Client {
-	dialer := &net.Dialer{Timeout: timeout, Control: control}
+	return newHTTPClient(network, timeout, &net.Dialer{Timeout: timeout, Control: control}, control)
+}
+
+// NewHTTPClientFrom is NewHTTPClient with connections sent from local, for
+// example the router's LAN address, so a probe takes the path a device on
+// its Wi-Fi would.
+func NewHTTPClientFrom(network string, timeout time.Duration, local netip.Addr) *http.Client {
+	return newHTTPClient(network, timeout, &net.Dialer{Timeout: timeout, LocalAddr: &net.TCPAddr{IP: local.AsSlice()}}, nil)
+}
+
+func newHTTPClient(network string, timeout time.Duration, dialer *net.Dialer, control func(network, address string, c syscall.RawConn) error) *http.Client {
 	if control != nil {
 		// Name lookups take the same path as the connections they serve.
 		dialer.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {

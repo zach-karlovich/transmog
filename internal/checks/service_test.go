@@ -149,3 +149,16 @@ func TestServiceAnchorProof(t *testing.T) {
 		t.Fatalf("wrong anchor: %+v", got)
 	}
 }
+
+// A service that answers the router but not its LAN is named as such.
+func TestServiceRouterOnly(t *testing.T) {
+	ha := httpService(t, 200, "Home Assistant")
+	c := svcCheck(config.Service{Name: "ha", Probe: "http", Port: ha, Contains: "Home Assistant"})
+	c.Source = netip.MustParseAddr("192.0.2.1") // not ours: dialing from it fails, like a lost reply
+	c.Client = NewHTTPClientFrom("tcp", 500*time.Millisecond, c.Source)
+	c.RouterClient, c.RouterDialer = NewHTTPClient("tcp", 2*time.Second), &net.Dialer{}
+	got := c.Run(context.Background())
+	if got.Status != Fail || got.Value != "router only" || !strings.Contains(got.Detail, "cannot route replies") {
+		t.Fatalf("got %+v", got)
+	}
+}

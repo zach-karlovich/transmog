@@ -80,6 +80,9 @@ The router's SSID is `your-wifi`.
   validates through config.Parse exactly as at startup, keeps config.json.bak, and swaps the config live.
 - User services (`services`, checks `svc-<name>`): ping | tcp | http | blocked, same own-gear and
   proof rules as the Plex checks; without Plex the first http service with `contains` is the proof.
+  On the router they probe from its LAN address (as a phone would); a "router only" fail means the host
+  cannot route replies to the LAN. The Beryl masquerades LAN -> 100.64.0.0/10 on tailscale0 via
+  /etc/firewall.user (added 2026-09-25) so hosts without accept-routes (hassbox) still answer.
 
 ## Checks (by milestone)
 v0 (CLI, run from the Mac on the Beryl's Wi-Fi):

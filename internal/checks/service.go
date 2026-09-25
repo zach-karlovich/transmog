@@ -45,6 +45,16 @@ type Service struct {
 	Control netip.AddrPort
 	Ping    func(context.Context, netip.Addr, int) (platform.PingResult, error)
 	Timeout time.Duration // per dial; serviceTimeout (aclDialTimeout for blocked targets) when zero
+	// Source, when set, is the address tcp, http and blocked probes are sent
+	// from: on the router, its LAN address, so a pass means devices on its
+	// Wi-Fi get through too, not only the router itself. Client and Dialer
+	// must already use it.
+	Source netip.Addr
+	// RouterClient and RouterDialer send from the router's own address.
+	// When a probe from Source fails, one retry through them tells "the
+	// service is down" apart from "the service cannot answer the LAN".
+	RouterClient *http.Client
+	RouterDialer Dialer
 }
 
 func (c Service) timeout(def time.Duration) time.Duration {
@@ -91,6 +101,26 @@ func (c Service) Run(ctx context.Context) Outcome {
 		out = c.blocked(ctx, target)
 	default:
 		return Outcome{Status: Warn, Value: "unknown probe", Detail: "probe " + s.Probe + " is not supported"}
+	}
+	if c.Source.IsValid() && s.Probe != config.ProbePing {
+		if out.Status == Fail && (s.Probe == config.ProbeTCP || s.Probe == config.ProbeHTTP) && c.RouterClient != nil && c.RouterDialer != nil {
+			direct := c
+			direct.Source, direct.Client, direct.Dialer, direct.Anchor = netip.Addr{}, c.RouterClient, c.RouterDialer, nil
+			var again Outcome
+			if s.Probe == config.ProbeTCP {
+				again = direct.tcp(ctx, target)
+			} else {
+				again = direct.http(ctx)
+			}
+			if again.Status == Pass {
+				out.Value = "router only"
+				out.Detail = fmt.Sprintf("the router itself reaches %s, but a request from its LAN (%s) gets no answer: "+
+					"%s cannot route replies back to the router's LAN. Fix: masquerade LAN traffic to the tailnet on the "+
+					"router, or accept routes on that host", target, c.Source, s.Host)
+				return out
+			}
+		}
+		out.Detail = joinDetail(out.Detail, "sent from "+c.Source.String()+", as devices on the router's LAN are")
 	}
 	out.Detail = joinDetail(out.Detail, gate.taint)
 	return out
