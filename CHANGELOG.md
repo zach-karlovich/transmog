@@ -3,6 +3,26 @@
 Versions follow `vMAJOR.MINOR.PATCH`. Until 1.0, a minor version may change the config or the
 report format; the notes say how to move over.
 
+## Unreleased
+
+- **Status page, denser:** a vitals row under the headline (expected egress, uplink Wi-Fi with band
+  and signal, exit IP, resolver, home latency, last speed); one row per section with its history;
+  history strips on a true 24 hour time axis; a chronograph while a run is live.
+- **Speed:** bars against the configured 1080p and 4K marks, scaled to the current test; latency as
+  idle plus what load adds, with a stutter mark; a per-network history. Each test records its uplink
+  and whether it went through home, and the last 48 tests are kept apart from run history.
+- **Uplink in every report:** interface, gateway, and for Wi-Fi the network name, band and signal
+  (read natively on the router). The journal names the Wi-Fi network; `page.mask_ips` masks it.
+- **Settings page** (`#settings`): the running config as a form, readable by anyone on the LAN
+  (masked like the page). Editing needs the router admin password, checked by challenge-response so
+  it never crosses the network; saves are validated exactly as at startup, keep `config.json.bak`
+  for one-click restore, and apply without a restart.
+- **Your own services** (`services`, checks `svc-<name>`): ping, tcp, http and must-be-blocked
+  probes for your own gear, under the same safety rules as the Plex checks. Without Plex, an http
+  service with a pinned text proves the path reaches home. On the router, probes leave from the LAN
+  address, and a service that answers the router but not its LAN is reported as "router only".
+- **Config:** new `services` list. Existing configs load unchanged.
+
 ## v0.1.0 (2026-09-24)
 
 First version meant for more than one router.
