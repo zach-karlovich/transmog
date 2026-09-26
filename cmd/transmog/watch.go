@@ -21,6 +21,55 @@ const watchEvery = 10 * time.Second
 // bootWindow: a service start this soon after boot is a router start.
 const bootWindow = 5 * time.Minute
 
+// settleMax bounds how long a run waits for the links to settle. A tunnel
+// still down after it is an outage, and the run reports it.
+const settleMax = 60 * time.Second
+
+// settled reports whether a sample is worth running checks against: the
+// uplink is up and the tunnel is up or off by choice, not coming back.
+func (s linkState) settled() bool {
+	return s.uplink != "none" && !strings.HasPrefix(s.tunnel, "down")
+}
+
+// waitSettled returns once the links are settled, or after settleMax.
+func waitSettled(ctx context.Context) {
+	deadline := time.Now().Add(settleMax)
+	for time.Now().Before(deadline) {
+		if sampleLinks(ctx, func() bool { return true }).settled() {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// settledKicks forwards each kick (WAN up, "Run now" over SIGUSR1) once the
+// links are settled: the WAN-up hotplug fires while GL restarts Tailscale.
+func settledKicks(ctx context.Context, in <-chan struct{}) <-chan struct{} {
+	if in == nil {
+		return nil
+	}
+	out := make(chan struct{}, 1)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-in:
+			}
+			waitSettled(ctx)
+			select {
+			case out <- struct{}{}:
+			default: // a run is already queued
+			}
+		}
+	}()
+	return out
+}
+
 // linkState is one sample: human-readable, compared as strings.
 type linkState struct {
 	tunnel string // "up via homepi-ip", "off (no exit node set)", "down: ..."

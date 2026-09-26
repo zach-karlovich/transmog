@@ -117,7 +117,7 @@ func (r *Runner) execute(speed bool) {
 		},
 		CheckDone: func(res checks.Result) {
 			r.mu.Lock()
-			r.cur.Done = append(r.cur.Done, res)
+			r.cur.Done = replaceOrAppend(r.cur.Done, res) // a recheck replaces the first attempt
 			r.mu.Unlock()
 			r.hub.Publish("check-done", res)
 		},
@@ -185,4 +185,16 @@ func (r *Runner) Loop(ctx context.Context, interval time.Duration, kick <-chan s
 			_ = r.Trigger("wan-up", false)
 		}
 	}
+}
+
+// replaceOrAppend puts res in place of an earlier result with the same ID,
+// or at the end.
+func replaceOrAppend(done []checks.Result, res checks.Result) []checks.Result {
+	for i := range done {
+		if done[i].ID == res.ID {
+			done[i] = res
+			return done
+		}
+	}
+	return append(done, res)
 }

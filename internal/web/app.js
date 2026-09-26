@@ -1177,7 +1177,8 @@
     on("progress", (s) => { state.live = s; renderControls(); renderChecks(); });
     on("check-done", (r) => {
       if (!state.live) return;
-      state.live.done = (state.live.done || []).concat([r]);
+      // A recheck replaces the first attempt.
+      state.live.done = (state.live.done || []).filter((x) => x.id !== r.id).concat([r]);
       renderControls();
       renderChecks();
       renderVerdict();

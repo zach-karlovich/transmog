@@ -218,7 +218,17 @@ func serveMain(args []string, stderr io.Writer) int {
 	}
 
 	logger.Printf("transmog %s serving (%s scope, every %s, keeping %d runs)", version, scope, interval, keep)
-	go runner.Loop(ctx, interval, kickSignal(ctx))
+	if scope == checks.ScopeRouter {
+		// At boot and on WAN up, Tailscale is still coming up: runs wait
+		// for the links to settle (bounded), so they do not report the
+		// restart as a failure.
+		go func() {
+			waitSettled(ctx)
+			runner.Loop(ctx, interval, settledKicks(ctx, kickSignal(ctx)))
+		}()
+	} else {
+		go runner.Loop(ctx, interval, kickSignal(ctx))
+	}
 	if scope == checks.ScopeRouter {
 		go watchIntent(ctx, intent)
 		go watchKillSwitch(ctx, logger, func() bool { return live.Load().KillSwitch }, func() {

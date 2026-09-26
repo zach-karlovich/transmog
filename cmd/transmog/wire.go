@@ -474,6 +474,7 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 	runCtx, cancel := context.WithTimeout(ctx, runDeadline)
 	report.Results = append(preResults, checks.RunAll(runCtx, p.scope, main, h.checkDone)...)
 	cancel()
+	report.Results = p.recheck(ctx, expect, network, report.Results, h.checkDone)
 	if speed {
 		speedCtx, cancel := context.WithTimeout(ctx, speedDeadline)
 		report.Results = append(report.Results, checks.RunAll(speedCtx, p.scope, last, h.checkDone)...)
@@ -484,6 +485,42 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 	report.Summary = checks.Summary(report.Results)
 	report.DurationMS = time.Since(report.StartedAt).Milliseconds()
 	return report
+}
+
+// recheck runs failed network probes once more before their failure is
+// claimed (see checks.MergeRecheck). They are built afresh: the observer
+// round and the NAS proof are answered once per set of checks.
+func (p pipeline) recheck(ctx context.Context, expect checks.ExpectedProfile, network checks.Network, results []checks.Result, done func(checks.Result)) []checks.Result {
+	at := map[string]int{}
+	for i, r := range results {
+		if checks.Recheckable(r) {
+			at[r.ID] = i
+		}
+	}
+	if len(at) == 0 {
+		return results
+	}
+	select {
+	case <-ctx.Done():
+		return results
+	case <-time.After(checks.RecheckDelay):
+	}
+	var again []checks.Check
+	for _, c := range buildChecks(p.cfg, expect, network) {
+		if _, ok := at[c.Info().ID]; ok {
+			again = append(again, c)
+		}
+	}
+	rctx, cancel := context.WithTimeout(ctx, runDeadline)
+	defer cancel()
+	for _, r := range checks.RunAll(rctx, p.scope, again, nil) {
+		i := at[r.ID]
+		results[i] = checks.MergeRecheck(results[i], r, checks.RecheckDelay)
+		if done != nil {
+			done(results[i])
+		}
+	}
+	return results
 }
 
 // readUplink describes the network this run goes out on, or nil.
