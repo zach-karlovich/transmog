@@ -45,6 +45,10 @@ type EgressV4 struct {
 	Round  *ObserverRound
 	Expect ExpectedProfile
 	Home   netip.Addr // zero when home_ip is not configured
+	// ExitEndpoint returns the public address the exit node is reached at
+	// over a direct Tailscale path (zero when relayed or unknown). Router
+	// scope only; nil elsewhere.
+	ExitEndpoint func(context.Context) netip.Addr
 }
 
 func (EgressV4) Info() Info {
@@ -58,8 +62,35 @@ func (c EgressV4) Run(ctx context.Context) Outcome {
 	} else {
 		obs = observe(ctx, c.Client, c.Observers, false)
 	}
-	out := judgeEgressV4(agree(obs), c.Expect.Profile, c.Home)
+	cons := agree(obs)
+	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint))
 	out.Detail = joinDetail(out.Detail, "observers: "+describeObservations(obs))
+	return out
+}
+
+func endpoint(ctx context.Context, f func(context.Context) netip.Addr) netip.Addr {
+	if f == nil {
+		return netip.Addr{}
+	}
+	return f(ctx)
+}
+
+// homeChanged separates "the home IP changed" from "traffic is not going
+// home". Home IPs are usually assigned by the ISP and change. When traffic
+// under the home profile exits at the very address Tailscale reaches the
+// exit node at, it is leaving through the exit node: protected, with the
+// pinned home_ip out of date. Otherwise the failure stands, with a pointer
+// to Settings in case the home IP changed while the path is relayed.
+func homeChanged(out Outcome, cons consensus, home, exitAt netip.Addr) Outcome {
+	if out.Status != Fail || !cons.ok || !home.IsValid() {
+		return out
+	}
+	if exitAt.IsValid() && cons.addr == exitAt {
+		fix := &Fix{Key: "home_ip", Value: cons.addr.String(), Why: "traffic exits at the exit node, which Tailscale now reaches at this address"}
+		return Outcome{Status: Warn, Value: cons.addr.String(), Expected: out.Expected, Fix: fix,
+			Detail: fmt.Sprintf("home IP changed: traffic exits at the exit node (Tailscale reaches it at %s), but home_ip is still %s", cons.addr, home)}
+	}
+	out.Detail = joinDetail(out.Detail, "if your home IP changed, check that the exit node is online; Settings shows the detected address once it is proven")
 	return out
 }
 

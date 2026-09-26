@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"syscall"
 	"time"
 )
 
@@ -23,11 +24,17 @@ const dnsTimeout = 2 * time.Second
 // configuration. It is used to ask the Beryl's AdGuard directly and compare
 // with what the system resolver answers.
 func NewDirectResolver(server netip.AddrPort) *net.Resolver {
+	return NewDirectResolverControl(server, nil)
+}
+
+// NewDirectResolverControl is NewDirectResolver with a socket control, for
+// example a firewall mark that sends the queries out of the WAN.
+func NewDirectResolverControl(server netip.AddrPort, control func(network, address string, c syscall.RawConn) error) *net.Resolver {
 	target := server.String()
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			d := net.Dialer{Timeout: dnsTimeout}
+			d := net.Dialer{Timeout: dnsTimeout, Control: control}
 			return d.DialContext(ctx, network, target) // network is udp, or tcp on truncation
 		},
 	}

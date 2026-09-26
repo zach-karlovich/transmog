@@ -161,6 +161,12 @@ func parseAdGuardDNS(r io.Reader) (adguardDNS, error) {
 	return d, sc.Err()
 }
 
+// AdGuardUpstreams lists the upstreams and fallbacks in AdGuard's config.
+func AdGuardUpstreams(r io.Reader) []string {
+	d, _ := parseAdGuardDNS(r)
+	return append(d.upstreams, d.fallbacks...)
+}
+
 func orNone(s []string) string {
 	if len(s) == 0 {
 		return "none"

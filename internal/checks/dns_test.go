@@ -164,8 +164,10 @@ func TestResolverIdentity(t *testing.T) {
 		{"PTR suffix", fakeResolver{hosts: map[string][]string{whoamiName: {"203.0.113.5"}},
 			ptr: map[string][]string{"203.0.113.5": {"res100.iad.rrdns.pch.net."}}}, Pass},
 		{"suffix must match a label boundary", fakeResolver{hosts: map[string][]string{whoamiName: {"203.0.113.5"}},
-			ptr: map[string][]string{"203.0.113.5": {"evilpch.net."}}}, Fail},
-		{"hotel resolver", fakeResolver{hosts: map[string][]string{whoamiName: {"203.0.113.9"}}}, Fail},
+			ptr: map[string][]string{"203.0.113.5": {"evilpch.net."}}}, Warn},
+		// Unrecognized is not evidence of the local network: warn, offer the range.
+		{"unrecognized resolver", fakeResolver{hosts: map[string][]string{whoamiName: {"203.0.113.9"}}}, Warn},
+		{"private resolver", fakeResolver{hosts: map[string][]string{whoamiName: {"10.0.1.1"}}}, Fail},
 		{"lookup fails", fakeResolver{errs: map[string]error{whoamiName: servfail}}, Warn},
 		{"garbage answer", fakeResolver{hosts: map[string][]string{whoamiName: {"nonsense"}}}, Warn},
 	}
@@ -174,6 +176,41 @@ func TestResolverIdentity(t *testing.T) {
 			c := ResolverIdentity{Resolver: tt.r, AllowNets: []netip.Prefix{quad9}, PTRSuffixes: []string{"pch.net"}}
 			if got := c.Run(context.Background()); got.Status != tt.want {
 				t.Fatalf("got %s %q", got.Status, got.Detail)
+			}
+		})
+	}
+}
+
+// On the router: AdGuard's upstreams name the operators to recognize, and
+// the uplink's own resolver is the evidence for a fail.
+func TestResolverIdentityRouter(t *testing.T) {
+	cloudflare := fakeResolver{hosts: map[string][]string{whoamiName: {"104.22.108.137"}}}
+	hotelLocal := func(ip string) func(context.Context) (netip.Addr, error) {
+		return func(context.Context) (netip.Addr, error) { return netip.MustParseAddr(ip), nil }
+	}
+	tests := []struct {
+		name      string
+		r         fakeResolver
+		upstreams []string
+		local     func(context.Context) (netip.Addr, error)
+		want      Status
+		detail    string
+	}{
+		{"known operator AdGuard uses", cloudflare, []string{"tls://dns.quad9.net", "https://cloudflare-dns.com/dns-query"}, nil, Pass, "belongs to Cloudflare"},
+		{"known operator AdGuard does not use", cloudflare, []string{"tls://dns.quad9.net"}, hotelLocal("198.51.100.4"), Warn, "not the local network's resolver"},
+		{"the hotel's resolver answers", fakeResolver{hosts: map[string][]string{whoamiName: {"198.51.100.9"}}}, nil, hotelLocal("198.51.100.4"), Fail, "local network's resolver answers"},
+		{"hotel resolver unreachable", fakeResolver{hosts: map[string][]string{whoamiName: {"198.51.100.9"}}}, nil,
+			func(context.Context) (netip.Addr, error) { return netip.Addr{}, servfail }, Warn, "could not be asked"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := ResolverIdentity{Resolver: tt.r, Upstreams: func() []string { return tt.upstreams }, Local: tt.local}
+			got := c.Run(context.Background())
+			if got.Status != tt.want || !strings.Contains(got.Detail, tt.detail) {
+				t.Fatalf("got %s %q", got.Status, got.Detail)
+			}
+			if got.Status == Warn && (got.Fix == nil || got.Fix.Key != "dns.resolver_cidrs") {
+				t.Errorf("an unrecognized resolver offers its range: %+v", got.Fix)
 			}
 		})
 	}

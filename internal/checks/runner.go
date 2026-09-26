@@ -50,6 +50,7 @@ func RunAll(ctx context.Context, here Scope, list []Check, onDone func(Result)) 
 			if o.Impact != "" {
 				r.Impact = o.Impact
 			}
+			r.Fix = o.Fix
 			r.DurationMS = time.Since(began).Milliseconds()
 			out <- finished{i, r}
 		}(i, c, results[i])

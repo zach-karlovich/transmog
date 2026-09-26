@@ -11,7 +11,13 @@ package checks
 import (
 	"context"
 	"fmt"
+
+	"github.com/zach-karlovich/transmog/internal/config"
 )
+
+// isOwnNode reports whether an address is a tailnet node's own (bound to
+// its key). A variable so tests can serve Plex on loopback.
+var isOwnNode = config.IsTailnet
 
 // PlexIdentity reports the NAS identity fetched by the shared NASProof.
 type PlexIdentity struct {
@@ -36,10 +42,17 @@ func (c PlexIdentity) Run(ctx context.Context) Outcome {
 	if c.Proof.MachineID != "" {
 		expected += ", machine " + c.Proof.MachineID
 	}
+	// A tailnet address belongs to one node's key: whatever answers there is
+	// your node, so a different Plex is a reinstall or reset (health). A
+	// subnet-routed address could be another network's machine (protection).
+	impact, ownNode := Protection, isOwnNode(c.Proof.NAS.Addr())
+	if ownNode {
+		impact = Health
+	}
 	id, err := c.Proof.Identity(ctx)
 	switch {
 	case err == errNotPlex:
-		return Outcome{Status: Fail, Value: "not Plex", Expected: expected, Impact: Protection,
+		return Outcome{Status: Fail, Value: "not Plex", Expected: expected, Impact: impact,
 			Detail: joinDetail("port answered but the response is not a Plex identity", gate.taint)}
 	case err != nil:
 		return Outcome{Status: Fail, Value: "unreachable", Expected: expected, Detail: joinDetail(err.Error(), gate.taint)}
@@ -48,14 +61,21 @@ func (c PlexIdentity) Run(ctx context.Context) Outcome {
 
 	switch {
 	case c.Proof.MachineID == "":
-		return Outcome{Status: Pass, Value: value, Expected: expected, Detail: joinDetail(
-			fmt.Sprintf("Plex answered; set nas.plex_machine_id to %q to pin the server's identity", id.MachineIdentifier),
-			gate.taint)}
+		return Outcome{Status: Pass, Value: value, Expected: expected,
+			Fix: &Fix{Key: "nas.plex_machine_id", Value: id.MachineIdentifier, Why: "pins your Plex server, proving the path reaches home"},
+			Detail: joinDetail(
+				fmt.Sprintf("Plex answered; set nas.plex_machine_id to %q to pin the server's identity", id.MachineIdentifier),
+				gate.taint)}
 	case id.MachineIdentifier == c.Proof.MachineID:
 		return Outcome{Status: Pass, Value: value, Expected: expected,
 			Detail: joinDetail("Plex answered with the expected machine identifier", gate.taint)}
+	case ownNode:
+		return Outcome{Status: Warn, Value: value + ", machine " + id.MachineIdentifier, Expected: expected, Impact: Health,
+			Fix: &Fix{Key: "nas.plex_machine_id", Value: id.MachineIdentifier, Why: "the machine ID Plex reports now"},
+			Detail: joinDetail("Plex answered at your tailnet node with a new machine ID: Plex was reinstalled or reset. "+
+				"Until nas.plex_machine_id is updated in Settings, probes that need proof of home wait", gate.taint)}
 	default:
 		return Outcome{Status: Fail, Value: value + ", machine " + id.MachineIdentifier, Expected: expected, Impact: Protection,
-			Detail: joinDetail("a different Plex server answered at this address", gate.taint)}
+			Detail: joinDetail("a different Plex server answered at this subnet-routed address: the path may not reach home", gate.taint)}
 	}
 }

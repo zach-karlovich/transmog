@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
@@ -85,6 +86,18 @@ func TestPlexIdentity(t *testing.T) {
 				t.Fatalf("got %s %q", got.Status, got.Detail)
 			}
 		})
+	}
+}
+
+// At a tailnet node's own address a new machine ID is a Plex reset: health,
+// with the new ID offered in Settings.
+func TestPlexIdentityResetOnOwnNode(t *testing.T) {
+	isOwnNode = func(netip.Addr) bool { return true }
+	defer func() { isOwnNode = config.IsTailnet }()
+	got := plexServer(t, plexBody, "zzz999").Run(context.Background())
+	if got.Status != Warn || got.Impact != Health || got.Fix == nil || got.Fix.Key != "nas.plex_machine_id" ||
+		!strings.Contains(got.Detail, "reinstalled or reset") {
+		t.Fatalf("got %+v", got)
 	}
 }
 

@@ -51,6 +51,25 @@ func TestJudgeEgressV4(t *testing.T) {
 	}
 }
 
+// A home IP that changed is told apart from traffic not going home by the
+// address Tailscale reaches the exit node at.
+func TestHomeChanged(t *testing.T) {
+	fail := judgeEgressV4(agreedB, config.ProfileHome, ipA)
+	got := homeChanged(fail, agreedB, ipA, ipB)
+	if got.Status != Warn || got.Fix == nil || got.Fix.Key != "home_ip" || !strings.Contains(got.Detail, "home IP changed") {
+		t.Errorf("exit node at the egress IP: %+v", got)
+	}
+	for name, exitAt := range map[string]netip.Addr{"relayed": {}, "exit node elsewhere": ipA} {
+		if got := homeChanged(fail, agreedB, ipA, exitAt); got.Status != Fail || got.Fix != nil {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	pass := judgeEgressV4(agreedA, config.ProfileHome, ipA)
+	if got := homeChanged(pass, agreedA, ipA, ipB); got.Status != Pass {
+		t.Errorf("pass untouched: %+v", got)
+	}
+}
+
 // Without consensus the verdict must never be pass, whatever the profile.
 func TestJudgeEgressNeverPassesWithoutConsensus(t *testing.T) {
 	for _, p := range []config.Profile{config.ProfileHome, config.ProfileDirect, config.ProfileUnset} {

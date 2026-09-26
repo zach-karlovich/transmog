@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -98,12 +99,13 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Nudge:       platform.NudgeNeighbor,
 		},
 		checks.ClientTunnel{Net: network, NAS: cfg.NAS.Addr},
-		checks.EgressV4{Round: observers, Expect: expect, Home: cfg.HomeAddr},
+		checks.EgressV4{Round: observers, Expect: expect, Home: cfg.HomeAddr, ExitEndpoint: exitEndpoint(network)},
 		checks.EgressUDP{
-			Servers: checks.DefaultSTUNServers,
-			Timeout: observerTimeout,
-			Expect:  expect,
-			Home:    cfg.HomeAddr,
+			Servers:      checks.DefaultSTUNServers,
+			Timeout:      observerTimeout,
+			Expect:       expect,
+			Home:         cfg.HomeAddr,
+			ExitEndpoint: exitEndpoint(network),
 		},
 		checks.EgressV6{
 			Client:     checks.NewHTTPClient("tcp6", observerTimeout),
@@ -118,11 +120,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Router:         cfg.RouterAddr,
 			ReadResolvConf: func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") },
 		},
-		checks.ResolverIdentity{
-			Resolver:    system,
-			AllowNets:   cfg.ResolverNet,
-			PTRSuffixes: cfg.DNS.ResolverPTRSuffixes,
-		},
+		resolverIdentity(cfg, network, system),
 		checks.Sinkhole{
 			Resolvers:     dnsResolvers,
 			AdDomains:     cfg.DNS.AdDomains,
@@ -139,7 +137,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			UpstreamSuffix: "example.com",
 			Delay:          dnsLoadDelay,
 		},
-		checks.AdGuardConfig{ReadConfig: func() (io.ReadCloser, error) { return os.Open("/etc/AdGuardHome/config.yaml") }},
+		checks.AdGuardConfig{ReadConfig: func() (io.ReadCloser, error) { return os.Open(adguardConfig) }},
 		checks.PlexDirect{Resolvers: dnsResolvers, NAS: cfg.NAS.Addr},
 		checks.NASPing{Net: network, Proof: proof, NAS: cfg.NAS.Addr, PlexPort: cfg.NAS.PlexPort, Ping: platform.Ping},
 		checks.PlexIdentity{Net: network, Proof: proof},
@@ -259,6 +257,80 @@ func withoutServices(cfg *config.Config, targets []netip.AddrPort) []netip.AddrP
 // the exit node, so a device added to the tailnet later is covered without
 // a config change. A timeout means the ACL dropped it; a refusal means the
 // ACL let the packet through.
+// adguardConfig is where AdGuard Home keeps its settings on GL firmware.
+const adguardConfig = "/etc/AdGuardHome/config.yaml"
+
+// uplinkResolvConf lists the DNS servers the uplink's DHCP handed out.
+const uplinkResolvConf = "/tmp/resolv.conf.d/resolv.conf.auto"
+
+// resolverIdentity wires dns-resolver; on the router it also knows
+// AdGuard's upstreams and can ask the uplink's own resolver.
+func resolverIdentity(cfg *config.Config, network checks.Network, system checks.Resolver) checks.ResolverIdentity {
+	c := checks.ResolverIdentity{Resolver: system, AllowNets: cfg.ResolverNet, PTRSuffixes: cfg.DNS.ResolverPTRSuffixes}
+	if !network.OnRouter {
+		return c
+	}
+	c.Upstreams = func() []string {
+		f, err := os.Open(adguardConfig)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		return checks.AdGuardUpstreams(f)
+	}
+	c.Local = uplinkWhoami
+	return c
+}
+
+// uplinkWhoami asks the uplink's DHCP-assigned DNS server (the hotel's)
+// which resolver it uses: one query, sent out of the WAN with Tailscale's
+// bypass mark, as the captive portal probe is.
+func uplinkWhoami(ctx context.Context) (netip.Addr, error) {
+	f, err := os.Open(uplinkResolvConf)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	servers, err := checks.ParseNameservers(f)
+	f.Close()
+	if err != nil || len(servers) == 0 {
+		return netip.Addr{}, fmt.Errorf("no DNS server from the uplink's DHCP")
+	}
+	server, err := netip.ParseAddr(servers[0])
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	r := checks.NewDirectResolverControl(netip.AddrPortFrom(server, 53), platform.MarkControl(platform.TailscaleBypassMark))
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	addrs, err := r.LookupHost(ctx, checks.WhoamiName)
+	if err != nil || len(addrs) == 0 {
+		return netip.Addr{}, fmt.Errorf("%s did not answer: %v", server, err)
+	}
+	return netip.ParseAddr(addrs[0])
+}
+
+// exitEndpoint reads, on the router, the public address Tailscale reaches
+// the current exit node at (see checks.EgressV4.ExitEndpoint).
+func exitEndpoint(network checks.Network) func(context.Context) netip.Addr {
+	if !network.OnRouter {
+		return nil
+	}
+	return func(ctx context.Context) netip.Addr {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		peers, err := platform.ReadTailscalePeers(ctx, platform.TailscaleSocket)
+		if err != nil {
+			return netip.Addr{}
+		}
+		for _, p := range peers {
+			if p.ExitNode && p.Online && p.CurAddr.IsValid() {
+				return p.CurAddr.Addr().Unmap()
+			}
+		}
+		return netip.Addr{}
+	}
+}
+
 func peerTargets(cfg *config.Config, network checks.Network) []netip.AddrPort {
 	if !network.OnRouter {
 		return nil

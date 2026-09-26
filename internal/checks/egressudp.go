@@ -45,6 +45,8 @@ type EgressUDP struct {
 	Timeout time.Duration
 	Expect  ExpectedProfile
 	Home    netip.Addr
+	// ExitEndpoint: as EgressV4.ExitEndpoint.
+	ExitEndpoint func(context.Context) netip.Addr
 }
 
 func (EgressUDP) Info() Info {
@@ -73,7 +75,8 @@ func (c EgressUDP) Run(ctx context.Context) Outcome {
 		}()
 	}
 	wg.Wait()
-	out := judgeEgressV4(agree(obs), c.Expect.Profile, c.Home)
+	cons := agree(obs)
+	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint))
 	if out.Status == Pass {
 		out.Detail = "UDP exits through home too"
 	}

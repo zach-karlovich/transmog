@@ -706,6 +706,14 @@
     add("Found", splitDetail(r.detail));
     if (r.expected && r.status !== "pass") add("Expected", [r.expected], "expected");
     if (ABOUT[r.id]) add("About", [ABOUT[r.id]], "about");
+    if (r.fix && r.status !== "pass") {
+      const a = el("a", null, "Update " + r.fix.key + " in Settings");
+      a.href = "#settings";
+      a.addEventListener("click", () => { settingsFocus = r.fix.key; });
+      const dd = el("dd");
+      dd.appendChild(a);
+      d.append(el("dt", null, "Fix"), dd);
+    }
     return d;
   }
 
@@ -1208,6 +1216,8 @@
   // ---- views: status, or Settings (its script loads on first visit) ------------
 
   let settingsLoading = null;
+  let settingsFocus = ""; // a setting to scroll to when Settings opens
+  const takeFocus = () => { const f = settingsFocus; settingsFocus = ""; return f; };
   function route() {
     const settings = location.hash === "#settings";
     $("status-view").hidden = settings;
@@ -1216,7 +1226,7 @@
     $("nav-settings").classList.toggle("here", settings);
     if (settings) {
       document.title = "transmog · Settings";
-      if (window.transmogSettings) window.transmogSettings.mount($("settings-view"));
+      if (window.transmogSettings) window.transmogSettings.mount($("settings-view"), takeFocus());
       else if (!settingsLoading && boot.assets && boot.assets.settings) {
         settingsLoading = new Promise((resolve, reject) => {
           const sc = document.createElement("script");
@@ -1224,7 +1234,7 @@
           sc.onload = resolve;
           sc.onerror = reject;
           document.head.appendChild(sc);
-        }).then(() => window.transmogSettings.mount($("settings-view")))
+        }).then(() => window.transmogSettings.mount($("settings-view"), takeFocus()))
           .catch(() => { $("settings-view").textContent = "Could not load Settings."; settingsLoading = null; });
       }
     } else {

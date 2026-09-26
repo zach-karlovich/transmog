@@ -64,6 +64,9 @@ func (c DNSPath) Run(context.Context) Outcome {
 		Detail: "the configured DNS server is the router; apps can still bypass it (iCloud Private Relay, browser DNS-over-HTTPS), so dns-sinkhole compares real answers"}
 }
 
+// ParseNameservers returns the nameserver entries of a resolv.conf.
+func ParseNameservers(r io.Reader) ([]string, error) { return parseNameservers(r) }
+
 // parseNameservers returns the "nameserver" entries of a resolv.conf,
 // without any IPv6 zone suffix.
 func parseNameservers(r io.Reader) ([]string, error) {

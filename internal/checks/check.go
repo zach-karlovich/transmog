@@ -91,6 +91,37 @@ type Outcome struct {
 	Metrics map[string]float64
 	// Impact overrides Info.Impact for this outcome when set.
 	Impact Impact
+	// Fix, when set, is the setting and value that resolve the problem;
+	// Settings offers it to the admin (see Suggestions).
+	Fix *Fix
+}
+
+// Fix is one config setting a result can be resolved with.
+type Fix struct {
+	Key   string `json:"key"`             // config path, e.g. "home_ip"
+	Value string `json:"value,omitempty"` // the detected value; masked on the page like any address
+	Why   string `json:"why"`             // one line for Settings
+}
+
+// Suggestion is a Fix and the check that found it.
+type Suggestion struct {
+	Fix
+	From string `json:"from"`
+}
+
+// Suggestions lists the fixes a report found, one per setting, in report
+// order. Taken from the report before public addresses are masked.
+func Suggestions(r Report) []Suggestion {
+	var out []Suggestion
+	seen := map[string]bool{}
+	for _, res := range r.Results {
+		if res.Fix == nil || res.Fix.Value == "" || seen[res.Fix.Key] {
+			continue
+		}
+		seen[res.Fix.Key] = true
+		out = append(out, Suggestion{Fix: *res.Fix, From: res.ID})
+	}
+	return out
 }
 
 // Check is implemented by every check.
@@ -118,6 +149,7 @@ type Result struct {
 	// Impact is "health" for problems that do not make the network
 	// insecure, "protection" (or omitted) otherwise.
 	Impact Impact `json:"impact,omitempty"`
+	Fix    *Fix   `json:"fix,omitempty"`
 }
 
 // IsHealth reports whether the result's problem is about health, not

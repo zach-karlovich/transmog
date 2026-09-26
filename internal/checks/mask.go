@@ -44,6 +44,11 @@ func MaskResult(r *Result) {
 	r.Value = MaskPublicIPs(r.Value)
 	r.Detail = MaskPublicIPs(r.Detail)
 	r.Expected = MaskPublicIPs(r.Expected)
+	if r.Fix != nil {
+		f := *r.Fix
+		f.Value = MaskPublicIPs(f.Value)
+		r.Fix = &f
+	}
 }
 
 // MaskUplink hides the Wi-Fi network name, which says where the router has

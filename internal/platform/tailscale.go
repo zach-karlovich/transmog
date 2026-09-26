@@ -32,6 +32,9 @@ type TailscaleStatus struct {
 	// PrimaryRoutes are subnets this node advertises that are approved and
 	// currently served by it: peers route to them through this node.
 	PrimaryRoutes []netip.Prefix
+	// KeyExpiry is when this node's key expires; zero when it never does
+	// (tagged nodes, or expiry disabled in the admin console).
+	KeyExpiry time.Time
 }
 
 // Running reports whether tailscaled is connected to the tailnet.
@@ -133,6 +136,7 @@ func ParseTailscaleStatus(r io.Reader) (TailscaleStatus, error) {
 			HostName      string
 			TailscaleIPs  []string
 			PrimaryRoutes []string
+			KeyExpiry     *time.Time
 		}
 		ExitNodeStatus *struct {
 			Online       bool
@@ -148,6 +152,9 @@ func ParseTailscaleStatus(r io.Reader) (TailscaleStatus, error) {
 		s.HostName = doc.Self.HostName
 		s.Addrs = parseAddrs(doc.Self.TailscaleIPs)
 		s.PrimaryRoutes = parsePrefixes(doc.Self.PrimaryRoutes)
+		if doc.Self.KeyExpiry != nil {
+			s.KeyExpiry = *doc.Self.KeyExpiry
+		}
 	}
 	if doc.ExitNodeStatus != nil {
 		s.ExitNode = parseAddrs(doc.ExitNodeStatus.TailscaleIPs)
@@ -186,6 +193,11 @@ type TailscalePeer struct {
 	Addrs          []netip.Addr
 	Online         bool
 	ExitNodeOption bool // offers itself as an exit node
+	ExitNode       bool // this node's current exit node
+	// CurAddr is the peer's public endpoint on a direct path; invalid when
+	// traffic to it is relayed (DERP). For the exit node it is where
+	// tunneled traffic leaves for the internet.
+	CurAddr netip.AddrPort
 }
 
 // ReadTailscalePeers lists the other nodes in the tailnet.
@@ -207,6 +219,8 @@ func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {
 			TailscaleIPs   []string
 			Online         bool
 			ExitNodeOption bool
+			ExitNode       bool
+			CurAddr        string
 		}
 	}
 	if err := json.NewDecoder(r).Decode(&doc); err != nil {
@@ -214,7 +228,9 @@ func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {
 	}
 	var out []TailscalePeer
 	for _, p := range doc.Peer {
-		out = append(out, TailscalePeer{HostName: p.HostName, Addrs: parseAddrs(p.TailscaleIPs), Online: p.Online, ExitNodeOption: p.ExitNodeOption})
+		cur, _ := netip.ParseAddrPort(p.CurAddr)
+		out = append(out, TailscalePeer{HostName: p.HostName, Addrs: parseAddrs(p.TailscaleIPs), Online: p.Online,
+			ExitNodeOption: p.ExitNodeOption, ExitNode: p.ExitNode, CurAddr: cur})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].HostName < out[j].HostName })
 	return out, nil

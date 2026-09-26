@@ -519,6 +519,8 @@ svg.strip { display: block; overflow: visible; }
 .hint.error, .hint.fail { color: var(--fail); }
 .hint.warn { color: var(--warn); }
 .hint.pass { color: var(--muted); }
+.hint.suggest { color: var(--warn); }
+.hint.suggest .link { margin-left: 0.2rem; }
 .tag { color: var(--faint); font-size: 0.72rem; font-variant: small-caps; letter-spacing: 0.08em; white-space: nowrap; }
 .unit { color: var(--muted); font-size: 0.82rem; }
 .set-in .none { color: var(--faint); font-style: italic; }

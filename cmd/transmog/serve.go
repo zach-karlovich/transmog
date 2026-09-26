@@ -116,6 +116,8 @@ func serveMain(args []string, stderr io.Writer) int {
 		intent = serve.NewIntentBox(hub)
 	}
 
+	suggestions := &serve.Suggestions{} // from each run, before masking
+
 	// The running config: Settings can replace it between runs.
 	var live atomic.Pointer[config.Config]
 	live.Store(cfg)
@@ -136,6 +138,7 @@ func serveMain(args []string, stderr io.Writer) int {
 			done = func(r checks.Result) { checks.MaskResult(&r); h.CheckDone(r) }
 		}
 		report := p.run(ctx, expect, speed, runHooks{started: h.Started, checkDone: done, speed: h.Speed})
+		suggestions.Set(checks.Suggestions(report))
 		if cfg.Page.MaskIPs {
 			for i := range report.Results {
 				checks.MaskResult(&report.Results[i])
@@ -180,8 +183,9 @@ func serveMain(args []string, stderr io.Writer) int {
 				return testServices(ctx, draft, scope)
 			},
 		},
-		Auth:   adminAuth(scope, journal),
-		Intent: intent,
+		Auth:        adminAuth(scope, journal),
+		Intent:      intent,
+		Suggestions: suggestions,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)

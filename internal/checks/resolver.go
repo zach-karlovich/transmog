@@ -6,8 +6,15 @@ package checks
 // authoritative servers. With the Beryl set up correctly that is Quad9 (via
 // AdGuard over DoT), not the hotel's resolver.
 //
-// A pass proves: that resolver IP is in dns.resolver_cidrs or its reverse
-// name ends in one of dns.resolver_ptr_suffixes.
+// A pass proves: that resolver IP is in dns.resolver_cidrs, its reverse
+// name ends in one of dns.resolver_ptr_suffixes, or (on the router) it
+// belongs to a known operator that AdGuard is configured to use.
+//
+// A fail needs evidence that the local network answers: a private address,
+// or (on the router) the same resolver, or its /24, that answers when the
+// uplink's own DNS server is asked the same question. Anything else is an
+// unrecognized resolver: a warning, with the range offered in Settings,
+// because operators add egress ranges and AdGuard's upstreams change.
 //
 // A pass does NOT prove: that the Beryl reaches Quad9 over encrypted DoT.
 // If AdGuard falls back to plain DNS to 9.9.9.9, whoami still says Quad9
@@ -19,15 +26,109 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+
+	"github.com/zach-karlovich/transmog/internal/config"
 )
 
 const whoamiName = "whoami.akamai.net"
+
+// WhoamiName is the name whose answer is the resolver that asked for it.
+const WhoamiName = whoamiName
 
 // ResolverIdentity identifies the upstream recursive resolver.
 type ResolverIdentity struct {
 	Resolver    Resolver // the system resolver
 	AllowNets   []netip.Prefix
 	PTRSuffixes []string
+	// Upstreams returns AdGuard's configured upstreams (router scope),
+	// to recognize their operators. Nil elsewhere.
+	Upstreams func() []string
+	// Local asks the uplink's own DNS server (the hotel's) who resolves
+	// for it, through the local network (router scope). Nil elsewhere.
+	Local func(context.Context) (netip.Addr, error)
+}
+
+// resolverFix offers the /24 of an unrecognized resolver for
+// dns.resolver_cidrs.
+func resolverFix(ip netip.Addr) *Fix {
+	bits := 24
+	if ip.Is6() {
+		bits = 48
+	}
+	p, _ := ip.Prefix(bits)
+	return &Fix{Key: "dns.resolver_cidrs", Value: p.String(), Why: "the range of the resolver answering now"}
+}
+
+// knownOperators recognizes the resolvers of well-known DNS operators, by
+// the host of an upstream AdGuard uses. Quad9's resolvers have reverse
+// names; Cloudflare's do not, so its published ranges are used.
+var knownOperators = []struct {
+	name     string
+	upstream string // host suffix in AdGuard's upstream
+	ptr      []string
+	nets     []netip.Prefix
+}{
+	{name: "Quad9", upstream: "quad9.net", ptr: []string{"quad9.net", "pch.net", "woodynet.net"}},
+	{name: "Cloudflare", upstream: "cloudflare-dns.com", nets: prefixes(
+		"173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+		"108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+		"162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22")},
+}
+
+func prefixes(ss ...string) []netip.Prefix {
+	out := make([]netip.Prefix, len(ss))
+	for i, s := range ss {
+		out[i] = netip.MustParsePrefix(s)
+	}
+	return out
+}
+
+// operatorOf names the known operator, among AdGuard's upstreams, that ip
+// (with reverse names) belongs to, or "".
+func operatorOf(upstreams []string, ip netip.Addr, names []string) string {
+	for _, op := range knownOperators {
+		used := false
+		for _, u := range upstreams {
+			if strings.Contains(strings.ToLower(u), op.upstream) {
+				used = true
+			}
+		}
+		if !used {
+			continue
+		}
+		for _, p := range op.nets {
+			if p.Contains(ip) {
+				return op.name
+			}
+		}
+		if ptrMatch(names, op.ptr) != "" {
+			return op.name
+		}
+	}
+	return ""
+}
+
+// ptrMatch returns the suffix one of the reverse names ends in, or "".
+func ptrMatch(names, suffixes []string) string {
+	for _, name := range names {
+		host := strings.ToLower(strings.TrimSuffix(name, "."))
+		for _, suffix := range suffixes {
+			suffix = strings.ToLower(strings.TrimPrefix(suffix, "."))
+			if host == suffix || strings.HasSuffix(host, "."+suffix) {
+				return suffix
+			}
+		}
+	}
+	return ""
+}
+
+// sameSlash24 reports whether two IPv4 addresses share a /24.
+func sameSlash24(a, b netip.Addr) bool {
+	if !a.Is4() || !b.Is4() {
+		return a == b
+	}
+	p, _ := a.Prefix(24)
+	return p.Contains(b)
 }
 
 func (ResolverIdentity) Info() Info {
@@ -60,9 +161,32 @@ func (c ResolverIdentity) Run(ctx context.Context) Outcome {
 		return Outcome{Status: Pass, Value: value, Expected: expected,
 			Detail: "upstream resolver matches " + match + "; " + limit}
 	}
-	return Outcome{Status: Fail, Value: value, Expected: expected,
-		Detail: "upstream resolver is not an expected one: DNS may be answered by the local network's resolver. " +
-			"If this resolver is legitimate, add its range to dns.resolver_cidrs"}
+	if c.Upstreams != nil {
+		if op := operatorOf(c.Upstreams(), ip, names); op != "" {
+			return Outcome{Status: Pass, Value: value, Expected: expected,
+				Detail: "upstream resolver belongs to " + op + ", one of AdGuard's upstreams; " + limit}
+		}
+	}
+	if !config.IsPublic(ip) {
+		return Outcome{Status: Fail, Value: value, Expected: expected,
+			Detail: "the resolver has a private address: DNS is answered on the local network, not by your upstream"}
+	}
+	var local string
+	if c.Local != nil {
+		switch hotel, err := c.Local(ctx); {
+		case err != nil:
+			local = "the local network's own resolver could not be asked (" + err.Error() + ")"
+		case sameSlash24(hotel, ip):
+			return Outcome{Status: Fail, Value: value, Expected: expected,
+				Detail: fmt.Sprintf("the local network's resolver answers (%s, the one its DHCP hands out, resolves from the same range): "+
+					"DNS is not going to your upstream", hotel)}
+		default:
+			local = fmt.Sprintf("not the local network's resolver (that one resolves from %s)", hotel)
+		}
+	}
+	return Outcome{Status: Warn, Value: value, Expected: expected, Fix: resolverFix(ip),
+		Detail: joinDetail("unrecognized resolver: not in dns.resolver_cidrs and not a known operator AdGuard uses", local,
+			"if it is your upstream, add its range in Settings")}
 }
 
 // match returns what the resolver matched ("198.51.100.0/24", "*.quad9.net")
@@ -73,14 +197,8 @@ func (c ResolverIdentity) match(ip netip.Addr, names []string) string {
 			return p.String()
 		}
 	}
-	for _, name := range names {
-		host := strings.ToLower(strings.TrimSuffix(name, "."))
-		for _, suffix := range c.PTRSuffixes {
-			suffix = strings.ToLower(strings.TrimPrefix(suffix, "."))
-			if host == suffix || strings.HasSuffix(host, "."+suffix) {
-				return "*." + suffix
-			}
-		}
+	if s := ptrMatch(names, c.PTRSuffixes); s != "" {
+		return "*." + s
 	}
 	return ""
 }

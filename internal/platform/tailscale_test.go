@@ -47,11 +47,25 @@ func TestParseTailscaleStatus(t *testing.T) {
 }
 
 func TestParseTailscalePeers(t *testing.T) {
-	doc := `{"Peer":{"k1":{"HostName":"homepi","TailscaleIPs":["100.64.0.20"],"Online":true},
-	"k2":{"HostName":"air","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false}}}`
+	doc := `{"Peer":{"k1":{"HostName":"homepi","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641"},
+	"k2":{"HostName":"air","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false,"CurAddr":""}}}`
 	ps, err := ParseTailscalePeers(strings.NewReader(doc))
 	if err != nil || len(ps) != 2 || ps[0].HostName != "air" || ps[0].Online || len(ps[0].Addrs) != 2 || !ps[1].Online {
 		t.Fatalf("got %+v %v", ps, err)
+	}
+	if !ps[1].ExitNode || ps[1].CurAddr != netip.MustParseAddrPort("203.0.113.7:41641") || ps[0].CurAddr.IsValid() {
+		t.Errorf("exit node endpoint: %+v", ps)
+	}
+}
+
+func TestParseTailscaleStatusKeyExpiry(t *testing.T) {
+	s, err := ParseTailscaleStatus(strings.NewReader(`{"BackendState":"Running","Self":{"KeyExpiry":"2026-12-01T00:00:00Z"}}`))
+	if err != nil || s.KeyExpiry.Year() != 2026 || s.KeyExpiry.Month() != 12 {
+		t.Fatalf("got %+v %v", s, err)
+	}
+	s, _ = ParseTailscaleStatus(strings.NewReader(`{"BackendState":"Running","Self":{}}`))
+	if !s.KeyExpiry.IsZero() {
+		t.Errorf("tagged node: %v", s.KeyExpiry)
 	}
 }
 

@@ -362,6 +362,8 @@
     tests: null,      // results of the last Test, by check id
     signingIn: false,
     confirmKill: false,
+    suggest: {},      // detected values by config key, for the admin (see /api/config/suggestions)
+    focus: "",        // a field to scroll to, when opened from a check's "Update in Settings"
   };
   let rootEl = null;
 
@@ -386,8 +388,50 @@
       S.view = r.data;
       S.draft = clone(r.data.config);
       if (!S.draft.services) S.draft.services = [];
+      await loadSuggestions();
     }
     render();
+  }
+
+  // Values the latest run detected for out-of-date settings (a changed home
+  // IP, a new resolver range, a new Plex ID). Admin only: they are unmasked.
+  async function loadSuggestions() {
+    S.suggest = {};
+    if (!editing()) return;
+    const r = await api("GET", "/api/config/suggestions");
+    if (r.ok) for (const s of r.data.suggestions || []) S.suggest[s.key] = s;
+  }
+
+  // Keys the latest run has a fix for, from the status page (values may be
+  // masked there), so a signed-out visitor sees that one is waiting.
+  function pendingFixes() {
+    const latest = root.transmogLatest;
+    const out = {};
+    if (latest) for (const r of latest.results) if (r.fix) out[r.fix.key] = r.id;
+    return out;
+  }
+
+  // suggestion renders the detected value under a field: "Use" puts it in
+  // the draft (appended, for a list); Save validates and applies it as ever.
+  function suggestion(fd, value) {
+    const s = S.suggest[fd.key];
+    if (editing() && s) {
+      const list = Array.isArray(value);
+      if (list ? value.includes(s.value) : value === s.value) return null;
+      const p = el("p", "hint suggest");
+      p.append(document.createTextNode("Detected " + (list ? "range " : "") + s.value + ": " + s.why + " (" + s.from + "). "));
+      const use = el("button", "link", list ? "Add it" : "Use it");
+      use.type = "button";
+      use.addEventListener("click", () => {
+        set(S.draft, fd.key, list ? value.concat([s.value]) : s.value);
+        render();
+      });
+      p.appendChild(use);
+      return p;
+    }
+    const from = pendingFixes()[fd.key];
+    if (!editing() && from) return el("p", "hint suggest", "The latest run (" + from + ") detected a newer value. Sign in to use it.");
+    return null;
   }
 
   const editing = () => S.view && S.view.edit.signed_in;
@@ -567,7 +611,20 @@
     const hint = el("p", "hint" + (errs.length ? " error" : ""), errs.length ? errs.join("; ") : fd.hint || "");
     row.appendChild(hint);
     if (errs.length) row.classList.add("bad");
+    const sug = suggestion(fd, value);
+    if (sug) {
+      row.appendChild(sug);
+      row.classList.add("suggested");
+    }
     if (fd.confirmOn && S.confirmKill) row.appendChild(killConfirm(fd));
+    if (S.focus === fd.key) {
+      S.focus = "";
+      requestAnimationFrame(() => {
+        row.scrollIntoView({ block: "center" });
+        row.classList.add("flash");
+        setTimeout(() => row.classList.remove("flash"), 1600);
+      });
+    }
     return row;
   }
 
@@ -1004,9 +1061,12 @@
   }
 
   const settingsApi = {
-    mount(container) {
+    // focus names a field to scroll to (from a check's "Update in Settings").
+    mount(container, focus) {
       rootEl = container;
-      if (!S.view) load(); else render();
+      S.focus = focus || "";
+      if (!S.view) load();
+      else loadSuggestions().then(render);
     },
   };
 

@@ -35,6 +35,8 @@ type Site struct {
 	Auth     *Auth // admin sign-in for Settings; nil disables editing
 	// Intent is the router's live exit node setting and switch; nil off the router.
 	Intent *IntentBox
+	// Suggestions are settings the latest run found out of date; nil: none.
+	Suggestions *Suggestions
 }
 
 // SpeedMarks are the lines the speed bars are drawn against.
@@ -103,6 +105,7 @@ func NewHandler(web fs.FS, runner *Runner, store *Store, hub *Hub, site Site) (*
 	h.mux.HandleFunc("POST /api/config", h.requireAdmin(h.saveConfig))
 	h.mux.HandleFunc("POST /api/config/test", h.requireAdmin(h.testConfig))
 	h.mux.HandleFunc("POST /api/config/revert", h.requireAdmin(h.revertConfig))
+	h.mux.HandleFunc("GET /api/config/suggestions", h.requireAdmin(h.serveSuggestions))
 	h.mux.HandleFunc("POST /api/auth/challenge", h.serveChallenge)
 	h.mux.HandleFunc("POST /api/auth/login", h.serveLogin)
 	h.mux.HandleFunc("POST /api/auth/logout", h.serveLogout)
