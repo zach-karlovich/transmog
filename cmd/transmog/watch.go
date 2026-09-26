@@ -143,8 +143,9 @@ func sampleLinks(ctx context.Context, mask func() bool) linkState {
 }
 
 // watchLinks records tunnel and uplink changes. onTunnel runs after a
-// tunnel change is recorded (to schedule a run).
-func watchLinks(ctx context.Context, j *serve.Journal, mask func() bool, onTunnel func()) {
+// tunnel change is recorded (to schedule a run); up is whether the tunnel
+// is now up.
+func watchLinks(ctx context.Context, j *serve.Journal, mask func() bool, onTunnel func(up bool)) {
 	cur := sampleLinks(ctx, mask)
 	// A router boot is always worth a line (it may follow an outage). A
 	// plain service restart (a deploy) is only if the state changed.
@@ -179,7 +180,7 @@ func watchLinks(ctx context.Context, j *serve.Journal, mask func() bool, onTunne
 		if s.tunnel != cur.tunnel {
 			j.Add("tunnel", "tunnel "+s.tunnel)
 			if onTunnel != nil {
-				onTunnel()
+				onTunnel(strings.HasPrefix(s.tunnel, "up"))
 			}
 		}
 		cur, pending = s, linkState{}

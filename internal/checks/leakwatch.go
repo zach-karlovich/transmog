@@ -8,7 +8,7 @@ package checks
 // link until it is back. serve samples the connection table every few
 // seconds between runs (a read of /proc, nothing sent) and keeps what it
 // saw; this check reports it. Flows are classified exactly as lan-leak
-// does, including flows carried over from direct mode.
+// does, including flows carried over from direct mode or an outage.
 //
 // A pass proves: the watcher sampled since the last run, saw WAN-side flows
 // (positive control, as lan-leak), and no LAN flow masqueraded to the WAN
@@ -51,7 +51,7 @@ type LeakSample struct {
 	Flows   []platform.Flow
 	LANs    []LANSide
 	WAN     []platform.LocalAddr
-	Carried func(key string) bool // flows carried over from direct mode
+	Carried func(key string) bool // flows carried over from direct mode or an outage
 	Direct  bool                  // the profile is direct: do not judge
 	At      time.Time
 }

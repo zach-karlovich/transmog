@@ -88,7 +88,7 @@ func TestLanLeakCarriedOverFromDirect(t *testing.T) {
 		return LanLeak{Expect: ExpectedProfile{Profile: config.ProfileHome}, Net: leakNetwork(), Carried: carried,
 			ReadConntrack: func() ([]platform.Flow, error) { s := snaps[0]; snaps = snaps[1:]; return s, nil }}.Run(context.Background())
 	}
-	if o := run([]platform.Flow{tsFlow, call}, []platform.Flow{tsFlow, moved}); o.Status != Warn || o.Value != "1 carried over from direct mode" {
+	if o := run([]platform.Flow{tsFlow, call}, []platform.Flow{tsFlow, moved}); o.Status != Warn || o.Value != "1 carried over" {
 		t.Fatalf("carried: %+v", o)
 	}
 	fresh := flow(lanHost, farHost, 443, wanIP, 5)

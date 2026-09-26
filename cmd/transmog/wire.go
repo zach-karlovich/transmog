@@ -327,16 +327,27 @@ const switchSettle = 20 * time.Second
 // while the exit node was being applied. Read-only: the connection table is
 // not changed. cfg returns the running config.
 func recordCarriedFlows(cfg func() *config.Config, scope checks.Scope) {
-	read := func() []string {
-		flows, err := platform.ReadConntrack()
-		if err != nil {
-			return nil
-		}
-		n := snapshotNetwork(cfg(), scope)
-		return checks.ClassifyFlows(nil, flows, checks.LANInterfaces(n), checks.WANAddrs(n)).LeakKeys
+	carriedFlows.Replace(masqueradedLAN(cfg(), scope))
+	time.AfterFunc(switchSettle, func() { carriedFlows.Add(masqueradedLAN(cfg(), scope)) })
+}
+
+// recordOutageFlows, when the tunnel is back after an outage, adds the LAN
+// flows opened during it: they keep their WAN masquerade in conntrack while
+// they live. leak-watch reported them as they left; from now on they are
+// carried over, so one outage is not reported again each time one of them
+// sends a packet. New flows take the tunnel and are judged as usual.
+func recordOutageFlows(cfg func() *config.Config, scope checks.Scope) {
+	carriedFlows.Add(masqueradedLAN(cfg(), scope))
+}
+
+// masqueradedLAN lists the keys of LAN flows masqueraded to the WAN now.
+func masqueradedLAN(cfg *config.Config, scope checks.Scope) []string {
+	flows, err := platform.ReadConntrack()
+	if err != nil {
+		return nil
 	}
-	carriedFlows.Replace(read())
-	time.AfterFunc(switchSettle, func() { carriedFlows.Add(read()) })
+	n := snapshotNetwork(cfg, scope)
+	return checks.ClassifyFlows(nil, flows, checks.LANInterfaces(n), checks.WANAddrs(n)).LeakKeys
 }
 
 // adguardConfig is where AdGuard Home keeps its settings on GL firmware.

@@ -155,9 +155,9 @@ func (c LanLeak) Run(ctx context.Context) Outcome {
 		return Outcome{Status: Warn, Value: "inconclusive", Expected: expected,
 			Detail: strings.Join(append([]string{"no flow from the WAN address in the table, so it is not proven that WAN flows are visible"}, notes...), "; ")}
 	case fr.Carried > 0:
-		return Outcome{Status: Warn, Value: fmt.Sprintf("%d carried over from direct mode", fr.Carried), Expected: expected,
+		return Outcome{Status: Warn, Value: fmt.Sprintf("%d carried over", fr.Carried), Expected: expected,
 			Detail: strings.Join(append([]string{fmt.Sprintf(
-				"%d connections opened in direct mode are still active and keep their WAN address in the connection table; "+
+				"%d connections opened in direct mode or while the tunnel was down are still active and keep their WAN address in the connection table; "+
 					"new connections go through the tunnel, and these end on their own (or restart the app to reconnect through home)", fr.Carried)}, notes...), "; ")}
 	case active == 0:
 		return skipped("no active LAN flow in the " + window + "; nothing to judge")

@@ -242,7 +242,10 @@ func serveMain(args []string, stderr io.Writer) int {
 			// Let Tailscale settle before checking the new state.
 			time.AfterFunc(15*time.Second, func() { _ = runner.Trigger("exit node change", false) })
 		})
-		go watchLinks(ctx, journal, func() bool { return live.Load().Page.MaskIPs }, func() {
+		go watchLinks(ctx, journal, func() bool { return live.Load().Page.MaskIPs }, func(up bool) {
+			if up {
+				recordOutageFlows(live.Load, scope)
+			}
 			time.AfterFunc(5*time.Second, func() { _ = runner.Trigger("tunnel change", false) })
 		})
 	}
