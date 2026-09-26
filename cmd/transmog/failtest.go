@@ -183,6 +183,9 @@ func failtestMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	for _, l := range routes.Leaks {
 		fmt.Fprintln(stdout, "  routing:", l)
 	}
+	for _, l := range routes.Unmodeled {
+		fmt.Fprintln(stdout, "  routing (a mark LAN traffic is not known to carry):", l)
+	}
 	if !back {
 		fmt.Fprintln(stdout, "WARNING: Tailscale's routes are not back yet; check the status page")
 	}

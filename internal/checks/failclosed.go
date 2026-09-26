@@ -39,6 +39,12 @@ import (
 // policy rules (6000).
 const KillSwitchPriority = 5299
 
+// glLANMark is the mark GL firmware puts on LAN traffic (0x8000/0xf000,
+// fw 4.8.1). LAN packets carry it or no mark; any other mark a rule selects
+// on is modeled, but whether LAN packets ever carry it cannot be seen from
+// the routing rules alone.
+const glLANMark = 0x8000
+
 // tailscaleTable is the routing table tailscaled installs its routes in.
 const tailscaleTable = 52
 
@@ -64,8 +70,18 @@ func (FailClosed) Info() Info {
 	return Info{ID: "fail-closed", Category: "egress", Scope: ScopeRouter}
 }
 
-func (c FailClosed) Run(context.Context) Outcome {
+func (c FailClosed) Run(context.Context) (out Outcome) {
 	const expected = "LAN in the tunnel now, dropped if it goes down"
+	var unmodeled []string
+	defer func() {
+		// A path out of the WAN seen only under a mark LAN traffic is not
+		// known to carry is worth a look, not a failure.
+		if out.Status == Pass && len(unmodeled) > 0 {
+			out.Status, out.Value = Warn, out.Value+", unmodeled mark"
+			out.Detail = joinDetail(out.Detail, "under marks LAN traffic is not known to carry: "+strings.Join(unmodeled, ", ")+
+				"; transmog cannot see whether any LAN packet is marked so (a GL VPN policy or guest rule may add one)")
+		}
+	}()
 	switch c.Expect.Profile {
 	case config.ProfileDirect:
 		return skipped("direct profile: LAN traffic is meant to leave via the WAN")
@@ -86,6 +102,7 @@ func (c FailClosed) Run(context.Context) Outcome {
 
 	now := RouteLAN(pol, lans)
 	gone := RouteLAN(down, lans)
+	unmodeled = append(prefix0("now: ", now.Unmodeled), prefix0("if Tailscale's rules drop: ", gone.Unmodeled)...)
 	leaksNow, leaksDown, heldDown := now.Leaks, gone.Leaks, gone.Held
 	tunnelNow := len(now.Leaks) == 0 && len(now.Held) == 0
 	notes := directSubnets(pol, lans)
@@ -135,8 +152,19 @@ func (c FailClosed) Run(context.Context) Outcome {
 // firewall mark.
 type LANRouting struct {
 	Tunnel []string // carried by a tunnel interface
-	Leaks  []string // leaving via another interface
+	Leaks  []string // leaving via another interface, unmarked or with GL's LAN mark
 	Held   []string // dropped, or no route
+	// Unmodeled are paths leaving via another interface only under a mark
+	// LAN traffic is not known to carry.
+	Unmodeled []string
+}
+
+func prefix0(s string, xs []string) []string {
+	out := make([]string, len(xs))
+	for i, x := range xs {
+		out[i] = s + x
+	}
+	return out
 }
 
 // RouteLAN resolves a LAN packet to the internet from every bridge with
@@ -153,6 +181,8 @@ func RouteLAN(pol platform.Policy, lans []LANSide) LANRouting {
 			switch dev := v.Dev(); {
 			case isTunnelInterface(dev):
 				out.Tunnel = append(out.Tunnel, label+" "+v.String())
+			case dev != "" && mark != 0 && mark != glLANMark:
+				out.Unmodeled = append(out.Unmodeled, label+" "+v.String())
 			case dev != "":
 				out.Leaks = append(out.Leaks, label+" "+v.String())
 			default:

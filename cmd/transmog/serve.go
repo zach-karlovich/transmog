@@ -234,7 +234,7 @@ func serveMain(args []string, stderr io.Writer) int {
 		go runner.Loop(ctx, interval, kickSignal(ctx))
 	}
 	if scope == checks.ScopeRouter {
-		go watchIntent(ctx, intent)
+		go watchIntent(ctx, intent, func() { recordCarriedFlows(live.Load, scope) })
 		go watchKillSwitch(ctx, logger, func() bool { return live.Load().KillSwitch }, func() {
 			journal.Add("switch", describeIntent())
 			// Let Tailscale settle before checking the new state.

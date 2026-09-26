@@ -60,11 +60,23 @@ func (c TailnetRoutes) Run(ctx context.Context) Outcome {
 		return false
 	}
 
+	// The router's own LAN route is expected (tailnet peers reach LAN
+	// devices through it), even when a wide hotel subnet happens to
+	// contain it: only a route beyond the LAN shares the hotel network.
+	inLAN := func(p netip.Prefix) bool {
+		for _, l := range LANInterfaces(c.Net) {
+			if l.Prefix.Masked().Bits() <= p.Bits() && l.Prefix.Masked().Contains(p.Addr()) {
+				return true
+			}
+		}
+		return false
+	}
+
 	var bad, notes []string
 	approved := map[netip.Prefix]bool{}
 	for _, r := range st.PrimaryRoutes {
 		approved[r] = true
-		if overlapsWAN(r) {
+		if overlapsWAN(r) && !inLAN(r) {
 			bad = append(bad, r.String())
 		}
 	}

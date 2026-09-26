@@ -96,6 +96,20 @@ func TestFailClosedWithKillSwitch(t *testing.T) {
 	}
 }
 
+// A rule for a mark LAN traffic is not known to carry (a GL VPN policy, for
+// example) that leads out of the WAN ahead of the tunnel is a warning: the
+// routing is modeled, but no LAN packet may ever carry that mark.
+func TestFailClosedUnmodeledMarkWarns(t *testing.T) {
+	p := glPolicy(true)
+	vpn := ruleLookup(100, 254)
+	vpn.HasMark, vpn.Mark, vpn.Mask = true, 0x1000, 0xf000
+	p.Rules = append([]platform.Rule{vpn}, p.Rules...)
+	o := runFailClosed(p, nil, config.ProfileHome)
+	if o.Status != Warn || !strings.Contains(o.Value, "unmodeled mark") || !strings.Contains(o.Detail, "br-lan mark 0x1000") {
+		t.Fatalf("got %+v", o)
+	}
+}
+
 func TestFailClosedTunnelDownButHeld(t *testing.T) {
 	p := glPolicy(true).Without(isTailscaleRule, tailscaleTable)
 	if o := runFailClosed(p, nil, config.ProfileHome); o.Status != Warn || o.Value != "tunnel down, LAN held" {

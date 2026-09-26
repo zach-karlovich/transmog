@@ -59,9 +59,10 @@ func readIntent() intentReading {
 	return r
 }
 
-// watchIntent keeps box current until ctx is done.
-func watchIntent(ctx context.Context, box *serve.IntentBox) {
-	var lastSwitch string
+// watchIntent keeps box current until ctx is done. toHome, if set, runs
+// when the profile changes from direct to home.
+func watchIntent(ctx context.Context, box *serve.IntentBox, toHome func()) {
+	var lastSwitch, lastProfile string
 	var movedAt time.Time
 	sample := func() {
 		r := readIntent()
@@ -72,6 +73,10 @@ func watchIntent(ctx context.Context, box *serve.IntentBox) {
 			lastSwitch = r.sw
 		}
 		if in, ok := intentOf(r, movedAt, time.Now()); ok {
+			if lastProfile == string(config.ProfileDirect) && in.Profile == string(config.ProfileHome) && toHome != nil {
+				toHome()
+			}
+			lastProfile = in.Profile
 			box.Set(in)
 		}
 	}

@@ -74,6 +74,29 @@ func TestLanLeakIdleWANFlowIsNotALeak(t *testing.T) {
 	}
 }
 
+// A connection opened in direct mode keeps its WAN masquerade after the
+// switch to home; recorded at the switch, it is carried over, not a leak.
+// A new masqueraded flow alongside it still fails.
+func TestLanLeakCarriedOverFromDirect(t *testing.T) {
+	call := flow(lanHost, farHost, 3478, wanIP, 10)
+	moved := call
+	moved.Packets = 40
+	carried := &FlowSet{}
+	carried.Replace([]string{call.Key()})
+	run := func(before, after []platform.Flow) Outcome {
+		snaps := [][]platform.Flow{before, after}
+		return LanLeak{Expect: ExpectedProfile{Profile: config.ProfileHome}, Net: leakNetwork(), Carried: carried,
+			ReadConntrack: func() ([]platform.Flow, error) { s := snaps[0]; snaps = snaps[1:]; return s, nil }}.Run(context.Background())
+	}
+	if o := run([]platform.Flow{tsFlow, call}, []platform.Flow{tsFlow, moved}); o.Status != Warn || o.Value != "1 carried over from direct mode" {
+		t.Fatalf("carried: %+v", o)
+	}
+	fresh := flow(lanHost, farHost, 443, wanIP, 5)
+	if o := run([]platform.Flow{tsFlow, call}, []platform.Flow{tsFlow, moved, fresh}); o.Status != Fail {
+		t.Fatalf("a new leak beside it: %+v", o)
+	}
+}
+
 func TestLanLeakHotelSubnetWarns(t *testing.T) {
 	portal := flow(lanHost, hotelBox, 80, wanIP, 3)
 	o := runLeak([]platform.Flow{tsFlow}, []platform.Flow{tsFlow, portal})

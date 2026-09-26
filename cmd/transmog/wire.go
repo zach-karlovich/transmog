@@ -115,7 +115,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			SourceAddr: platform.SourceAddr,
 		},
 		checks.FailClosed{Expect: expect, Net: network, ReadPolicy: platform.ReadPolicy, KillSwitch: cfg.KillSwitch},
-		checks.LanLeak{Expect: expect, Net: network, Window: leakWindow, ReadConntrack: platform.ReadConntrack},
+		checks.LanLeak{Expect: expect, Net: network, Window: leakWindow, ReadConntrack: platform.ReadConntrack, Carried: carriedFlows},
 		checks.DNSPath{
 			Router:         cfg.RouterAddr,
 			ReadResolvConf: func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") },
@@ -257,6 +257,31 @@ func withoutServices(cfg *config.Config, targets []netip.AddrPort) []netip.AddrP
 // the exit node, so a device added to the tailnet later is covered without
 // a config change. A timeout means the ACL dropped it; a refusal means the
 // ACL let the packet through.
+// carriedFlows are the LAN flows masqueraded to the WAN when the router last
+// switched from direct to home (see checks.FlowSet).
+var carriedFlows = &checks.FlowSet{}
+
+// switchSettle is how long after a switch to home connections may still be
+// opened outside the tunnel, while GL applies the exit node.
+const switchSettle = 20 * time.Second
+
+// recordCarriedFlows notes the flows direct mode leaves behind at a switch
+// to home: those masqueraded to the WAN at the switch, and those opened
+// while the exit node was being applied. Read-only: the connection table is
+// not changed. cfg returns the running config.
+func recordCarriedFlows(cfg func() *config.Config, scope checks.Scope) {
+	read := func() []string {
+		flows, err := platform.ReadConntrack()
+		if err != nil {
+			return nil
+		}
+		n := snapshotNetwork(cfg(), scope)
+		return checks.ClassifyFlows(nil, flows, checks.LANInterfaces(n), checks.WANAddrs(n)).LeakKeys
+	}
+	carriedFlows.Replace(read())
+	time.AfterFunc(switchSettle, func() { carriedFlows.Add(read()) })
+}
+
 // adguardConfig is where AdGuard Home keeps its settings on GL firmware.
 const adguardConfig = "/etc/AdGuardHome/config.yaml"
 

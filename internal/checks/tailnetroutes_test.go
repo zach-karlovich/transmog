@@ -42,3 +42,29 @@ func TestTailnetRoutes(t *testing.T) {
 		t.Fatalf("unreadable: got %+v", o)
 	}
 }
+
+// A hotel handing out a wide subnet that contains the router's LAN does not
+// make the approved LAN route a WAN share; a route beyond the LAN still is.
+func TestTailnetRoutesWideHotelSubnet(t *testing.T) {
+	n := leakNetwork()
+	n.Locals[1].Prefix = netip.MustParsePrefix("192.168.0.0/16")
+	n.Locals[1].Addr = netip.MustParseAddr("192.168.44.2")
+	run := func(approved ...string) Outcome {
+		var p []netip.Prefix
+		for _, s := range approved {
+			p = append(p, netip.MustParsePrefix(s))
+		}
+		return TailnetRoutes{Net: n,
+			Status: func(context.Context) (platform.TailscaleStatus, error) {
+				return platform.TailscaleStatus{BackendState: "Running", PrimaryRoutes: p}, nil
+			},
+			Prefs: func(context.Context) (platform.TailscalePrefs, error) { return platform.TailscalePrefs{}, nil },
+		}.Run(context.Background())
+	}
+	if o := run("192.168.8.0/24"); o.Status != Pass {
+		t.Fatalf("LAN route inside a wide WAN: got %+v", o)
+	}
+	if o := run("192.168.8.0/24", "192.168.0.0/16"); o.Status != Fail {
+		t.Fatalf("the WAN itself approved: got %+v", o)
+	}
+}

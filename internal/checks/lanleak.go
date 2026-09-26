@@ -22,6 +22,7 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/config"
@@ -35,6 +36,65 @@ type LanLeak struct {
 	Window time.Duration // time between the two snapshots
 	// ReadConntrack is platform.ReadConntrack in production.
 	ReadConntrack func() ([]platform.Flow, error)
+	// Carried holds flows opened in direct mode, recorded when the router
+	// switched to home (nil: none). See CarriedFlows.
+	Carried *FlowSet
+}
+
+// FlowSet is a set of flow keys, safe for concurrent use.
+//
+// Connection tracking keeps a flow's NAT from its first packet. A call or
+// download started in direct mode keeps its WAN masquerade after the switch
+// to home, and conntrack still shows it that way while it lives, though its
+// packets now follow the tunnel's routes. serve records those flows at the
+// moment of the switch, and lan-leak reports them as carried over from
+// direct mode instead of as leaks. Nothing is flushed or cut.
+type FlowSet struct {
+	mu   sync.Mutex
+	keys map[string]bool
+}
+
+// Replace makes the set hold exactly keys.
+func (s *FlowSet) Replace(keys []string) {
+	m := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		m[k] = true
+	}
+	s.mu.Lock()
+	s.keys = m
+	s.mu.Unlock()
+}
+
+// Add puts keys in the set.
+func (s *FlowSet) Add(keys []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keys == nil {
+		s.keys = map[string]bool{}
+	}
+	for _, k := range keys {
+		s.keys[k] = true
+	}
+}
+
+// Has reports whether key is in the set; a nil set has nothing.
+func (s *FlowSet) Has(key string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keys[key]
+}
+
+// Len is the number of keys.
+func (s *FlowSet) Len() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.keys)
 }
 
 func (LanLeak) Info() Info {
@@ -71,7 +131,7 @@ func (c LanLeak) Run(ctx context.Context) Outcome {
 		return Outcome{Status: Warn, Value: "table unreadable", Expected: expected, Detail: err.Error()}
 	}
 
-	fr := ClassifyFlows(before, after, lans, wan)
+	fr := ClassifyFlowsExcept(before, after, lans, wan, c.Carried.Has)
 	active, leaks, local, stale, control, counters := fr.Active, len(fr.Leaks), len(fr.Local), fr.Stale, fr.Control, fr.Counters
 	leakList, localList := fr.Leaks, fr.Local
 
@@ -90,6 +150,11 @@ func (c LanLeak) Run(ctx context.Context) Outcome {
 	case !control:
 		return Outcome{Status: Warn, Value: "inconclusive", Expected: expected,
 			Detail: strings.Join(append([]string{"no flow from the WAN address in the table, so it is not proven that WAN flows are visible"}, notes...), "; ")}
+	case fr.Carried > 0:
+		return Outcome{Status: Warn, Value: fmt.Sprintf("%d carried over from direct mode", fr.Carried), Expected: expected,
+			Detail: strings.Join(append([]string{fmt.Sprintf(
+				"%d connections opened in direct mode are still active and keep their WAN address in the connection table; "+
+					"new connections go through the tunnel, and these end on their own (or restart the app to reconnect through home)", fr.Carried)}, notes...), "; ")}
 	case active == 0:
 		return skipped("no active LAN flow in the " + window + "; nothing to judge")
 	case local > 0:
@@ -121,6 +186,8 @@ func summarize(items []string, n int) string {
 type FlowReport struct {
 	Active   int      // LAN flows with packets between the snapshots
 	Leaks    []string // active flows masqueraded out the WAN
+	LeakKeys []string // their flow keys (platform.Flow.Key)
+	Carried  int      // active WAN-masqueraded flows opened in direct mode
 	Local    []string // active flows to the WAN's own subnet
 	Stale    int      // WAN-masqueraded flows with no packets between them
 	Control  bool     // a flow from the WAN address itself was present
@@ -140,6 +207,12 @@ func WANAddrs(n Network) []platform.LocalAddr {
 
 // ClassifyFlows compares two connection table snapshots.
 func ClassifyFlows(before, after []platform.Flow, lans []LANSide, wan []platform.LocalAddr) FlowReport {
+	return ClassifyFlowsExcept(before, after, lans, wan, nil)
+}
+
+// ClassifyFlowsExcept is ClassifyFlows with flows opened in direct mode
+// (carried reports true for their keys) counted apart, not as leaks.
+func ClassifyFlowsExcept(before, after []platform.Flow, lans []LANSide, wan []platform.LocalAddr, carried func(key string) bool) FlowReport {
 	prev := map[string]uint64{}
 	for _, f := range before {
 		prev[f.Key()] = f.Packets
@@ -189,8 +262,12 @@ func ClassifyFlows(before, after []platform.Flow, lans []LANSide, wan []platform
 			continue
 		case viaWAN && inWANSubnet(f.OrigDst):
 			r.Local = append(r.Local, f.OrigSrc.String()+" > "+f.OrigDst.String())
+		case viaWAN && carried != nil && carried(f.Key()):
+			r.Carried++
+			continue
 		case viaWAN:
 			r.Leaks = append(r.Leaks, fmt.Sprintf("%s > %s:%d/%s", f.OrigSrc, f.OrigDst, f.OrigDport, f.Proto))
+			r.LeakKeys = append(r.LeakKeys, f.Key())
 		}
 		r.Active++
 	}
