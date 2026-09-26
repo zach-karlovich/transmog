@@ -92,6 +92,21 @@ func TestVerdict(t *testing.T) {
 	}
 }
 
+// Health problems (a service down, the NAS asleep) are listed apart and
+// never change the headline; a protection problem still does.
+func TestVerdictHealth(t *testing.T) {
+	down := Result{ID: "svc-hass", Status: Fail, Impact: Health}
+	slow := Result{ID: "dns-reliability", Status: Warn, Impact: Health}
+	v := Report{Results: []Result{{ID: "egress-ipv4", Status: Pass}, down, slow}}.Verdict()
+	if v.Status != Pass || v.Title != "Protected" || strings.Join(v.Health, ",") != "svc-hass,dns-reliability" {
+		t.Fatalf("health only: %+v", v)
+	}
+	v = Report{Results: []Result{{ID: "lan-leak", Status: Pass}, {ID: "wan-exposure", Status: Fail, Impact: Protection}, down}}.Verdict()
+	if v.Status != Fail || strings.Join(v.IDs, ",") != "wan-exposure" || strings.Join(v.Health, ",") != "svc-hass" {
+		t.Fatalf("protection and health: %+v", v)
+	}
+}
+
 // Direct mode never reads as protected, however clean the run.
 func TestVerdictDirect(t *testing.T) {
 	directEgress := Result{ID: "egress-ipv4", Status: Warn, Detail: "direct egress: traffic is not tunneled"}

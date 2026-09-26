@@ -61,7 +61,21 @@ type Info struct {
 	// while a captive portal (or no uplink) blocks the internet; the run
 	// skips them instantly instead of letting them time out.
 	Needs string
+	// Impact is Health for checks whose failure hurts availability or
+	// comfort but not protection; empty means Protection. An Outcome may
+	// override it (one check can find both kinds of problem).
+	Impact Impact
 }
+
+// Impact says what a problem found by a check puts at risk. Only
+// protection problems decide the headline; health problems are listed in
+// their own block, so a sleeping NAS never reads as an insecure network.
+type Impact string
+
+const (
+	Protection Impact = "protection" // the default (also when empty): the network may be insecure
+	Health     Impact = "health"
+)
 
 // NeedsInternet marks checks that depend on a working uplink.
 const NeedsInternet = "internet"
@@ -75,6 +89,8 @@ type Outcome struct {
 	// Metrics are optional measurements (for example "down_mbps") for
 	// charting history. Value stays the human-readable form.
 	Metrics map[string]float64
+	// Impact overrides Info.Impact for this outcome when set.
+	Impact Impact
 }
 
 // Check is implemented by every check.
@@ -99,7 +115,14 @@ type Result struct {
 	DurationMS int64  `json:"duration_ms"`
 	// Metrics is an optional addition to the CLAUDE.md contract.
 	Metrics map[string]float64 `json:"metrics,omitempty"`
+	// Impact is "health" for problems that do not make the network
+	// insecure, "protection" (or omitted) otherwise.
+	Impact Impact `json:"impact,omitempty"`
 }
+
+// IsHealth reports whether the result's problem is about health, not
+// protection.
+func (r Result) IsHealth() bool { return r.Impact == Health }
 
 // skipped is a small helper for the common "cannot run" outcome.
 func skipped(reason string) Outcome {

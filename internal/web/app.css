@@ -279,6 +279,8 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 .perf .prow .mark { text-align: center; }
 .row.section.warn .count, .row.section.fail .count { color: var(--status); }
 .perf h2.warn, .perf h2.fail { color: var(--status); }
+.health .row .id { cursor: pointer; }
+.health .row .id:hover { text-decoration: underline; text-decoration-color: var(--faint); }
 .perf h2 .mark { display: inline-block; width: 1.2rem; margin-right: 0.8rem; text-align: center; font-variant: normal; }
 .perf h2 .mark:empty { display: none; }
 

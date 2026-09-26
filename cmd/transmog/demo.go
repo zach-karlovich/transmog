@@ -182,6 +182,7 @@ type demoState struct {
 	portal        bool
 	direct        bool // switch toward the dot: no exit node, by choice
 	dnsHiccup     bool
+	hassDown      bool      // Home Assistant off: health, not protection
 	speed         []float64 // down, up, idle ms, loaded ms; nil: no speed test
 	flows, pingMS int
 }
@@ -250,6 +251,16 @@ func demoResults(st demoState) []checks.Result {
 		set("dns-sinkhole", checks.Warn, "inconclusive", "router "+demoBerylLANIP+": control domain example.com did not resolve in time")
 		set("dns-reliability", checks.Warn, "burst 40/40, upstream 11/12, p90 112ms",
 			"1 of 12 uncached queries got SERVFAIL x1: the upstream failed and the app gets an immediate error (a second upstream or fallback in AdGuard avoids this)")
+	}
+	if st.hassDown {
+		set("svc-hass", checks.Fail, "timed out", "http://"+demoHass+":8123/manifest.json: no answer within 5s; sent from "+demoBerylLANIP+", as devices on the router's LAN are")
+	}
+	// Health checks, as their Info declares (the demo builds results by hand).
+	for i := range r {
+		switch r[i].ID {
+		case "clock", "dns-sinkhole", "private-relay", "dns-reliability", "dns-adguard", "plex-direct", "nas-ping", "plex-identity", "firmware", "svc-hass":
+			r[i].Impact = checks.Health
+		}
 	}
 	if st.portal {
 		set("captive-portal", checks.Warn, "portal: log in", "a login page answered instead of apple and google")
@@ -335,6 +346,7 @@ func demoHistory(now time.Time) []checks.Report {
 		st.tunnelDown = i == 31
 		st.portal = i == 63
 		st.dnsHiccup = i == 49 || i == 80
+		st.hassDown = i >= 92 // Home Assistant went down in the last hour
 		switch i {
 		case 4:
 			st.speed = []float64{18, 6, 41, 262}
@@ -396,7 +408,7 @@ func writeDemoJournal(path string, now time.Time) error {
 // about eight.
 func demoLiveRun(ctx context.Context, speed, direct bool, h serve.Hooks) checks.Report {
 	now := time.Now().UTC()
-	st := demoState{uplink: demoCafeWiFi, flows: 24 + rand.IntN(20), pingMS: 22 + rand.IntN(10), direct: direct}
+	st := demoState{uplink: demoCafeWiFi, flows: 24 + rand.IntN(20), pingMS: 22 + rand.IntN(10), direct: direct, hassDown: true}
 	if speed {
 		st.speed = []float64{44 + rand.Float64()*4, 36 + rand.Float64()*2, 26, 62 + rand.Float64()*12}
 	}

@@ -27,7 +27,7 @@ type NASPing struct {
 }
 
 func (NASPing) Info() Info {
-	return Info{ID: "nas-ping", Category: "tailnet", Scope: ScopeBoth, Needs: NeedsInternet}
+	return Info{ID: "nas-ping", Category: "tailnet", Scope: ScopeBoth, Needs: NeedsInternet, Impact: Health}
 }
 
 func (c NASPing) Run(ctx context.Context) Outcome {

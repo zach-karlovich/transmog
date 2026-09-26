@@ -31,7 +31,7 @@ type PlexDirect struct {
 }
 
 func (PlexDirect) Info() Info {
-	return Info{ID: "plex-direct", Category: "dns", Scope: ScopeBoth, Needs: NeedsInternet}
+	return Info{ID: "plex-direct", Category: "dns", Scope: ScopeBoth, Needs: NeedsInternet, Impact: Health}
 }
 
 func (c PlexDirect) Run(ctx context.Context) Outcome {

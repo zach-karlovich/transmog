@@ -70,6 +70,9 @@ type Verdict struct {
 	Status Status   `json:"status"`
 	Title  string   `json:"title"`
 	IDs    []string `json:"ids,omitempty"` // the checks that decided it
+	// Health lists health checks that warned or failed: worth a look,
+	// shown in their own block, never in the headline.
+	Health []string `json:"health,omitempty"`
 }
 
 // status returns the status of one check, or "" when it is not in the report.
@@ -100,16 +103,28 @@ func (r Report) portal() string {
 //
 // The headline is about protection. Speed is left out: a link too slow for
 // 4K is worth a look (the speed block marks it) but protects nothing, and a
-// headline that warns for it teaches people to ignore the headline.
+// headline that warns for it teaches people to ignore the headline. The
+// same goes for health checks (a service down, the NAS asleep, DNS slow):
+// they are listed in Verdict.Health, never in the headline.
 //
 // Direct mode is never "Protected": traffic leaves without the tunnel by
 // choice, and someone who just flipped the switch must not read otherwise.
 // Its own egress warnings are the mode itself, so they are not listed.
 func (r Report) Verdict() Verdict {
+	v := r.verdict()
+	for _, res := range r.Results {
+		if res.ID != SpeedID && res.IsHealth() && (res.Status == Fail || res.Status == Warn) {
+			v.Health = append(v.Health, res.ID)
+		}
+	}
+	return v
+}
+
+func (r Report) verdict() Verdict {
 	direct := r.ExpectedEgress == string(config.ProfileDirect)
 	var failed, warned []string
 	for _, res := range r.Results {
-		if res.ID == SpeedID || (direct && DirectByDesign(res)) {
+		if res.ID == SpeedID || res.IsHealth() || (direct && DirectByDesign(res)) {
 			continue
 		}
 		switch res.Status {

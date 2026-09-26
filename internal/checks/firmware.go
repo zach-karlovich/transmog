@@ -25,7 +25,7 @@ type Firmware struct {
 }
 
 func (Firmware) Info() Info {
-	return Info{ID: "firmware", Category: "router", Scope: ScopeRouter}
+	return Info{ID: "firmware", Category: "router", Scope: ScopeRouter, Impact: Health}
 }
 
 func (c Firmware) Run(context.Context) Outcome {

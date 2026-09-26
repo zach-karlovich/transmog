@@ -89,7 +89,7 @@ const (
 )
 
 func (DNSReliability) Info() Info {
-	return Info{ID: "dns-reliability", Category: "dns", Scope: ScopeBoth, Needs: NeedsInternet}
+	return Info{ID: "dns-reliability", Category: "dns", Scope: ScopeBoth, Needs: NeedsInternet, Impact: Health}
 }
 
 // dnsSample is one query's outcome.

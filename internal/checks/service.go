@@ -68,7 +68,13 @@ func (c Service) timeout(def time.Duration) time.Duration {
 func ServiceID(name string) string { return "svc-" + name }
 
 func (c Service) Info() Info {
-	return Info{ID: ServiceID(c.Spec.Name), Category: "tailnet", Scope: ScopeBoth, Needs: NeedsInternet}
+	// A service being down is health; one the ACL must block being
+	// reachable is protection.
+	impact := Health
+	if c.Spec.Probe == config.ProbeBlocked {
+		impact = Protection
+	}
+	return Info{ID: ServiceID(c.Spec.Name), Category: "tailnet", Scope: ScopeBoth, Needs: NeedsInternet, Impact: impact}
 }
 
 func (c Service) Run(ctx context.Context) Outcome {

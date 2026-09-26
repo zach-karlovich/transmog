@@ -133,6 +133,12 @@ func writeFooter(b *strings.Builder, p painter, r checks.Report, width int) {
 	for _, line := range wrap(verdict, width-len(leftPad)) {
 		fmt.Fprintf(b, "%s%s\n", leftPad, p.paint(line, style, bold))
 	}
+	if len(v.Health) > 0 {
+		// Health problems do not change the verdict; they get their own line.
+		for _, line := range wrap("health needs a look: "+strings.Join(v.Health, ", "), width-len(leftPad)) {
+			fmt.Fprintf(b, "%s%s\n", leftPad, p.paint(line, yellow))
+		}
+	}
 }
 
 // part is one styled piece of a header or footer line.

@@ -125,14 +125,21 @@
   // Direct egress restates direct mode itself, as in Go's DirectByDesign.
   const directByDesign = (r) => r.status === "warn" && /^direct /.test(r.detail || "");
 
-  // The headline is about protection, as in Go's Report.Verdict: speed is
-  // left out and marked in its own block instead. Direct mode is never
-  // "Protected", however clean the run.
+  // The headline is about protection, as in Go's Report.Verdict: speed and
+  // health checks are left out and marked in their own blocks instead.
+  // Direct mode is never "Protected", however clean the run.
+  const isHealth = (r) => r.impact === "health";
   function verdictOf(report) {
+    const v = protectionVerdict(report);
+    v.health = report.results.filter((r) => r.id !== "speed" && isHealth(r) && (r.status === "warn" || r.status === "fail")).map((r) => r.id);
+    return v;
+  }
+
+  function protectionVerdict(report) {
     const direct = report.expected_egress === "direct";
     const failed = [], warned = [];
     for (const r of report.results) {
-      if (r.id === "speed" || (direct && directByDesign(r))) continue;
+      if (r.id === "speed" || isHealth(r) || (direct && directByDesign(r))) continue;
       if (r.status === "fail") failed.push(r.id);
       if (r.status === "warn") warned.push(r.id);
     }
@@ -198,6 +205,10 @@
     const out = [parts.length ? cap(joinWords(parts)) + "." : ""];
     if (v.ids.length) {
       out.push((out[0] ? " " : "") + "Needs a look: ", ...listed(v.ids.map((id) => ({ id, status: r[id].status, text: id }))), ".");
+    }
+    if (v.health.length) {
+      out.push((out[0] || v.ids.length ? " " : "") + "Also needs a look, not a protection problem: ",
+        ...listed(v.health.map((id) => ({ id, status: r[id].status, text: id }))), ".");
     }
     return out;
   }
@@ -285,7 +296,7 @@
     }
     if (!report) return waiting(!!live);
     if (live) {
-      const failing = (live.done || []).filter((r) => r.id !== "speed" && r.status === "fail");
+      const failing = (live.done || []).filter((r) => r.id !== "speed" && !isHealth(r) && r.status === "fail");
       if (failing.length) {
         return {
           status: "fail", title: "Problem found, still checking…",
@@ -587,6 +598,7 @@
   }
 
   function renderChecks() {
+    renderHealth();
     const root = $("checks");
     root.replaceChildren(axis());
     for (const g of groupsOf(shownResults())) {
@@ -703,7 +715,7 @@
   const LOWER = new Set(["transmog", "tailscaled", "udhcpc", "odhcp6c", "dnsmasq", "tcp", "udp", "icmp", "esp", "ok"]);
   function sentenceCase(line) {
     const m = /^([a-z]+)(?=[\s:,]|$)/.exec(line);
-    if (!m || LOWER.has(m[1])) return line;
+    if (!m || LOWER.has(m[1]) || /^[a-z]+:\/\//.test(line)) return line; // a URL stays as written
     return line[0].toUpperCase() + line.slice(1);
   }
 
@@ -816,6 +828,37 @@
     const p = uplinkParts(u);
     if (!p) return "";
     return "on " + p.value + (p.note ? " (" + p.note + ")" : "");
+  }
+
+  // Health: problems that do not make the network insecure (a service
+  // down, the NAS asleep, slow DNS). Marked by scanning, like Speed, and
+  // kept out of the headline.
+  function renderHealth() {
+    const section = $("health"), rows = $("health-rows");
+    const report = running() ? null : shownReport();
+    const ids = report ? verdictOf(report).health : [];
+    section.hidden = !ids.length;
+    rows.replaceChildren();
+    if (!ids.length) return;
+    let worst = "warn";
+    for (const id of ids) {
+      const r = resultOf(report, id);
+      if (r.status === "fail") worst = "fail";
+      const div = el("div", "row check " + r.status);
+      const name = el("span", "id", r.id);
+      name.tabIndex = 0;
+      name.title = "Show " + r.id + " in its section";
+      name.addEventListener("click", () => goTo(r.id));
+      name.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goTo(r.id); } });
+      div.append(el("span", "mark", MARKS[r.status]), name, el("span", "value", r.value || "–"));
+      const s = el("span", "strip");
+      s.appendChild(strip([r.id], r.id));
+      div.appendChild(s);
+      rows.appendChild(div);
+    }
+    $("health-head").className = worst;
+    $("health-mark").textContent = MARKS[worst];
+    $("health-meta").textContent = "does not affect protection";
   }
 
   function renderPerf() {

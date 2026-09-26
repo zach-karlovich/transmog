@@ -20,7 +20,7 @@ type PlexIdentity struct {
 }
 
 func (PlexIdentity) Info() Info {
-	return Info{ID: "plex-identity", Category: "tailnet", Scope: ScopeBoth, Needs: NeedsInternet}
+	return Info{ID: "plex-identity", Category: "tailnet", Scope: ScopeBoth, Needs: NeedsInternet, Impact: Health}
 }
 
 func (c PlexIdentity) Run(ctx context.Context) Outcome {
@@ -39,7 +39,7 @@ func (c PlexIdentity) Run(ctx context.Context) Outcome {
 	id, err := c.Proof.Identity(ctx)
 	switch {
 	case err == errNotPlex:
-		return Outcome{Status: Fail, Value: "not Plex", Expected: expected,
+		return Outcome{Status: Fail, Value: "not Plex", Expected: expected, Impact: Protection,
 			Detail: joinDetail("port answered but the response is not a Plex identity", gate.taint)}
 	case err != nil:
 		return Outcome{Status: Fail, Value: "unreachable", Expected: expected, Detail: joinDetail(err.Error(), gate.taint)}
@@ -55,7 +55,7 @@ func (c PlexIdentity) Run(ctx context.Context) Outcome {
 		return Outcome{Status: Pass, Value: value, Expected: expected,
 			Detail: joinDetail("Plex answered with the expected machine identifier", gate.taint)}
 	default:
-		return Outcome{Status: Fail, Value: value + ", machine " + id.MachineIdentifier, Expected: expected,
+		return Outcome{Status: Fail, Value: value + ", machine " + id.MachineIdentifier, Expected: expected, Impact: Protection,
 			Detail: joinDetail("a different Plex server answered at this address", gate.taint)}
 	}
 }

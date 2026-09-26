@@ -38,7 +38,7 @@ type AdGuardConfig struct {
 }
 
 func (AdGuardConfig) Info() Info {
-	return Info{ID: "dns-adguard", Category: "dns", Scope: ScopeRouter}
+	return Info{ID: "dns-adguard", Category: "dns", Scope: ScopeRouter, Impact: Health}
 }
 
 // adguardDNS is the subset of the dns section this check reads.

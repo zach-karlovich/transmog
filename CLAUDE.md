@@ -74,6 +74,8 @@ The router's SSID is `your-wifi`.
   http://transmog/ is GL's nginx forwarding only that name (install.sh adds an /etc/hosts line, which LAN-facing AdGuard reads, + the server block).
 - Headline: claims only what a finished run proved for the current setting; the page follows GL's
   exit node setting and the switch live (serve's intent watcher). Direct is never "Protected".
+  Only protection problems decide it: each check (or outcome) declares Impact protection or health;
+  health problems (a service down, the NAS asleep, slow DNS, the clock) go in the Health block.
 - Router deploy: deploy/install.sh (repo or release archive) installs the binary, procd init,
   hotplug and switch scripts, lists them in /etc/sysupgrade.conf, and never overwrites an existing
   router config; `transmog setup` writes the config by discovery. `make release` builds archives.

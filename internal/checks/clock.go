@@ -33,7 +33,7 @@ type Clock struct {
 }
 
 func (Clock) Info() Info {
-	return Info{ID: "clock", Category: "connection", Scope: ScopeBoth, Needs: NeedsInternet}
+	return Info{ID: "clock", Category: "connection", Scope: ScopeBoth, Needs: NeedsInternet, Impact: Health}
 }
 
 func (c Clock) Run(ctx context.Context) Outcome {

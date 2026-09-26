@@ -31,7 +31,7 @@ func RunAll(ctx context.Context, here Scope, list []Check, onDone func(Result)) 
 
 	for i, c := range list {
 		info := c.Info()
-		results[i] = Result{ID: info.ID, Category: info.Category, Scope: info.Scope}
+		results[i] = Result{ID: info.ID, Category: info.Category, Scope: info.Scope, Impact: info.Impact}
 
 		if !info.Scope.Allows(here) {
 			results[i].Status = Skip
@@ -47,6 +47,9 @@ func RunAll(ctx context.Context, here Scope, list []Check, onDone func(Result)) 
 			began := time.Now()
 			o := c.Run(ctx)
 			r.Status, r.Value, r.Expected, r.Detail, r.Metrics = o.Status, o.Value, o.Expected, o.Detail, o.Metrics
+			if o.Impact != "" {
+				r.Impact = o.Impact
+			}
 			r.DurationMS = time.Since(began).Milliseconds()
 			out <- finished{i, r}
 		}(i, c, results[i])
