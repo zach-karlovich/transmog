@@ -10,6 +10,9 @@ package checks
 //
 // A pass proves: listeners were read (positive control) and the firewall
 // config lets none of them, and no port forward, be reached from the WAN.
+// The DHCP client ports (udp/68, udp/546) are not services: udhcpc and
+// odhcp6c hold them open while renewing a lease, and OpenWrt's default
+// rules accept them from the WAN so the hotel's server can answer.
 //
 // A pass does NOT prove: what firewall include scripts add at runtime (GL
 // ships several); it reads /etc/config/firewall, not the live iptables.
@@ -56,19 +59,27 @@ func (c WANExposure) Run(context.Context) Outcome {
 			wanAddrs[l.Addr] = true
 		}
 	}
-	var open, reachable []string
+	var open, reachable, dhcp []string
 	for _, l := range listeners {
 		if !l.Wildcard() && !wanAddrs[l.Addr] {
 			continue
 		}
-		reachable = append(reachable, l.Proto+"/"+strconv.Itoa(int(l.Port)))
+		port := l.Proto + "/" + strconv.Itoa(int(l.Port))
+		reachable = append(reachable, port)
 		if policy == "ACCEPT" || wanRuleAccepts(fw, l) {
-			open = append(open, l.String())
+			if dhcpClientPort(l) {
+				dhcp = append(dhcp, port)
+				continue
+			}
+			open = append(open, listenerLabel(l))
 		}
 	}
 	forwards, passthrough := wanForwards(fw)
 
 	var notes []string
+	if dhcp = uniqStrings(dhcp); len(dhcp) > 0 {
+		notes = append(notes, "DHCP client port "+strings.Join(dhcp, " and ")+" open to the WAN so the uplink can renew its lease (expected, not a service)")
+	}
 	if len(passthrough) > 0 {
 		notes = append(notes, "WAN to LAN allowed for "+strings.Join(passthrough, ", ")+" (OpenWrt defaults; remove the rules if nothing on the LAN needs them)")
 	}
@@ -77,11 +88,25 @@ func (c WANExposure) Run(context.Context) Outcome {
 		all = append(all, open...)
 		all = append(all, forwards...)
 		return Outcome{Status: Fail, Value: fmt.Sprintf("%d open to the WAN", len(all)), Expected: expected,
-			Detail: strings.Join(append([]string{"reachable from the hotel network: " + summarize(all, 8)}, notes...), "; ")}
+			Detail: strings.Join(append([]string{"The hotel network can reach " + summarize(all, 8)}, notes...), "; ")}
 	}
 	return Outcome{Status: Pass, Value: "nothing open", Expected: expected,
 		Detail: strings.Join(append([]string{fmt.Sprintf("%d services listen on the WAN side (%s); WAN input policy %s and no rule opens them",
 			len(uniqStrings(reachable)), summarize(uniqStrings(reachable), 6), policy)}, notes...), "; ")}
+}
+
+// dhcpClientPort reports whether l is where a DHCP client (v4 or v6) waits
+// for the server's reply.
+func dhcpClientPort(l platform.Listener) bool {
+	return l.Proto == "udp" && (l.Port == 68 && !l.Addr.Is6() || l.Port == 546 && !l.Addr.Is4())
+}
+
+// listenerLabel names a socket for people: "tcp/22 on every address".
+func listenerLabel(l platform.Listener) string {
+	if l.Wildcard() {
+		return fmt.Sprintf("%s/%d on every address", l.Proto, l.Port)
+	}
+	return l.String()
 }
 
 // wanInputPolicy is the wan zone's input policy, falling back to the

@@ -89,8 +89,24 @@ func writeHeader(b *strings.Builder, p painter, r checks.Report, width int) {
 	if r.Uplink != nil {
 		parts = append(parts, part{"via " + r.Uplink.Label(), nil})
 	}
+	if r.UptimeS > 0 {
+		parts = append(parts, part{"up " + uptime(r.UptimeS), nil})
+	}
 	parts = append(parts, part{r.StartedAt.Local().Format("2006-01-02 15:04"), nil})
 	writeParts(b, p, width, parts)
+}
+
+// uptime is a duration for people, to the two largest units: "1 d 14 h",
+// "6 h 12 min", "4 min".
+func uptime(secs int64) string {
+	d, h, m := secs/86400, secs/3600%24, secs/60%60
+	switch {
+	case d > 0:
+		return fmt.Sprintf("%d d %d h", d, h)
+	case h > 0:
+		return fmt.Sprintf("%d h %d min", h, m)
+	}
+	return fmt.Sprintf("%d min", m)
 }
 
 func writeFooter(b *strings.Builder, p painter, r checks.Report, width int) {

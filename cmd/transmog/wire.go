@@ -426,6 +426,9 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 
 	network := snapshotNetwork(p.cfg, p.scope)
 	report.Uplink = readUplink()
+	if up, ok := platform.ReadUptime(); ok && p.scope == checks.ScopeRouter {
+		report.UptimeS = int64(up.Seconds())
+	}
 	pre := preconditions(p.scope)
 	list := buildChecks(p.cfg, expect, network)
 	if speed {

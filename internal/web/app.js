@@ -76,6 +76,13 @@
     if (s < 86400) return Math.round(s / 3600) + " h ago";
     return dayClock(iso);
   }
+  // A span for people, to the two largest units: "1 d 14 h", "6 h 12 min".
+  function duration(secs) {
+    const d = Math.floor(secs / 86400), h = Math.floor(secs / 3600) % 24, m = Math.floor(secs / 60) % 60;
+    if (d) return d + " d " + h + " h";
+    if (h) return h + " h " + m + " min";
+    return m + " min";
+  }
   const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const dayClock = (iso) => new Date(iso).toLocaleString([], {
     weekday: "short", hour: "2-digit", minute: "2-digit",
@@ -658,13 +665,7 @@
     div.appendChild(s);
 
     const open = state.open.has(r.id) ? !autoOpen(r) : autoOpen(r);
-    if (open && (r.detail || r.expected || ABOUT[r.id])) {
-      const d = el("div", "detail");
-      if (ABOUT[r.id]) d.appendChild(el("p", "about", ABOUT[r.id]));
-      for (const line of splitDetail(r.detail)) d.appendChild(el("p", null, line));
-      if (r.expected && r.status !== "pass") d.appendChild(el("p", "expected", "expected: " + r.expected));
-      div.appendChild(d);
-    }
+    if (open && (r.detail || r.expected || ABOUT[r.id])) div.appendChild(detail(r));
     const id = div.querySelector(".id");
     id.tabIndex = 0;
     const toggle = () => {
@@ -679,6 +680,32 @@
   }
 
   const autoOpen = (r) => !r.pending && (r.status === "warn" || r.status === "fail");
+
+  // What a check saw leads, then what a pass needs, then what the check
+  // does: a labelled list, one clause per line, each a sentence.
+  function detail(r) {
+    const d = el("dl", "detail");
+    const add = (label, lines, cls) => {
+      if (!lines.length) return;
+      const dd = el("dd", cls || null);
+      for (const line of lines) dd.appendChild(el("p", null, sentenceCase(line)));
+      d.append(el("dt", null, label), dd);
+    };
+    add("Found", splitDetail(r.detail));
+    if (r.expected && r.status !== "pass") add("Expected", [r.expected], "expected");
+    if (ABOUT[r.id]) add("About", [ABOUT[r.id]], "about");
+    return d;
+  }
+
+  // Checks write clauses in lower case to join them; on their own line they
+  // start with a capital, unless they start with a name that is lower case
+  // (tailscaled, udp/68, an address).
+  const LOWER = new Set(["transmog", "tailscaled", "udhcpc", "odhcp6c", "dnsmasq", "tcp", "udp", "icmp", "esp", "ok"]);
+  function sentenceCase(line) {
+    const m = /^([a-z]+)(?=[\s:,]|$)/.exec(line);
+    if (!m || LOWER.has(m[1])) return line;
+    return line[0].toUpperCase() + line.slice(1);
+  }
 
   // Detail clauses are joined with "; " by the checks; show one per line,
   // but keep parenthesised lists together (as the terminal output does).
@@ -1057,8 +1084,15 @@
   function renderMeta() {
     const report = shownReport();
     const bits = [boot.scope === "router" ? "on " + (boot.model || "the router") : "on this device"];
+    if (report && report.uptime_s) {
+      // The latest run's uptime is carried forward to now; a past run shows
+      // the uptime it saw, so a reboot stands out in the time machine.
+      const at = state.selected ? 0 : Math.max(0, (Date.now() - new Date(report.started_at).getTime()) / 1000);
+      bits.push("up " + duration(report.uptime_s + at));
+    }
     if (report && report.version) bits.push(report.version);
     $("meta").textContent = bits.join(" · ");
+    $("meta").title = report && report.uptime_s ? "Router uptime" + (state.selected ? " at this run" : "") : "";
     const f = $("footer");
     f.replaceChildren(
       el("span", null, "Viewing from " + boot.viewer.addr + " (" + boot.viewer.via + ")"),
@@ -1185,6 +1219,6 @@
     route();
     connect();
     // Ages and the strips' time axis move with the clock.
-    setInterval(() => { renderVerdict(); if (!running()) renderChecks(); }, 60000);
+    setInterval(() => { renderVerdict(); renderMeta(); if (!running()) renderChecks(); }, 60000);
   });
 })();

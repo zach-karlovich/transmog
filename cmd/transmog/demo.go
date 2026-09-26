@@ -286,10 +286,14 @@ func res(id, cat string, scope checks.Scope, s checks.Status, value, detail stri
 	return checks.Result{ID: id, Category: cat, Scope: scope, Status: s, Value: value, Detail: detail, DurationMS: ms}
 }
 
+// demoBoot is when the made-up router booted: before any history.
+var demoBoot = time.Now().Add(-3 * 24 * time.Hour)
+
 func demoReport(at time.Time, st demoState) checks.Report {
 	up := st.uplink
 	r := checks.Report{Tool: "transmog", Version: "demo", StartedAt: at, Scope: checks.ScopeRouter,
-		ExpectedEgress: "home", ExpectedSource: demoSource, Uplink: &up, Results: demoResults(st)}
+		ExpectedEgress: "home", ExpectedSource: demoSource, Uplink: &up, Results: demoResults(st),
+		UptimeS: int64(at.Sub(demoBoot).Seconds())}
 	if st.direct {
 		r.ExpectedEgress, r.ExpectedSource = "direct", demoDirectSource
 	}

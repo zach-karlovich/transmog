@@ -88,7 +88,21 @@ func TestWANExposureBerylDefaults(t *testing.T) {
 func TestWANExposureOpenRule(t *testing.T) {
 	fw := berylFirewall + "config rule\n\toption src 'wan'\n\toption proto 'tcp'\n\toption dest_port '22'\n\toption target 'ACCEPT'\n"
 	o := runExposure(t, fw, berylListeners)
-	if o.Status != Fail || !strings.Contains(o.Detail, "tcp/22 on 0.0.0.0") {
+	if o.Status != Fail || !strings.Contains(o.Detail, "tcp/22 on every address") {
+		t.Fatalf("got %+v", o)
+	}
+}
+
+// udhcpc holds udp/68 open while it renews, and Allow-DHCP-Renew accepts it
+// from the WAN. That is the DHCP client, not exposure (seen live 2026-09-25).
+func TestWANExposureDHCPClientIsNotExposure(t *testing.T) {
+	ls := append([]platform.Listener{
+		{Proto: "udp", Addr: netip.IPv4Unspecified(), Port: 68},
+		{Proto: "udp", Addr: netip.IPv6Unspecified(), Port: 546},
+	}, berylListeners...)
+	fw := berylFirewall + "config rule\n\toption name 'Allow-DHCPv6'\n\toption src 'wan'\n\toption proto 'udp'\n\toption dest_port '546'\n\toption family 'ipv6'\n\toption target 'ACCEPT'\n"
+	o := runExposure(t, fw, ls)
+	if o.Status != Pass || !strings.Contains(o.Detail, "DHCP client port udp/68 and udp/546 open to the WAN") {
 		t.Fatalf("got %+v", o)
 	}
 }

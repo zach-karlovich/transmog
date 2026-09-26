@@ -316,11 +316,22 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
   grid-column: 3 / 5;
   color: var(--muted);
   font-size: 0.88rem;
-  margin: 0.15rem 0 0.2rem;
+  margin: 0.35rem 0 0.3rem;
+  display: grid;
+  grid-template-columns: 5.2rem minmax(0, 1fr);
+  gap: 0.3rem 0.6rem;
 }
-.row .detail p { margin: 0 0 0.15rem; }
-.row .detail .expected { color: var(--faint); }
-.row .detail .about { font-style: italic; }
+.row .detail dt {
+  font-variant: small-caps;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  line-height: 1.45;
+}
+.row .detail dd { margin: 0; color: var(--ink); line-height: 1.45; }
+.row .detail dd p { margin: 0 0 0.2rem; }
+.row .detail dd p:last-child { margin-bottom: 0; }
+.row .detail .expected { color: var(--muted); }
+.row .detail .about { color: var(--faint); }
 
 /* Sparkline strips. */
 svg.strip { display: block; overflow: visible; }

@@ -23,7 +23,10 @@ type Report struct {
 	// DurationMS is how long the whole run took, speed test included.
 	DurationMS int64 `json:"duration_ms,omitempty"`
 	// Uplink is the network the run went out on, when it could be read.
-	Uplink  *Uplink        `json:"uplink,omitempty"`
+	Uplink *Uplink `json:"uplink,omitempty"`
+	// UptimeS is how long the router had been up when the run started,
+	// in seconds (router scope only). A drop between runs is a reboot.
+	UptimeS int64          `json:"uptime_s,omitempty"`
 	Results []Result       `json:"results"`
 	Summary map[Status]int `json:"summary"`
 }
