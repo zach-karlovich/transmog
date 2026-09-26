@@ -16,6 +16,14 @@ package checks
 // minRateLimit, and there is more than one upstream or a fallback.
 //
 // dns-reliability measures the behavior itself; this check explains it.
+//
+// One setting is about protection, not health: an upstream or fallback in
+// plain DNS (not tls://, https://, quic://, h3:// or sdns://) sends every
+// lookup in cleartext. With the tunnel up it leaves home that way; in
+// direct mode, or while Tailscale restarts, it crosses the hotel network,
+// where it can be read and answered by anyone on the path. That fails,
+// unless the plain upstream is a private or tailnet address (a resolver at
+// home, reached in the tunnel).
 
 import (
 	"bufio"
@@ -24,8 +32,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/netip"
 	"strconv"
 	"strings"
+
+	"github.com/zach-karlovich/transmog/internal/config"
 )
 
 // minRateLimit is the lowest per-subnet limit (q/s) that a household LAN does
@@ -52,6 +64,28 @@ type adguardDNS struct {
 	optimistic   string
 	subnetLenV4  string
 	upstreamFile string // upstream_dns_file: upstreams kept in another file
+}
+
+// plaintext lists the upstreams that send DNS unencrypted to a public
+// address or a name.
+func plaintext(list []string) []string {
+	var out []string
+	for _, u := range list {
+		lower := strings.ToLower(u)
+		if strings.HasPrefix(lower, "tls://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "quic://") ||
+			strings.HasPrefix(lower, "h3://") || strings.HasPrefix(lower, "sdns://") {
+			continue
+		}
+		host := strings.TrimPrefix(strings.TrimPrefix(lower, "udp://"), "tcp://")
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && !config.IsPublic(a.Unmap()) {
+			continue // a resolver at home or on the LAN, not across the hotel
+		}
+		out = append(out, u)
+	}
+	return out
 }
 
 // general drops domain-scoped upstreams ("[/lan/]127.0.0.1") and comments:
@@ -112,6 +146,14 @@ func (c AdGuardConfig) Run(context.Context) Outcome {
 	case len(ups) <= 1 && len(falls) == 0:
 		status = Worst(status, Warn)
 		problems = append(problems, "a single upstream with no fallback: every upstream error reaches apps as SERVFAIL")
+	}
+
+	if plain := plaintext(append(append([]string{}, ups...), falls...)); len(plain) > 0 {
+		// Cleartext DNS is a protection problem, whatever else is wrong.
+		return Outcome{Status: Fail, Value: "plaintext upstream", Expected: expected, Impact: Protection,
+			Detail: joinDetail("AdGuard sends lookups unencrypted to "+strings.Join(plain, ", ")+
+				": in direct mode or while the tunnel restarts, lookups cross the local network in cleartext, where they can be read or answered by anyone on the path; "+
+				"use tls:// or https:// upstreams in AdGuard Home > Settings > DNS settings", strings.Join(problems, "; "))}
 	}
 
 	summary := fmt.Sprintf("upstreams %s; fallback %s; mode %s; optimistic cache %s",

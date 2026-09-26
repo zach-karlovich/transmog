@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
+	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
 	"github.com/zach-karlovich/transmog/internal/serve"
 )
@@ -20,6 +21,37 @@ const watchEvery = 10 * time.Second
 
 // bootWindow: a service start this soon after boot is a router start.
 const bootWindow = 5 * time.Minute
+
+// watchLeaks samples the connection table every watchEvery for leak-watch
+// (read-only), pausing while the profile is direct, and puts each flow first
+// seen leaving via the WAN in the journal.
+func watchLeaks(ctx context.Context, w *checks.LeakWatch, cfg func() *config.Config, intent *serve.IntentBox, j *serve.Journal) {
+	t := time.NewTicker(watchEvery)
+	defer t.Stop()
+	for {
+		if flows, err := platform.ReadConntrack(); err == nil {
+			c := cfg()
+			n := snapshotNetwork(c, checks.ScopeRouter)
+			in := intent.Get()
+			fresh := w.Sample(checks.LeakSample{
+				Flows: flows, LANs: checks.LANInterfaces(n), WAN: checks.WANAddrs(n), Carried: carriedFlows.Has,
+				Direct: in == nil || in.Profile != string(config.ProfileHome), At: time.Now(),
+			})
+			if len(fresh) > 0 {
+				line := checks.LeakLine(fresh)
+				if c.Page.MaskIPs {
+					line = checks.MaskPublicIPs(line)
+				}
+				j.Add("leak", line)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
 
 // settleMax bounds how long a run waits for the links to settle. A tunnel
 // still down after it is an outage, and the run reports it.

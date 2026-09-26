@@ -13,6 +13,7 @@ var About = map[string]string{
 	"egress-ipv6":     "Makes sure IPv6 cannot bypass the tunnel: there is no IPv6 route, or it exits at home.",
 	"fail-closed":     "Simulates Tailscale dropping and shows where LAN traffic would go. With the kill switch off, it uses the hotel link while Tailscale restarts.",
 	"lan-leak":        "Watches the router's live connections for a few seconds. Fails if any LAN device's traffic leaves outside the tunnel.",
+	"leak-watch":      "Samples the router's connections every 10 seconds between runs. Fails if any LAN traffic left outside the tunnel since the last run.",
 	"dns-path":        "Confirms this device asks the router for DNS.",
 	"dns-resolver":    "Asks who answers DNS on the far end. It should be the resolver you chose, not the hotel's.",
 	"dns-sinkhole":    "Looks up known ad domains: AdGuard should block them while a normal domain resolves.",
@@ -28,5 +29,7 @@ var About = map[string]string{
 	"wan-identity":    "Checks the router's MAC is randomized and it does not announce its model name.",
 	"firmware":        "Names the router model and firmware, and whether transmog was verified on them.",
 	"remote-access":   "Checks GL's cloud management and remote terminal are off.",
+	"wifi-security":   "Checks the router's own Wi-Fi: WPA2 or WPA3, a strong key, WPS off, and guests kept apart, so no stranger joins your LAN.",
+	"tailscale-key":   "Checks the router's Tailscale key will not expire soon. An expired key drops the tunnel until it is renewed.",
 	"speed":           "Measures download, upload and latency. Opt-in: it uses 50 to 150 MB.",
 }

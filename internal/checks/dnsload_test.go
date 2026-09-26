@@ -191,6 +191,10 @@ func TestAdGuardConfig(t *testing.T) {
 			"upstreams tls://dns.quad9.net, https://dns.example/dns-query"},
 		// A domain-scoped upstream answers only its names: no fallback for the rest.
 		{"one general upstream plus a domain-scoped one", adguardConfig("0", "    - '[/lan/]127.0.0.1:53'\n", "[]"), Warn, "single upstream with no fallback"},
+		// Cleartext DNS to a public resolver is a protection failure; to a home resolver it is not.
+		{"plaintext upstream", adguardConfig("0", "    - 9.9.9.9\n", "[]"), Fail, "AdGuard sends lookups unencrypted to 9.9.9.9"},
+		{"plaintext fallback by name", adguardConfig("0", "    - https://dns.example/dns-query\n", "\n    - udp://dns.google:53"), Fail, "udp://dns.google:53"},
+		{"plain resolver at home", adguardConfig("0", "    - 100.64.0.53\n", "[]"), Pass, "upstreams tls://dns.quad9.net, 100.64.0.53"},
 		{"not installed", func() (io.ReadCloser, error) { return nil, fs.ErrNotExist }, Skip, "not installed"},
 		{"unreadable", func() (io.ReadCloser, error) { return nil, fs.ErrPermission }, Warn, "cannot read"},
 		{"no dns section", func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("http:\n  x: 1\n")), nil }, Warn, "no dns section"},

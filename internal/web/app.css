@@ -440,6 +440,8 @@ svg.strip { display: block; overflow: visible; }
 .journal .at { color: var(--faint); display: flex; gap: 0.4rem; white-space: nowrap; }
 .journal .day { width: 2.2rem; }
 .journal .entry.k-tunnel .text, .journal .entry.k-verdict .text { color: var(--ink); }
+.journal .k-leak .dot { background: var(--fail); }
+.journal .entry.k-leak .text { color: var(--fail); }
 
 /* Help: closed by default, plain text. */
 .help { margin-top: 2rem; color: var(--muted); font-size: 0.92rem; }

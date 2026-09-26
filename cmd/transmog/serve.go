@@ -235,6 +235,8 @@ func serveMain(args []string, stderr io.Writer) int {
 	}
 	if scope == checks.ScopeRouter {
 		go watchIntent(ctx, intent, func() { recordCarriedFlows(live.Load, scope) })
+		leakWatch = &checks.LeakWatch{}
+		go watchLeaks(ctx, leakWatch, live.Load, intent, journal)
 		go watchKillSwitch(ctx, logger, func() bool { return live.Load().KillSwitch }, func() {
 			journal.Add("switch", describeIntent())
 			// Let Tailscale settle before checking the new state.

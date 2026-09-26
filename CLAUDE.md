@@ -96,7 +96,9 @@ v0 (CLI, run from the Mac on the Beryl's Wi-Fi):
   ACL: NAS:32400 reachable (positive control) and every blocked target dropped (timeout; a
   refused connection means the ACL let the packet through, so it is a warn),
   client-tunnel detection (local Tailscale / Mullvad)
-v1: serve mode, web UI (cards + history + Run now), browser-side client checks
+v1: serve mode, web UI (cards + history + Run now), browser-side client checks; router: leak-watch
+  (conntrack sampled every 10 s between runs), wifi-security (own APs), tailscale-key (expiry),
+  dns-adguard fails on a plaintext public upstream
 v2: continuous tcpdump on WAN flagging non-Tailscale traffic, iperf3 both directions +
     UDP jitter/loss, latency under load, history push home
 

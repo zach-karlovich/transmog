@@ -207,6 +207,7 @@ func demoResults(st demoState) []checks.Result {
 		res("fail-closed", "egress", checks.ScopeRouter, checks.Pass, "in tunnel (kill switch off)", "LAN traffic is in the tunnel now; the kill switch is off by choice", 17),
 		res("lan-leak", "egress", checks.ScopeRouter, checks.Pass, fmt.Sprintf("0 of %d flows via WAN", st.flows),
 			fmt.Sprintf("%d active LAN flows in the 3s window, none masqueraded to the WAN (%s)", st.flows, st.uplink.Interface), 3067),
+		res("leak-watch", "egress", checks.ScopeRouter, checks.Pass, "0 leaks in 89 samples", "89 samples since the last run, no LAN flow masqueraded to the WAN moved", 0),
 		res("dns-path", "dns", checks.ScopeClient, checks.Skip, "", skipScope, 0),
 		res("dns-resolver", "dns", checks.ScopeBoth, checks.Pass, "74.63.16.21 (resolver.pch.net)", "upstream resolver matches 74.63.16.0/20", 61),
 		res("dns-sinkhole", "dns", checks.ScopeBoth, checks.Pass, "blocked", "router "+demoBerylLANIP+": control ok, all ad domains blocked", 48),
@@ -223,6 +224,8 @@ func demoResults(st demoState) []checks.Result {
 		res("wan-exposure", "router", checks.ScopeRouter, checks.Pass, "nothing open", "WAN input policy DROP and no rule opens a service", 9),
 		res("wan-identity", "router", checks.ScopeRouter, checks.Pass, "random MAC, no hostname sent", "", 1),
 		res("remote-access", "router", checks.ScopeRouter, checks.Pass, "none", "GoodCloud off, no remote terminal", 79),
+		res("wifi-security", "router", checks.ScopeRouter, checks.Pass, "2 access points secured", "checked wifi2g, wifi5g", 1),
+		res("tailscale-key", "tailnet", checks.ScopeRouter, checks.Pass, "does not expire", "the router's node key has no expiry (a tagged node, or expiry disabled in the admin console)", 2),
 		res("firmware", "router", checks.ScopeRouter, checks.Pass, "GL-MT3000, fw 4.8.1", "the switch, Tailscale and routing behavior were verified on this model and firmware", 0),
 		res("svc-hass", "tailnet", checks.ScopeBoth, checks.Pass, "200", "http://"+demoHass+":8123/manifest.json answered as expected; sent from "+demoBerylLANIP+", as devices on the router's LAN are", 177),
 		res("svc-hass-ssh", "tailnet", checks.ScopeBoth, checks.Pass, "blocked", demoHass+":22 was dropped while "+demoHass+":8123 connected", 3175),
@@ -239,6 +242,7 @@ func demoResults(st demoState) []checks.Result {
 		set("egress-udp", checks.Fail, demoHotel, "UDP is NOT exiting through home")
 		set("fail-closed", checks.Warn, "tunnel down (kill switch off)", "Tailscale is restarting; LAN traffic uses the local network until it is back")
 		set("lan-leak", checks.Fail, fmt.Sprintf("4 of %d flows via WAN", st.flows), "4 LAN flows left through the WAN (apcli0) while the tunnel was down")
+		set("leak-watch", checks.Fail, "6 flows via WAN between runs", "LAN traffic left outside the tunnel since the last run (88 samples)")
 	}
 	if st.direct {
 		direct := "direct egress: traffic is not tunneled; the local network and its ISP see destinations"
@@ -246,6 +250,7 @@ func demoResults(st demoState) []checks.Result {
 		set("egress-udp", checks.Warn, demoHotel, direct)
 		set("fail-closed", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
 		set("lan-leak", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
+		set("leak-watch", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
 	}
 	if st.dnsHiccup {
 		set("dns-sinkhole", checks.Warn, "inconclusive", "router "+demoBerylLANIP+": control domain example.com did not resolve in time")

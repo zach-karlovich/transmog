@@ -120,6 +120,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 				_, err := platform.SourceAddr(netip.MustParseAddr("2606:4700:4700::1111"))
 				return err == nil
 			}},
+		checks.LeakWatchCheck{Watch: leakWatch},
 		checks.DNSPath{
 			Router:         cfg.RouterAddr,
 			ReadResolvConf: func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") },
@@ -181,6 +182,10 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Hostname:    os.Hostname,
 		},
 		checks.RemoteAccess{ReadUCI: platform.ReadUCI, Processes: platform.ProcessNames},
+		checks.WiFiSecurity{ReadWireless: func() ([]platform.UCISection, error) { return platform.ReadUCI("wireless") }},
+		checks.TailscaleKey{Status: func(ctx context.Context) (platform.TailscaleStatus, error) {
+			return platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
+		}},
 		checks.Firmware{Model: platform.RouterModel(), Version: platform.GLFirmware()},
 	}, serviceChecks(cfg, network, proof)...)
 }
@@ -305,6 +310,10 @@ func withoutServices(cfg *config.Config, targets []netip.AddrPort) []netip.AddrP
 // the exit node, so a device added to the tailnet later is covered without
 // a config change. A timeout means the ACL dropped it; a refusal means the
 // ACL let the packet through.
+// leakWatch accumulates connection table samples between runs; serve sets
+// it on the router (nil in `transmog run`, where leak-watch skips).
+var leakWatch *checks.LeakWatch
+
 // carriedFlows are the LAN flows masqueraded to the WAN when the router last
 // switched from direct to home (see checks.FlowSet).
 var carriedFlows = &checks.FlowSet{}
