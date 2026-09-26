@@ -37,8 +37,12 @@ type LanLeak struct {
 	// ReadConntrack is platform.ReadConntrack in production.
 	ReadConntrack func() ([]platform.Flow, error)
 	// Carried holds flows opened in direct mode, recorded when the router
-	// switched to home (nil: none). See CarriedFlows.
+	// switched to home (nil: none). See FlowSet.
 	Carried *FlowSet
+	// V6Route reports whether the router has an IPv6 route to the internet.
+	// LAN IPv6 is not masqueraded, so this check cannot see it leave; with a
+	// route, a pass says so. Nil: assume none.
+	V6Route func() bool
 }
 
 // FlowSet is a set of flow keys, safe for concurrent use.
@@ -161,8 +165,12 @@ func (c LanLeak) Run(ctx context.Context) Outcome {
 		return Outcome{Status: Warn, Value: fmt.Sprintf("%d to the hotel LAN", local), Expected: expected,
 			Detail: strings.Join(append([]string{"LAN devices talked directly to the WAN's own subnet (allowed for captive portals): " + summarize(localList, 5)}, notes...), "; ")}
 	}
-	return Outcome{Status: Pass, Value: fmt.Sprintf("0 of %d flows via WAN", active), Expected: expected,
-		Detail: strings.Join(append([]string{fmt.Sprintf("%d active LAN flows in the %s, none masqueraded to the WAN (%s)", active, window, wanIf)}, notes...), "; ")}
+	detail := strings.Join(append([]string{fmt.Sprintf("%d active LAN flows in the %s, none masqueraded to the WAN (%s)", active, window, wanIf)}, notes...), "; ")
+	if c.V6Route != nil && c.V6Route() {
+		return Outcome{Status: Warn, Value: fmt.Sprintf("0 of %d IPv4 flows via WAN", active), Expected: expected,
+			Detail: joinDetail(detail, "the router has an IPv6 route, and LAN IPv6 flows are not inspected here (egress-ipv6 checks where IPv6 exits)")}
+	}
+	return Outcome{Status: Pass, Value: fmt.Sprintf("0 of %d flows via WAN", active), Expected: expected, Detail: detail}
 }
 
 // summarize lists up to n distinct items, sorted, with a count of the rest.

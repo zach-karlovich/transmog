@@ -15,6 +15,11 @@ package checks
 // Default targets are services known to listen on our own gear (NAS SSH,
 // SMB, DSM; homepi SSH). A real listener that times out is strong proof that
 // the ACL, not an absent service, is doing the blocking.
+//
+// A host that is off also times out. So a target on a peer Tailscale lists
+// as offline is not tested (it proves nothing either way), and a target on
+// a host with a known-open port (a configured service) only counts as
+// blocked when that port answers in the same run.
 
 import (
 	"context"
@@ -46,6 +51,12 @@ type ACLBlocked struct {
 	Control netip.AddrPort   // NAS:32400; zero when nas.host is not configured
 	Targets []netip.AddrPort // must all be blocked
 	Timeout time.Duration    // per dial; aclDialTimeout when zero
+	// Offline returns tailnet addresses of peers Tailscale lists as offline
+	// (router scope; nil elsewhere).
+	Offline func(context.Context) map[netip.Addr]bool
+	// HostControls maps a host to a port known to be open on it, proving
+	// the host is up when one of its targets times out.
+	HostControls map[netip.Addr]netip.AddrPort
 }
 
 func (ACLBlocked) Info() Info {
@@ -60,6 +71,7 @@ const (
 	dialConnected                       // reached a listener: ACL allows it
 	dialRefused                         // RST: ACL allows it, nothing listening
 	dialInconclusive                    // anything else, or the run deadline hit
+	dialOffline                         // not tried: the host is offline
 )
 
 func (c ACLBlocked) Run(ctx context.Context) Outcome {
@@ -82,10 +94,31 @@ func (c ACLBlocked) Run(ctx context.Context) Outcome {
 			gate.taint)}
 	}
 
+	var offline map[netip.Addr]bool
+	if c.Offline != nil {
+		offline = c.Offline(ctx)
+	}
+	// Each host with a known-open port is checked once, alongside.
+	hostUp := map[netip.Addr]bool{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for host, ctl := range c.HostControls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, _ := c.dial(ctx, ctl)
+			mu.Lock()
+			hostUp[host] = v == dialConnected
+			mu.Unlock()
+		}()
+	}
 	verdicts := make([]dialVerdict, len(c.Targets))
 	errs := make([]error, len(c.Targets))
-	var wg sync.WaitGroup
 	for i, t := range c.Targets {
+		if offline[t.Addr()] {
+			verdicts[i] = dialOffline
+			continue
+		}
 		if g := admit(ctx, c.Net, c.Proof, t.Addr()); !g.allowed {
 			verdicts[i], errs[i] = dialInconclusive, errors.New(g.reason)
 			continue
@@ -97,6 +130,12 @@ func (c ACLBlocked) Run(ctx context.Context) Outcome {
 		}()
 	}
 	wg.Wait()
+	for i, t := range c.Targets {
+		up, known := hostUp[t.Addr()]
+		if verdicts[i] == dialBlocked && known && !up {
+			verdicts[i], errs[i] = dialInconclusive, fmt.Errorf("timed out, but %s did not answer on its known-open port either, so it may be off", t.Addr())
+		}
+	}
 
 	return summarizeACL(c.Targets, verdicts, errs, expected, gate.taint)
 }
@@ -105,9 +144,12 @@ func (c ACLBlocked) Run(ctx context.Context) Outcome {
 func summarizeACL(targets []netip.AddrPort, verdicts []dialVerdict, errs []error, expected, taint string) Outcome {
 	var statuses []Status
 	var lines []string
-	blocked := 0
+	blocked, offline := 0, 0
 	for i, t := range targets {
 		switch verdicts[i] {
+		case dialOffline:
+			offline++
+			lines = append(lines, t.String()+" not tested: Tailscale lists the host as offline")
 		case dialBlocked:
 			blocked++
 			statuses = append(statuses, Pass)
@@ -123,13 +165,22 @@ func summarizeACL(targets []netip.AddrPort, verdicts []dialVerdict, errs []error
 			lines = append(lines, t.String()+" inconclusive: "+errString(errs[i]))
 		}
 	}
+	tested := len(targets) - offline
 	summary := "every target was dropped by the tailnet ACL"
-	if blocked < len(targets) {
-		summary = fmt.Sprintf("%d of %d targets were not cleanly blocked", len(targets)-blocked, len(targets))
+	if blocked < tested {
+		summary = fmt.Sprintf("%d of %d targets were not cleanly blocked", tested-blocked, tested)
+	}
+	value := fmt.Sprintf("%d/%d blocked", blocked, tested)
+	if offline > 0 {
+		value += fmt.Sprintf(", %d offline", offline)
+	}
+	status := Worst(statuses...)
+	if tested == 0 {
+		status, summary = Warn, "no target host was online, so the ACL could not be tested"
 	}
 	return Outcome{
-		Status:   Worst(statuses...),
-		Value:    fmt.Sprintf("%d/%d blocked", blocked, len(targets)),
+		Status:   status,
+		Value:    value,
 		Expected: expected,
 		Detail:   joinDetail(summary, strings.Join(lines, "; "), taint),
 	}

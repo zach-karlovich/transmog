@@ -115,7 +115,11 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			SourceAddr: platform.SourceAddr,
 		},
 		checks.FailClosed{Expect: expect, Net: network, ReadPolicy: platform.ReadPolicy, KillSwitch: cfg.KillSwitch},
-		checks.LanLeak{Expect: expect, Net: network, Window: leakWindow, ReadConntrack: platform.ReadConntrack, Carried: carriedFlows},
+		checks.LanLeak{Expect: expect, Net: network, Window: leakWindow, ReadConntrack: platform.ReadConntrack, Carried: carriedFlows,
+			V6Route: func() bool {
+				_, err := platform.SourceAddr(netip.MustParseAddr("2606:4700:4700::1111"))
+				return err == nil
+			}},
 		checks.DNSPath{
 			Router:         cfg.RouterAddr,
 			ReadResolvConf: func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") },
@@ -142,11 +146,13 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 		checks.NASPing{Net: network, Proof: proof, NAS: cfg.NAS.Addr, PlexPort: cfg.NAS.PlexPort, Ping: platform.Ping},
 		checks.PlexIdentity{Net: network, Proof: proof},
 		checks.ACLBlocked{
-			Net:     network,
-			Proof:   proof,
-			Dialer:  &net.Dialer{},
-			Control: control,
-			Targets: withoutServices(cfg, append(aclTargets(cfg), peerTargets(cfg, network)...)),
+			Net:          network,
+			Proof:        proof,
+			Dialer:       &net.Dialer{},
+			Control:      control,
+			Targets:      withoutServices(cfg, append(aclTargets(cfg), peerTargets(cfg, network)...)),
+			Offline:      offlinePeers(network),
+			HostControls: hostControls(cfg),
 		},
 		checks.TailnetRoutes{
 			Net: network,
@@ -236,6 +242,48 @@ const serviceTimeout = 5 * time.Second
 // withoutServices drops ACL targets that a tcp or http service expects to
 // be open: the user's explicit service wins over a default "must be
 // blocked" port (NAS SSH, every peer's SSH), instead of a false fail.
+// offlinePeers, on the router, lists the tailnet addresses of peers
+// Tailscale reports offline: their targets cannot be tested.
+func offlinePeers(network checks.Network) func(context.Context) map[netip.Addr]bool {
+	if !network.OnRouter {
+		return nil
+	}
+	return func(ctx context.Context) map[netip.Addr]bool {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		peers, err := platform.ReadTailscalePeers(ctx, platform.TailscaleSocket)
+		if err != nil {
+			return nil
+		}
+		out := map[netip.Addr]bool{}
+		for _, p := range peers {
+			if !p.Online {
+				for _, a := range p.Addrs {
+					out[a] = true
+				}
+			}
+		}
+		return out
+	}
+}
+
+// hostControls maps each host with a configured tcp or http service to that
+// service's port: a port known to be open, proving the host is up.
+func hostControls(cfg *config.Config) map[netip.Addr]netip.AddrPort {
+	out := map[netip.Addr]netip.AddrPort{}
+	if cfg.NAS.Addr.IsValid() && cfg.NAS.PlexPort != 0 {
+		out[cfg.NAS.Addr] = netip.AddrPortFrom(cfg.NAS.Addr, uint16(cfg.NAS.PlexPort))
+	}
+	for _, s := range cfg.Services {
+		if (s.Probe == config.ProbeTCP || s.Probe == config.ProbeHTTP) && s.Port != 0 {
+			if _, ok := out[s.Addr]; !ok {
+				out[s.Addr] = netip.AddrPortFrom(s.Addr, uint16(s.Port))
+			}
+		}
+	}
+	return out
+}
+
 func withoutServices(cfg *config.Config, targets []netip.AddrPort) []netip.AddrPort {
 	open := map[netip.AddrPort]bool{}
 	for _, s := range cfg.Services {

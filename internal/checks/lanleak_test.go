@@ -97,6 +97,19 @@ func TestLanLeakCarriedOverFromDirect(t *testing.T) {
 	}
 }
 
+// With an IPv6 route, a clean IPv4 table is not the whole story.
+func TestLanLeakIPv6RouteIsNoted(t *testing.T) {
+	tunnel := flow(lanHost, farHost, 443, lanHost, 10)
+	moved := tunnel
+	moved.Packets = 20
+	snaps := [][]platform.Flow{{tsFlow, tunnel}, {tsFlow, moved}}
+	o := LanLeak{Expect: ExpectedProfile{Profile: config.ProfileHome}, Net: leakNetwork(), V6Route: func() bool { return true },
+		ReadConntrack: func() ([]platform.Flow, error) { s := snaps[0]; snaps = snaps[1:]; return s, nil }}.Run(context.Background())
+	if o.Status != Warn || !strings.Contains(o.Detail, "LAN IPv6 flows are not inspected") {
+		t.Fatalf("got %+v", o)
+	}
+}
+
 func TestLanLeakHotelSubnetWarns(t *testing.T) {
 	portal := flow(lanHost, hotelBox, 80, wanIP, 3)
 	o := runLeak([]platform.Flow{tsFlow}, []platform.Flow{tsFlow, portal})

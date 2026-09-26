@@ -43,14 +43,28 @@ func (AdGuardConfig) Info() Info {
 
 // adguardDNS is the subset of the dns section this check reads.
 type adguardDNS struct {
-	port        string
-	ratelimit   int
-	hasLimit    bool
-	upstreams   []string
-	fallbacks   []string
-	mode        string
-	optimistic  string
-	subnetLenV4 string
+	port         string
+	ratelimit    int
+	hasLimit     bool
+	upstreams    []string
+	fallbacks    []string
+	mode         string
+	optimistic   string
+	subnetLenV4  string
+	upstreamFile string // upstream_dns_file: upstreams kept in another file
+}
+
+// general drops domain-scoped upstreams ("[/lan/]127.0.0.1") and comments:
+// they answer only some names, so they are no fallback for the rest.
+func general(list []string) []string {
+	var out []string
+	for _, u := range list {
+		if u == "" || strings.HasPrefix(u, "#") || strings.HasPrefix(u, "[/") {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
 }
 
 func (c AdGuardConfig) Run(context.Context) Outcome {
@@ -73,7 +87,8 @@ func (c AdGuardConfig) Run(context.Context) Outcome {
 	if d.ratelimit > 0 {
 		limit = fmt.Sprintf("%d/s", d.ratelimit)
 	}
-	value := fmt.Sprintf("ratelimit %s, %d upstream, %d fallback", limit, len(d.upstreams), len(d.fallbacks))
+	ups, falls := general(d.upstreams), general(d.fallbacks)
+	value := fmt.Sprintf("ratelimit %s, %d upstream, %d fallback", limit, len(ups), len(falls))
 
 	var problems []string
 	status := Pass
@@ -90,7 +105,11 @@ func (c AdGuardConfig) Run(context.Context) Outcome {
 			"ratelimit %d q/s %s: all LAN clients share one limit and queries above it are dropped without a reply; "+
 				"set Rate limit to 0 in AdGuard Home > Settings > DNS settings", d.ratelimit, scope))
 	}
-	if len(d.upstreams) <= 1 && len(d.fallbacks) == 0 {
+	switch {
+	case d.upstreamFile != "":
+		status = Worst(status, Warn)
+		problems = append(problems, "upstreams are kept in "+d.upstreamFile+", which this check does not read")
+	case len(ups) <= 1 && len(falls) == 0:
 		status = Worst(status, Warn)
 		problems = append(problems, "a single upstream with no fallback: every upstream error reaches apps as SERVFAIL")
 	}
@@ -156,6 +175,8 @@ func parseAdGuardDNS(r io.Reader) (adguardDNS, error) {
 			d.mode = val
 		case "cache_optimistic":
 			d.optimistic = val
+		case "upstream_dns_file":
+			d.upstreamFile = val
 		}
 	}
 	return d, sc.Err()

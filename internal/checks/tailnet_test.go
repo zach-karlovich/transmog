@@ -204,6 +204,33 @@ func TestACLBlocked(t *testing.T) {
 	}
 }
 
+// An offline host times out like a blocked one: it is not tested. A host
+// whose known-open port does not answer either may be off: inconclusive.
+func TestACLOfflineAndHostDown(t *testing.T) {
+	control := openListener(t)
+	up := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), 22)
+	off := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), 22)
+	downCtl := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.3"), 8123)
+	down := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.3"), 22)
+	run := func(targets ...netip.AddrPort) Outcome {
+		return ACLBlocked{
+			Net: berylNet(), Proof: okProof(t), Control: control, Targets: targets, Timeout: 100 * time.Millisecond,
+			Dialer:       &blackholeDialer{drop: map[netip.AddrPort]bool{up: true, off: true, down: true, downCtl: true}},
+			Offline:      func(context.Context) map[netip.Addr]bool { return map[netip.Addr]bool{off.Addr(): true} },
+			HostControls: map[netip.Addr]netip.AddrPort{down.Addr(): downCtl},
+		}.Run(context.Background())
+	}
+	if got := run(up, off); got.Status != Pass || got.Value != "1/1 blocked, 1 offline" {
+		t.Errorf("offline host: got %s %q", got.Status, got.Value)
+	}
+	if got := run(off); got.Status != Warn || !strings.Contains(got.Detail, "no target host was online") {
+		t.Errorf("all offline: got %s %q", got.Status, got.Detail)
+	}
+	if got := run(down); got.Status != Warn || !strings.Contains(got.Detail, "may be off") {
+		t.Errorf("host down: got %s %q", got.Status, got.Detail)
+	}
+}
+
 // If the whole run's deadline expires, a dropped-looking dial is
 // inconclusive, never a pass.
 func TestACLRunDeadlineIsNotAPass(t *testing.T) {

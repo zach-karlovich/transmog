@@ -189,6 +189,8 @@ func TestAdGuardConfig(t *testing.T) {
 		{"off with fallback", adguardConfig("0", "", "\n    - https://dns.example/dns-query"), Pass, "fallback https://dns.example/dns-query"},
 		{"high limit, two upstreams", adguardConfig("1000", "    - https://dns.example/dns-query\n", "[]"), Pass,
 			"upstreams tls://dns.quad9.net, https://dns.example/dns-query"},
+		// A domain-scoped upstream answers only its names: no fallback for the rest.
+		{"one general upstream plus a domain-scoped one", adguardConfig("0", "    - '[/lan/]127.0.0.1:53'\n", "[]"), Warn, "single upstream with no fallback"},
 		{"not installed", func() (io.ReadCloser, error) { return nil, fs.ErrNotExist }, Skip, "not installed"},
 		{"unreadable", func() (io.ReadCloser, error) { return nil, fs.ErrPermission }, Warn, "cannot read"},
 		{"no dns section", func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("http:\n  x: 1\n")), nil }, Warn, "no dns section"},
