@@ -235,6 +235,11 @@ func serveMain(args []string, stderr io.Writer) int {
 	}
 	if scope == checks.ScopeRouter {
 		go watchIntent(ctx, intent, func() { recordCarriedFlows(live.Load, scope) })
+		// Flows masqueraded to the WAN before this service started (none at
+		// boot; after a restart, ones the previous instance already judged)
+		// are carried over, so a deploy right after a switch flip or an
+		// outage does not report them again.
+		recordOutageFlows(live.Load, scope)
 		leakWatch = &checks.LeakWatch{}
 		go watchLeaks(ctx, leakWatch, live.Load, intent, journal)
 		go watchKillSwitch(ctx, logger, func() bool { return live.Load().KillSwitch }, func() {
