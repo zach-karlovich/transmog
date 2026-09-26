@@ -155,6 +155,9 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Offline:      offlinePeers(network),
 			HostControls: hostControls(cfg),
 		},
+		checks.TailscaleKey{Status: func(ctx context.Context) (platform.TailscaleStatus, error) {
+			return platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
+		}},
 		checks.TailnetRoutes{
 			Net: network,
 			Status: func(ctx context.Context) (platform.TailscaleStatus, error) {
@@ -183,9 +186,6 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 		},
 		checks.RemoteAccess{ReadUCI: platform.ReadUCI, Processes: platform.ProcessNames},
 		checks.WiFiSecurity{ReadWireless: func() ([]platform.UCISection, error) { return platform.ReadUCI("wireless") }},
-		checks.TailscaleKey{Status: func(ctx context.Context) (platform.TailscaleStatus, error) {
-			return platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
-		}},
 		checks.Firmware{Model: platform.RouterModel(), Version: platform.GLFirmware()},
 	}, serviceChecks(cfg, network, proof)...)
 }
