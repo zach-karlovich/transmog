@@ -35,7 +35,7 @@ func watchLeaks(ctx context.Context, w *checks.LeakWatch, cfg func() *config.Con
 			in := intent.Get()
 			fresh := w.Sample(checks.LeakSample{
 				Flows: flows, LANs: checks.LANInterfaces(n), WAN: checks.WANAddrs(n), Carried: carriedFlows.Has,
-				Direct: in == nil || in.Profile != string(config.ProfileHome), At: time.Now(),
+				Direct: !judgeLeaks(in, time.Now()), At: time.Now(),
 			})
 			if len(fresh) > 0 {
 				line := checks.LeakLine(fresh)
@@ -51,6 +51,15 @@ func watchLeaks(ctx context.Context, w *checks.LeakWatch, cfg func() *config.Con
 		case <-t.C:
 		}
 	}
+}
+
+// judgeLeaks reports whether leak-watch should judge a sample: under the
+// home profile, and not while the switch is moving or within switchSettle
+// of the profile changing. Connections opened while GL applies the exit
+// node leave via the WAN by design; recordCarriedFlows marks them carried
+// over when the window ends.
+func judgeLeaks(in *serve.Intent, now time.Time) bool {
+	return in != nil && in.Profile == string(config.ProfileHome) && in.Moving == "" && now.Sub(in.Since) >= switchSettle
 }
 
 // settleMax bounds how long a run waits for the links to settle. A tunnel
