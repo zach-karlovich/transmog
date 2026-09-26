@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
@@ -310,6 +311,26 @@ func withoutServices(cfg *config.Config, targets []netip.AddrPort) []netip.AddrP
 // the exit node, so a device added to the tailnet later is covered without
 // a config change. A timeout means the ACL dropped it; a refusal means the
 // ACL let the packet through.
+// pathChange is when the switch or the tunnel last changed the path the
+// router's own traffic takes, and what did it (serve only).
+var pathChange struct {
+	sync.Mutex
+	what string
+	at   time.Time
+}
+
+func notePathChange(what string) {
+	pathChange.Lock()
+	pathChange.what, pathChange.at = what, time.Now()
+	pathChange.Unlock()
+}
+
+func lastPathChange() (string, time.Time) {
+	pathChange.Lock()
+	defer pathChange.Unlock()
+	return pathChange.what, pathChange.at
+}
+
 // leakWatch accumulates connection table samples between runs; serve sets
 // it on the router (nil in `transmog run`, where leak-watch skips).
 var leakWatch *checks.LeakWatch
@@ -640,6 +661,11 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 	report.Results = append(preResults, checks.RunAll(runCtx, p.scope, main, h.checkDone)...)
 	cancel()
 	report.Results = p.recheck(ctx, expect, network, report.Results, h.checkDone)
+	if what, at := lastPathChange(); !at.IsZero() {
+		for i := range report.Results {
+			checks.ExplainPathChange(&report.Results[i], what, at, report.StartedAt)
+		}
+	}
 	if speed {
 		speedCtx, cancel := context.WithTimeout(ctx, speedDeadline)
 		report.Results = append(report.Results, checks.RunAll(speedCtx, p.scope, last, h.checkDone)...)

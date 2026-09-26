@@ -73,6 +73,9 @@ func watchIntent(ctx context.Context, box *serve.IntentBox, toHome func()) {
 			lastSwitch = r.sw
 		}
 		if in, ok := intentOf(r, movedAt, time.Now()); ok {
+			if lastProfile != "" && lastProfile != in.Profile {
+				notePathChange("the switch to " + in.Profile)
+			}
 			if lastProfile == string(config.ProfileDirect) && in.Profile == string(config.ProfileHome) && toHome != nil {
 				toHome()
 			}

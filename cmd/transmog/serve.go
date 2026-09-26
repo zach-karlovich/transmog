@@ -250,6 +250,9 @@ func serveMain(args []string, stderr io.Writer) int {
 		go watchLinks(ctx, journal, func() bool { return live.Load().Page.MaskIPs }, func(up bool) {
 			if up {
 				recordOutageFlows(live.Load, scope)
+				notePathChange("the tunnel came back")
+			} else {
+				notePathChange("the tunnel went down")
 			}
 			time.AfterFunc(5*time.Second, func() { _ = runner.Trigger("tunnel change", false) })
 		})
