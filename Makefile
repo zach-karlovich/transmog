@@ -51,7 +51,6 @@ release: test
 	cd dist/release && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } >SHA256SUMS
 	@ls -l dist/release
 
-# Serve the status page from this machine on http://127.0.0.1:8088/.
 # The status page with made-up data, on http://127.0.0.1:8088/.
 demo: build
 	./bin/$(BINARY) demo
