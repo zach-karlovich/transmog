@@ -16,10 +16,47 @@ CONF=/etc/transmog/config.json
 
 log() { logger -t transmog "switch $1: $2"; }
 
+# is_ipv4 accepts a dotted quad with no leading zeros, nothing else.
+is_ipv4() {
+	case $1 in
+	'' | *[!0-9.]* | .* | *. | *..*) return 1 ;;
+	esac
+	old_ifs=$IFS
+	IFS=.
+	# shellcheck disable=SC2086 # split on dots on purpose; only digits remain
+	set -- $1
+	IFS=$old_ifs
+	[ $# -eq 4 ] || return 1
+	for octet; do
+		case $octet in
+		[0-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5]) ;;
+		*) return 1 ;;
+		esac
+	done
+}
+
+# is_ipv6 accepts hex digits and colons only (at most 39 characters, at
+# least two colons, at most one "::"). Loose about groups, but nothing in
+# it can break out of the JSON string below.
+is_ipv6() {
+	case $1 in
+	'' | *[!0-9A-Fa-f:]* | *:::* | *::*::*) return 1 ;;
+	*:*:*) ;;
+	*) return 1 ;;
+	esac
+	[ ${#1} -le 39 ]
+}
+
 case "$1" in
 on)
 	want=$(jsonfilter -i "$CONF" -e '@.exit_node.host' 2>/dev/null)
 	[ -n "$want" ] || { log on "no exit_node.host in $CONF, nothing changed"; exit 1; }
+	# The value goes into a JSON request to GL's API: only an address
+	# literal may get there.
+	if ! is_ipv4 "$want" && ! is_ipv6 "$want"; then
+		log on "exit_node.host in $CONF is not an IP address, nothing changed"
+		exit 1
+	fi
 	;;
 off)
 	want=""
