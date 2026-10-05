@@ -1,0 +1,89 @@
+# gitleaks config for transmog: the default rules plus a few for the kind of
+# site data this project handles (tailnet addresses and names, MAC addresses,
+# Plex identities, Tailscale keys). Documentation values are allowed, so a
+# clean tree passes. Real site values belong in config.local.json, which is
+# gitignored.
+#
+#   gitleaks dir .     the working tree
+#   gitleaks git .     the history
+
+title = "transmog"
+
+[extend]
+useDefault = true
+
+# Documentation values used in code, tests and docs.
+[allowlist]
+description = "documentation and placeholder values"
+regexTarget = "match"
+regexes = [
+  '''\b203\.0\.113\.\d{1,3}\b''',     # TEST-NET-3 (RFC 5737)
+  '''\b198\.51\.100\.\d{1,3}\b''',    # TEST-NET-2
+  '''\b192\.0\.2\.\d{1,3}\b''',       # TEST-NET-1
+  '''\b2001:db8:''',                  # IPv6 documentation prefix (RFC 3849)
+  '''\b100\.64\.0\.\d{1,3}\b''',      # example tailnet addresses
+  '''(?i)\baa:bb:cc:dd:ee:ff\b''',    # example MAC
+  '''\b0123456789abcdef0123456789abcdef(01234567)?\b''', # placeholder Plex ID and hash
+]
+
+[[rules]]
+id = "tailscale-key"
+description = "Tailscale auth, API or OAuth client key"
+regex = '''\btskey-[a-z]+-[A-Za-z0-9]{6,}-[A-Za-z0-9]{10,}\b'''
+keywords = ["tskey-"]
+
+[[rules]]
+id = "plex-token"
+description = "Plex authentication token"
+regex = '''(?i)(?:x-plex-token|plex_token|plexonlinetoken)["'=:\s]+([A-Za-z0-9_-]{15,})'''
+secretGroup = 1
+keywords = ["plex"]
+
+[[rules]]
+id = "plex-machine-id"
+description = "A real Plex machineIdentifier (pins your server)"
+regex = '''(?i)(?:plex_machine_id|machineidentifier)["'=:\s]+([0-9a-f]{32,40})\b'''
+secretGroup = 1
+keywords = ["plex_machine_id", "machineidentifier"]
+
+[[rules]]
+id = "tailnet-address"
+description = "A Tailscale (CGNAT 100.64.0.0/10) address other than the documentation ones"
+regex = '''\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b'''
+keywords = ["100."]
+  [[rules.allowlists]]
+  description = "documentation and test addresses"
+  regexTarget = "match"
+  regexes = [
+    '''^100\.64\.0\.\d{1,3}$''',     # examples and the range itself (100.64.0.0/10)
+    '''^100\.100\.100\.100$''',      # Tailscale's MagicDNS resolver, the same for everyone
+    '''^100\.90\.1\.\d{1,3}$''',     # test fixtures
+    '''^100\.70\.0\.1$''',           # test fixture
+    '''^100\.101\.102\.103$''',      # test fixture (Plex's own documentation example)
+  ]
+
+[[rules]]
+id = "mac-address"
+description = "A MAC address other than the placeholders"
+regex = '''(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b'''
+keywords = [":"]
+  [[rules.allowlists]]
+  description = "placeholder MACs"
+  regexTarget = "match"
+  regexes = [
+    '''(?i)^aa:bb:cc:dd:ee:ff$''',
+    '''^00:00:00:00:00:00$''',
+    '''(?i)^ff:ff:ff:ff:ff:ff$''',
+    '''(?i)^94:83:c4:01:02:[0-9a-f]{2}$''', # GL.iNet vendor prefix with a made-up device part
+    '''(?i)^ae:12:34:56:78:9a$''',          # a made-up randomized (locally administered) MAC
+  ]
+
+[[rules]]
+id = "tailnet-name"
+description = "A tailnet DNS name (MagicDNS), which identifies an account"
+regex = '''(?i)\b[a-z0-9-]+\.ts\.net\b'''
+keywords = ["ts.net"]
+  [[rules.allowlists]]
+  description = "example tailnet"
+  regexTarget = "match"
+  regexes = ['''(?i)\btail1234\.ts\.net$''']
