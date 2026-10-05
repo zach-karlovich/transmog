@@ -24,6 +24,13 @@ func (h *HostSet) Add(host string) {
 	h.m[strings.ToLower(host)] = true
 }
 
+// Remove drops a host[:port] value, for an address no longer served.
+func (h *HostSet) Remove(host string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.m, strings.ToLower(host))
+}
+
 // Allowed reports whether a request's Host header is ours.
 func (h *HostSet) Allowed(host string) bool {
 	h.mu.RLock()

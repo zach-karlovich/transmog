@@ -209,17 +209,8 @@ func serveMain(args []string, stderr io.Writer) int {
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          logger,
 	}
-	listeners := &serve.Listeners{Server: srv, Hosts: hosts, Port: servePort}
-
-	fixed := []netip.AddrPort(listen)
-	if len(fixed) == 0 {
-		if scope == checks.ScopeRouter {
-			fixed = []netip.AddrPort{netip.AddrPortFrom(cfg.RouterAddr, servePort)}
-			listeners.Discover = discoverTailnet
-		} else {
-			fixed = []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), servePort)}
-		}
-	}
+	// Never the WAN: see serve.NewListeners and internal/serve/bind.go.
+	listeners := serve.NewListeners(srv, hosts, servePort, scope == checks.ScopeRouter, cfg.RouterAddr, listen)
 
 	logger.Printf("transmog %s serving (%s scope, every %s, keeping %d runs)", version, scope, interval, keep)
 	if scope == checks.ScopeRouter {
@@ -257,7 +248,7 @@ func serveMain(args []string, stderr io.Writer) int {
 			time.AfterFunc(5*time.Second, func() { _ = runner.Trigger("tunnel change", false) })
 		})
 	}
-	listeners.Run(ctx, fixed)
+	listeners.Run(ctx)
 	runner.Wait()
 	return exitOK
 }
@@ -307,31 +298,4 @@ func testServices(ctx context.Context, draft *config.Config, scope checks.Scope)
 	}
 	list = append(list, serviceChecks(draft, network, proof)...)
 	return checks.RunAll(ctx, scope, list, nil)
-}
-
-// discoverTailnet finds the router's own tailnet addresses and names, from
-// tailscaled when it answers, else from interface addresses. It only ever
-// returns tailnet addresses, so the server can never bind the WAN.
-func discoverTailnet() ([]netip.Addr, []string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	var addrs []netip.Addr
-	var names []string
-	if st, err := platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket); err == nil && st.Running() {
-		addrs = st.Addrs
-		if st.DNSName != "" {
-			names = append(names, st.DNSName, strings.SplitN(st.DNSName, ".", 2)[0])
-		}
-	} else if locals, err := platform.LocalAddrs(); err == nil {
-		for _, l := range locals {
-			addrs = append(addrs, l.Addr)
-		}
-	}
-	var out []netip.Addr
-	for _, a := range addrs {
-		if config.IsTailnet(a) && a.Is4() {
-			out = append(out, a)
-		}
-	}
-	return out, names
 }
