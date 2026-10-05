@@ -1,16 +1,21 @@
 // Package config loads and validates config.local.json.
 //
+// Every setting is optional. An empty file, or no file at all, is a valid
+// config: transmog then reports what it can see and skips what needs
+// site-specific values.
+//
 // Validation enforces the project's safety rule in code: every host we probe
 // directly (NAS, exit node, ACL targets) must be a tailnet address, inside a
-// subnet a tailnet node advertises (tailnet_routes), or the Beryl's LAN
+// subnet a tailnet node advertises (tailnet_routes), or the router's LAN
 // address, so a typo can never point a probe at the hotel or upstream
 // network. Targets must be IP literals: a hostname would add a DNS lookup
 // that an attacker on the path could spoof.
 //
-// Routing alone cannot prove a probe reaches home (a Beryl not on the tailnet
-// forwards 100.x to its WAN; subnet routes are private ranges a hotel may
-// reuse). Config therefore requires nas.plex_machine_id with nas.host, and
-// checks prove the NAS's identity before probing anything else.
+// Routing alone cannot prove a probe reaches home (a router not on the
+// tailnet forwards 100.x to its WAN; subnet routes are private ranges a
+// hotel may reuse). The checks therefore prove the NAS's identity
+// (nas.plex_machine_id) before probing anything else; without it, those
+// probes skip.
 package config
 
 import (
@@ -22,27 +27,37 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 )
 
 // Profile is the expected egress path.
 type Profile string
 
 const (
-	// ProfileHome: the exit node (homepi) is on; public IP must be the home IP.
+	// ProfileHome: the exit node at home is on; the public IP must be the
+	// home IP.
 	ProfileHome Profile = "home"
-	// ProfileDirect: the exit node is off; traffic leaves via the hotel WAN.
+	// ProfileDirect: a tunnel exists but the exit node is off; traffic
+	// leaves through the local network.
 	ProfileDirect Profile = "direct"
-	// ProfileUnset: no expectation configured; egress can only be reported.
+	// ProfileNone: no tunnel is expected at all. Tunnel checks skip, and
+	// the public IP is reported, not judged.
+	ProfileNone Profile = "none"
+	// ProfileUnset: automatic. Each run resolves it from the router's exit
+	// node setting or tailscaled; with neither, it is none.
 	ProfileUnset Profile = ""
 )
 
-// ParseProfile validates a profile name from config or a flag.
+// ParseProfile validates a profile name from config or a flag. "auto" is
+// accepted as a spelling of the empty (automatic) profile.
 func ParseProfile(s string) (Profile, error) {
 	switch p := Profile(strings.ToLower(strings.TrimSpace(s))); p {
-	case ProfileHome, ProfileDirect, ProfileUnset:
+	case ProfileHome, ProfileDirect, ProfileNone, ProfileUnset:
 		return p, nil
+	case "auto":
+		return ProfileUnset, nil
 	}
-	return ProfileUnset, fmt.Errorf("unknown egress profile %q (want home or direct)", s)
+	return ProfileUnset, fmt.Errorf("unknown egress profile %q (want home, direct, none or auto)", s)
 }
 
 // Tailnet address ranges assigned by Tailscale.
@@ -64,8 +79,8 @@ type Config struct {
 	HomeIPv6Prefix string `json:"home_ipv6_prefix"`
 	RouterLANIP    string `json:"router_lan_ip"`
 	RouterMAC      string `json:"router_mac"`
-	// TailnetRoutes are subnets a tailnet node (homepi) advertises as a subnet
-	// router, exactly as shown in the Tailscale admin console.
+	// TailnetRoutes are subnets a tailnet node at home advertises as a
+	// subnet router, exactly as shown in the Tailscale admin console.
 	TailnetRoutes []string `json:"tailnet_routes"`
 
 	NAS      NAS      `json:"nas"`
@@ -84,22 +99,27 @@ type Config struct {
 	// Assistant box, a second NAS. See Service.
 	Services []Service `json:"services"`
 
-	Profile     Profile          `json:"-"`
-	HomeAddr    netip.Addr       `json:"-"` // zero if unset
-	HomeV6      netip.Prefix     `json:"-"` // zero if unset
-	RouterAddr  netip.Addr       `json:"-"`
-	ACLBlocked  []netip.AddrPort `json:"-"`
-	ResolverNet []netip.Prefix   `json:"-"`
-	RoutedNets  []netip.Prefix   `json:"-"`
+	Profile    Profile      `json:"-"`
+	HomeAddr   netip.Addr   `json:"-"` // zero if unset
+	HomeV6     netip.Prefix `json:"-"` // zero if unset
+	RouterAddr netip.Addr   `json:"-"` // router_lan_ip, or detected (see SetRouterDetector)
+	RouterFrom string       `json:"-"` // "config", or how RouterAddr was detected
+	// RouterGuessed is set when router_lan_ip is empty and the detected
+	// address is not known to be the router (on a laptop it is only the
+	// default gateway). Probes through it are then refused.
+	RouterGuessed bool             `json:"-"`
+	ACLBlocked    []netip.AddrPort `json:"-"`
+	ResolverNet   []netip.Prefix   `json:"-"`
+	RoutedNets    []netip.Prefix   `json:"-"`
 }
 
-// NAS is the Synology running Plex, reached over the tailnet.
+// NAS is a home server running Plex, reached over the tailnet.
 type NAS struct {
 	Host          string `json:"host"`
 	PlexPort      int    `json:"plex_port"`
 	PlexMachineID string `json:"plex_machine_id"`
-	// BlockedPorts are services known to listen on the NAS (SSH, SMB, DSM)
-	// that the ACL must block. A real listener that times out is strong
+	// BlockedPorts are services known to listen on the NAS (SSH, SMB, the
+	// admin page) that the ACL must block. A real listener that times out is strong
 	// proof the ACL is filtering. nil means the defaults; [] means none.
 	BlockedPorts []int `json:"blocked_ports"`
 
@@ -144,7 +164,7 @@ const (
 	maxContains    = 64
 )
 
-// ExitNode is the home Pi (homepi). The ACL allows it as an exit node only.
+// ExitNode is the exit node at home. The ACL allows it as an exit node only.
 type ExitNode struct {
 	Host         string `json:"host"`
 	BlockedPorts []int  `json:"blocked_ports"`
@@ -152,7 +172,7 @@ type ExitNode struct {
 	Addr netip.Addr `json:"-"`
 }
 
-// ACL lists extra "ip:port" targets the Beryl must not reach.
+// ACL lists extra "ip:port" targets the router must not reach.
 type ACL struct {
 	Blocked []string `json:"blocked"`
 }
@@ -197,10 +217,13 @@ type Speed struct {
 
 // Defaults. Each one is overridable in config.local.json.
 var (
-	defaultRouterLANIP = "192.168.8.1" // GL.iNet factory LAN address
-	defaultPlexPort    = 32400
-	defaultNASBlocked  = []int{22, 445, 5000, 5001} // SSH, SMB, DSM http/https
-	defaultExitBlocked = []int{22}                  // SSH on homepi
+	defaultPlexPort = 32400
+	// Common NAS admin ports: SSH, SMB, and 5000/5001, the web admin ports
+	// several NAS systems use. A deliberate choice: a port that really
+	// listens and still times out is strong proof the ACL filters. Set
+	// nas.blocked_ports to match your own NAS.
+	defaultNASBlocked  = []int{22, 445, 5000, 5001}
+	defaultExitBlocked = []int{22} // SSH on the exit node
 	// Ad-serving hostnames that mainstream blocklists (AdGuard DNS filter)
 	// block. Not bare googlesyndication.com: lists block its ad servers, not
 	// the apex (verified 2026-09-23 against AdGuard DNS filter).
@@ -208,15 +231,15 @@ var (
 	defaultControlDomain = "example.com" // IANA-reserved, never on blocklists
 	// Quad9's resolvers query authoritative servers from WoodyNet (Packet
 	// Clearing House) space, often without reverse DNS. Verified 2026-09-23
-	// from the Beryl: whoami.akamai.net answered 74.63.17.x (74.63.16.0/20,
+	// from the router: whoami.akamai.net answered 74.63.17.x (74.63.16.0/20,
 	// WoodyNet). Other Quad9 sites may use other WoodyNet/PCH ranges; the
 	// resolver check prints the IP so a new range can be added to config.
 	//
 	// Cloudflare (DoH at cloudflare-dns.com, the second upstream that keeps
 	// DNS answering when Quad9's DoT drops a connection) queries from its own
 	// published ranges (cloudflare.com/ips-v4, fetched 2026-09-25). Seen from
-	// the Beryl: whoami.akamai.net answered from 104.16.0.0/13. A resolver in these
-	// ranges is Cloudflare's, whoever pointed at it.
+	// the router: whoami.akamai.net answered from 104.16.0.0/13. A resolver
+	// in these ranges is Cloudflare's, whoever pointed at it.
 	defaultResolverCIDRs = append([]string{"74.63.16.0/20"}, cloudflareV4...)
 	cloudflareV4         = []string{
 		"173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
@@ -240,6 +263,28 @@ var (
 	defaultMin4KMbps    = 50.0 // Plex 4K direct play is commonly 40-60 Mbps
 	defaultMin1080pMbps = 12.0 // high-bitrate 1080p
 )
+
+// FallbackRouterLANIP is the GL.iNet factory LAN address, used when
+// router_lan_ip is empty and detection finds nothing.
+const FallbackRouterLANIP = "192.168.8.1"
+
+// RouterDetector finds the router's LAN address when router_lan_ip is
+// empty. from says how ("br-lan", "default gateway"); guessed is set when
+// the address could not be confirmed to be the router.
+type RouterDetector func() (addr netip.Addr, from string, guessed bool)
+
+var routerDetector atomic.Pointer[RouterDetector]
+
+// SetRouterDetector installs the detector used for an empty router_lan_ip.
+// main sets it once at start, for the scope it runs in. Without one, the
+// fallback address is used.
+func SetRouterDetector(d RouterDetector) {
+	if d == nil {
+		routerDetector.Store(nil)
+		return
+	}
+	routerDetector.Store(&d)
+}
 
 // Default returns a config with every default applied and nothing
 // site-specific set.
@@ -279,6 +324,21 @@ func Load(path string) (cfg *Config, found bool, warnings []string, err error) {
 	return cfg, true, warnings, nil
 }
 
+// Errors splits an error from Load or Parse into one line per problem,
+// for a report or the page.
+func Errors(err error) []string {
+	if err == nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(err.Error(), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
 // ParseError means the JSON itself is malformed or has an unknown key.
 type ParseError struct{ Err error }
 
@@ -289,6 +349,9 @@ func (e *ParseError) Unwrap() error { return e.Err }
 // The Settings page saves through it, so the page can never write a config
 // that the service would refuse to start with.
 func Parse(raw []byte) (*Config, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		raw = []byte("{}") // an empty file is an empty config
+	}
 	cfg := &Config{}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields() // a misspelled key must not silently fall back to a default
@@ -323,8 +386,12 @@ func (c *Config) finish() error {
 			fail("home_ipv6_prefix %q: must be an IPv6 prefix like 2001:db8:1::/48", c.HomeIPv6Prefix)
 		}
 	}
-	if c.RouterAddr, err = netip.ParseAddr(c.RouterLANIP); err != nil || !c.RouterAddr.Is4() || !c.RouterAddr.IsPrivate() {
+	if c.RouterLANIP == "" {
+		c.detectRouter()
+	} else if c.RouterAddr, err = netip.ParseAddr(c.RouterLANIP); err != nil || !c.RouterAddr.Is4() || !c.RouterAddr.IsPrivate() {
 		fail("router_lan_ip %q: must be a private IPv4 address", c.RouterLANIP)
+	} else {
+		c.RouterFrom = "config"
 	}
 	if c.RouterMAC != "" && !validMAC(c.RouterMAC) {
 		fail("router_mac %q: must look like aa:bb:cc:dd:ee:ff", c.RouterMAC)
@@ -344,12 +411,12 @@ func (c *Config) finish() error {
 		}
 	}
 
+	// Without nas.plex_machine_id the NAS is not an error: plex-identity
+	// reads the ID (and offers it in Settings), and every other probe that
+	// needs proof of home skips until it is set.
 	if c.NAS.Host != "" {
 		if c.NAS.Addr, err = c.ourAddr(c.NAS.Host); err != nil {
 			fail("nas.host: %w", err)
-		} else if c.NAS.PlexMachineID == "" {
-			fail("nas.plex_machine_id: required with nas.host; transmog proves it reached your NAS before " +
-				"probing anything else (get it from http://<nas>:32400/identity on the home LAN)")
 		}
 	}
 	if c.ExitNode.Host != "" {
@@ -416,7 +483,6 @@ func (c *Config) applyDefaults() {
 			*v = d
 		}
 	}
-	setStr(&c.RouterLANIP, defaultRouterLANIP)
 	setStr(&c.DNS.ControlDomain, defaultControlDomain)
 	setStr(&c.Speed.URL, defaultSpeedURL)
 	if c.NAS.PlexPort == 0 {
@@ -449,6 +515,20 @@ func (c *Config) applyDefaults() {
 	if c.Speed.Min1080pMbps == 0 {
 		c.Speed.Min1080pMbps = defaultMin1080pMbps
 	}
+}
+
+// detectRouter fills RouterAddr for an empty router_lan_ip: from the
+// detector when it finds a private IPv4 address, else the GL.iNet factory
+// address.
+func (c *Config) detectRouter() {
+	if d := routerDetector.Load(); d != nil {
+		if a, from, guessed := (*d)(); a.Is4() && a.IsPrivate() {
+			c.RouterAddr, c.RouterFrom, c.RouterGuessed = a, from, guessed
+			return
+		}
+	}
+	c.RouterAddr = netip.MustParseAddr(FallbackRouterLANIP)
+	c.RouterFrom = "GL.iNet factory default"
 }
 
 // checkServices validates services; see Service for the rules.
