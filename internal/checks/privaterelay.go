@@ -3,7 +3,7 @@ package checks
 // private-relay: does this network opt out of iCloud Private Relay?
 //
 // With Private Relay on, Apple devices resolve DNS through Apple's relay
-// (Cloudflare/Akamai) instead of the network's resolver, so the Beryl's
+// (Cloudflare/Akamai) instead of the network's resolver, so the router's
 // AdGuard blocking and Quad9 upstream never see those lookups, and
 // /etc/resolv.conf still looks correct. Apple's documented network opt-out
 // is to make mask.icloud.com and mask-h2.icloud.com fail to resolve; devices
@@ -23,7 +23,7 @@ var relayHosts = []string{"mask.icloud.com", "mask-h2.icloud.com"}
 
 // PrivateRelay checks that the network blocks iCloud Private Relay.
 type PrivateRelay struct {
-	Resolver NamedResolver // the Beryl queried directly, or the system resolver on the router
+	Resolver NamedResolver // the router queried directly, or the system resolver on the router
 }
 
 func (PrivateRelay) Info() Info {

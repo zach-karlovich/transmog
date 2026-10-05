@@ -28,7 +28,7 @@ type Summary struct {
 	ID             string                   `json:"id"`
 	StartedAt      time.Time                `json:"started_at"`
 	Verdict        checks.Verdict           `json:"verdict"`
-	OffBeryl       bool                     `json:"off_beryl,omitempty"`
+	OffRouter       bool                     `json:"off_router,omitempty"`
 	ExpectedEgress string                   `json:"expected_egress"`
 	Checks         map[string]checks.Status `json:"checks"`
 	Speed          map[string]float64       `json:"speed,omitempty"`
@@ -37,7 +37,7 @@ type Summary struct {
 // Summarize builds the history entry for a report.
 func Summarize(r checks.Report) Summary {
 	s := Summary{
-		ID: RunID(r), StartedAt: r.StartedAt, Verdict: r.Verdict(), OffBeryl: r.OffBeryl,
+		ID: RunID(r), StartedAt: r.StartedAt, Verdict: r.Verdict(), OffRouter: r.OffRouter,
 		ExpectedEgress: r.ExpectedEgress, Checks: make(map[string]checks.Status, len(r.Results)),
 	}
 	for _, res := range r.Results {

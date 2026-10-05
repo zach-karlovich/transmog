@@ -1,11 +1,11 @@
 package checks
 
-// tailnet-routes: does the Beryl share the hotel network with the tailnet?
+// tailnet-routes: does the router share the hotel network with the tailnet?
 //
 // When an exit node is set, GL's Tailscale script advertises the LAN and
 // every WAN subnet (fw 4.8.1). Advertising is harmless; approval is not: an
 // approved WAN route lets tailnet peers reach the hotel network through the
-// Beryl, and makes the Beryl a relay into whatever network it is plugged into.
+// router, and makes the router a relay into whatever network it is plugged into.
 //
 // A pass proves: tailscaled is running and answered (positive control), and
 // no approved route of this node overlaps the current WAN subnet.

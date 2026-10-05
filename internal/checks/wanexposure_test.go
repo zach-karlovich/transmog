@@ -11,7 +11,7 @@ import (
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
-// The Beryl's firewall, as GL fw 4.8.1 ships it (abridged).
+// The router's firewall, as GL fw 4.8.1 ships it (abridged).
 const berylFirewall = `
 config defaults
 	option input 'ACCEPT'
@@ -72,7 +72,7 @@ func runExposure(t *testing.T, fw string, ls []platform.Listener) Outcome {
 	}.Run(context.Background())
 }
 
-func TestWANExposureBerylDefaults(t *testing.T) {
+func TestWANExposureGLDefaults(t *testing.T) {
 	o := runExposure(t, berylFirewall, berylListeners)
 	if o.Status != Pass || o.Value != "nothing open" {
 		t.Fatalf("got %+v", o)

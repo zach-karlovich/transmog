@@ -1,6 +1,6 @@
 package checks
 
-// remote-access: does anyone besides you have a way into the Beryl?
+// remote-access: does anyone besides you have a way into the router?
 //
 // GL routers can be managed from GL's cloud (GoodCloud) and reached through
 // a vendor remote terminal (rtty). Either gives a third party a standing

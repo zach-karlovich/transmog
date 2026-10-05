@@ -43,7 +43,7 @@ func TestExpectedProfilePrecedence(t *testing.T) {
 func TestLiveProfile(t *testing.T) {
 	cfg := checks.ExpectedProfile{Profile: config.ProfileHome, Source: "config"}
 	flag := checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "flag"}
-	homepi := []netip.Addr{netip.MustParseAddr("100.64.0.20")}
+	exitNode := []netip.Addr{netip.MustParseAddr("100.64.0.20")}
 	tests := []struct {
 		name   string
 		base   checks.ExpectedProfile
@@ -52,7 +52,7 @@ func TestLiveProfile(t *testing.T) {
 		want   config.Profile
 		source string
 	}{
-		{"exit node in use", cfg, platform.TailscaleStatus{BackendState: "Running", ExitNode: homepi},
+		{"exit node in use", cfg, platform.TailscaleStatus{BackendState: "Running", ExitNode: exitNode},
 			nil, config.ProfileHome, "tailscale exit node 100.64.0.20"},
 		{"no exit node", cfg, platform.TailscaleStatus{BackendState: "Running"},
 			nil, config.ProfileDirect, "tailscale, no exit node"},
@@ -60,7 +60,7 @@ func TestLiveProfile(t *testing.T) {
 			nil, config.ProfileHome, "config (tailscale stopped)"},
 		{"unreadable keeps config", cfg, platform.TailscaleStatus{},
 			errors.New("no socket"), config.ProfileHome, "config (tailscale unreadable)"},
-		{"flag wins", flag, platform.TailscaleStatus{BackendState: "Running", ExitNode: homepi},
+		{"flag wins", flag, platform.TailscaleStatus{BackendState: "Running", ExitNode: exitNode},
 			nil, config.ProfileDirect, "flag"},
 	}
 	for _, tt := range tests {
@@ -73,12 +73,12 @@ func TestLiveProfile(t *testing.T) {
 
 func TestRouterProfile(t *testing.T) {
 	cfg := checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "config"}
-	homepi := netip.MustParseAddr("100.64.0.20")
+	exitNode := netip.MustParseAddr("100.64.0.20")
 	other := netip.MustParseAddr("100.64.0.30")
 	running := func(exit ...netip.Addr) platform.TailscaleStatus {
 		return platform.TailscaleStatus{BackendState: "Running", ExitNode: exit}
 	}
-	home := platform.ExitNodeIntent{Enabled: true, ExitNode: homepi}
+	home := platform.ExitNodeIntent{Enabled: true, ExitNode: exitNode}
 	tests := []struct {
 		name   string
 		base   checks.ExpectedProfile
@@ -86,7 +86,7 @@ func TestRouterProfile(t *testing.T) {
 		want   config.Profile
 		source string
 	}{
-		{"intent home, in use", cfg, routerState{intent: home, switchOn: true, ts: running(homepi)},
+		{"intent home, in use", cfg, routerState{intent: home, switchOn: true, ts: running(exitNode)},
 			config.ProfileHome, "router: exit node 100.64.0.20, switch on"},
 		// The case this exists for: tailscaled dropped the exit node, so
 		// home is still expected and egress fails.
@@ -98,9 +98,9 @@ func TestRouterProfile(t *testing.T) {
 			config.ProfileHome, "router: exit node 100.64.0.20; tailscale stopped"},
 		{"no exit node set", cfg, routerState{intent: platform.ExitNodeIntent{Enabled: true}, ts: running()},
 			config.ProfileDirect, "router: no exit node set, switch off"},
-		{"tailscale disabled", cfg, routerState{intent: platform.ExitNodeIntent{ExitNode: homepi}},
+		{"tailscale disabled", cfg, routerState{intent: platform.ExitNodeIntent{ExitNode: exitNode}},
 			config.ProfileDirect, "router: tailscale disabled, switch off"},
-		{"no GL setting falls back to tailscaled", cfg, routerState{intentErr: errors.New("absent"), ts: running(homepi)},
+		{"no GL setting falls back to tailscaled", cfg, routerState{intentErr: errors.New("absent"), ts: running(exitNode)},
 			config.ProfileHome, "tailscale exit node 100.64.0.20"},
 		{"flag wins", checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "flag"}, routerState{intent: home},
 			config.ProfileDirect, "flag"},
@@ -220,13 +220,13 @@ func TestSetupJSONHelpers(t *testing.T) {
 
 // A port the user lists as an open service is not also required blocked.
 func TestWithoutServicesDropsOpenPorts(t *testing.T) {
-	hassbox := netip.MustParseAddr("100.64.0.20")
+	server := netip.MustParseAddr("100.64.0.20")
 	cfg := &config.Config{Services: []config.Service{
-		{Name: "hass", Addr: hassbox, Probe: config.ProbeHTTP, Port: 8123},
-		{Name: "hassbox", Addr: hassbox, Probe: config.ProbePing},
-		{Name: "hassbox-ssh", Addr: hassbox, Probe: config.ProbeBlocked, Port: 22},
+		{Name: "hass", Addr: server, Probe: config.ProbeHTTP, Port: 8123},
+		{Name: "server", Addr: server, Probe: config.ProbePing},
+		{Name: "server-ssh", Addr: server, Probe: config.ProbeBlocked, Port: 22},
 	}}
-	in := []netip.AddrPort{netip.AddrPortFrom(hassbox, 22), netip.AddrPortFrom(hassbox, 8123)}
+	in := []netip.AddrPort{netip.AddrPortFrom(server, 22), netip.AddrPortFrom(server, 8123)}
 	got := withoutServices(cfg, in)
 	if len(got) != 1 || got[0].Port() != 22 {
 		t.Fatalf("got %v", got)

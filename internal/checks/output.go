@@ -17,9 +17,9 @@ type Report struct {
 	Scope          Scope     `json:"scope"`
 	ExpectedEgress string    `json:"expected_egress"`
 	ExpectedSource string    `json:"expected_source"`
-	// OffBeryl is set when a client run happened on another router's
-	// network; travel-setup results were qualified by QualifyOffBeryl.
-	OffBeryl bool `json:"off_beryl,omitempty"`
+	// OffRouter is set when a client run happened on another router's
+	// network; travel-setup results were qualified by QualifyOffRouter.
+	OffRouter bool `json:"off_router,omitempty"`
 	// DurationMS is how long the whole run took, speed test included.
 	DurationMS int64 `json:"duration_ms,omitempty"`
 	// Uplink is the network the run went out on, when it could be read.

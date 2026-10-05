@@ -17,7 +17,7 @@ func ruleLookup(prio, table uint32) platform.Rule {
 	return platform.Rule{Priority: prio, Action: platform.ActLookup, Table: table, SuppressPrefixLen: -1}
 }
 
-// glPolicy is the Beryl's routing with the exit node on (GL fw 4.8.1),
+// glPolicy is the router's routing with the exit node on (GL fw 4.8.1),
 // optionally with the transmog kill switch.
 func glPolicy(killSwitch bool) platform.Policy {
 	toWAN := ruleLookup(0, 254)

@@ -205,7 +205,7 @@ type LANSide struct {
 	Prefix    netip.Prefix
 }
 
-// lanInterfaces finds the Beryl's LAN bridges: the one holding the router's
+// lanInterfaces finds the router's LAN bridges: the one holding the router's
 // LAN address, plus any other br-* bridge with an IPv4 address (guest Wi-Fi).
 func LANInterfaces(n Network) []LANSide {
 	seen := map[string]bool{}

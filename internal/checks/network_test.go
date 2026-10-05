@@ -9,11 +9,11 @@ import (
 )
 
 func TestPathTo(t *testing.T) {
-	mullvad := berylNet()
+	mullvad := lanNet()
 	mullvad.Locals = append(mullvad.Locals, platform.LocalAddr{Interface: "wg0", Addr: laptopMV})
 	mullvad.SourceAddr = routeAll(laptopMV)
 
-	otherVPN := berylNet()
+	otherVPN := lanNet()
 	otherVPN.Locals = append(otherVPN.Locals, platform.LocalAddr{Interface: "utun7", Addr: netip.MustParseAddr("172.16.9.9")})
 	otherVPN.SourceAddr = routeAll(netip.MustParseAddr("172.16.9.9"))
 
@@ -26,7 +26,7 @@ func TestPathTo(t *testing.T) {
 	router.Locals = append(router.Locals, platform.LocalAddr{Interface: "tailscale0", Addr: laptopTS})
 	router.SourceAddr = routeAll(laptopTS)
 
-	noGW := berylNet()
+	noGW := lanNet()
 	noGW.GatewayErr = platform.ErrNoDefaultRoute
 
 	tests := []struct {
@@ -35,13 +35,13 @@ func TestPathTo(t *testing.T) {
 		kind   PathKind
 		tunnel string
 	}{
-		{"on the Beryl LAN", berylNet(), PathBeryl, ""},
+		{"on the router LAN", lanNet(), PathRouter, ""},
 		{"on a hotel network", hotelNet(), PathOther, ""},
 		{"laptop Tailscale", tailscaleNet(), PathLocalTunnel, "Tailscale"},
 		{"Mullvad app", mullvad, PathLocalTunnel, "Mullvad (likely)"},
 		{"other VPN on utun", otherVPN, PathLocalTunnel, "VPN"},
 		{"10.64 on a normal NIC is not a tunnel", lanOnHotelSubnet, PathOther, ""},
-		{"router's own tailscale0", router, PathBeryl, ""},
+		{"router's own tailscale0", router, PathRouter, ""},
 		{"no route", Network{SourceAddr: noRoute}, PathNone, ""},
 		{"gateway unknown", noGW, PathOther, ""},
 	}
@@ -55,22 +55,22 @@ func TestPathTo(t *testing.T) {
 	}
 }
 
-func TestOnBerylLANRequiresMatchingGateway(t *testing.T) {
-	if !berylNet().OnBerylLAN() {
+func TestOnRouterLANRequiresMatchingGateway(t *testing.T) {
+	if !lanNet().OnRouterLAN() {
 		t.Error("beryl gateway should count")
 	}
-	if hotelNet().OnBerylLAN() {
+	if hotelNet().OnRouterLAN() {
 		t.Error("hotel gateway must not count")
 	}
-	n := berylNet()
+	n := lanNet()
 	n.GatewayErr = platform.ErrNoDefaultRoute
-	if n.OnBerylLAN() {
+	if n.OnRouterLAN() {
 		t.Error("gateway error must not count")
 	}
 }
 
 func TestGuardOwnGear(t *testing.T) {
-	if g := berylNet().guardOwnGear(nasIP); !g.allowed || g.taint != "" {
+	if g := lanNet().guardOwnGear(nasIP); !g.allowed || g.taint != "" {
 		t.Errorf("beryl path: %+v", g)
 	}
 	if g := tailscaleNet().guardOwnGear(nasIP); !g.allowed || !strings.Contains(g.taint, "NOT the router") {

@@ -46,8 +46,8 @@ func TestServiceValidation(t *testing.T) {
 func TestServicesLoad(t *testing.T) {
 	body := `{"services": [
 		{"name": "hass", "host": "100.64.0.20", "probe": "http", "port": 8123, "path": "/manifest.json", "contains": "Home Assistant"},
-		{"name": "hassbox-ssh", "host": "100.64.0.20", "probe": "blocked", "port": 22},
-		{"name": "hassbox", "host": "100.64.0.20", "probe": "ping"},
+		{"name": "server-ssh", "host": "100.64.0.20", "probe": "blocked", "port": 22},
+		{"name": "server", "host": "100.64.0.20", "probe": "ping"},
 		{"name": "adguard", "host": "192.168.8.1", "probe": "tcp", "port": 3000}
 	]}`
 	cfg, _, _, err := Load(writeConfig(t, body))

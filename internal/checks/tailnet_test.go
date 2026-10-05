@@ -35,10 +35,10 @@ func TestNASPing(t *testing.T) {
 		want  Status
 		value string
 	}{
-		{"reply", NASPing{Net: berylNet(), Proof: okProof(t), NAS: nasIP, Ping: ok}, Pass, "42ms (icmp-unprivileged)"},
-		{"filtered ICMP is only a warn", NASPing{Net: berylNet(), Proof: okProof(t), NAS: nasIP, Ping: filtered}, Warn, "no reply (icmp-unprivileged)"},
+		{"reply", NASPing{Net: lanNet(), Proof: okProof(t), NAS: nasIP, Ping: ok}, Pass, "42ms (icmp-unprivileged)"},
+		{"filtered ICMP is only a warn", NASPing{Net: lanNet(), Proof: okProof(t), NAS: nasIP, Ping: filtered}, Warn, "no reply (icmp-unprivileged)"},
 		{"foreign network", NASPing{Net: hotelNet(), NAS: nasIP, Ping: pingMustNotRun}, Skip, ""},
-		{"not configured", NASPing{Net: berylNet(), Ping: pingMustNotRun}, Skip, ""},
+		{"not configured", NASPing{Net: lanNet(), Ping: pingMustNotRun}, Skip, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -62,7 +62,7 @@ func plexServer(t *testing.T, body string, machineID string) PlexIdentity {
 		w.Write([]byte(body))
 	})
 	ap := netip.MustParseAddrPort(strings.TrimPrefix(srv.URL, "http://"))
-	return PlexIdentity{Net: berylNet(), Proof: &NASProof{Client: NewHTTPClient("tcp", time.Second), NAS: ap, MachineID: machineID}}
+	return PlexIdentity{Net: lanNet(), Proof: &NASProof{Client: NewHTTPClient("tcp", time.Second), NAS: ap, MachineID: machineID}}
 }
 
 const plexBody = `<?xml version="1.0" encoding="UTF-8"?>
@@ -189,7 +189,7 @@ func TestACLBlocked(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := ACLBlocked{
-				Net:     berylNet(),
+				Net:     lanNet(),
 				Proof:   okProof(t),
 				Dialer:  &blackholeDialer{drop: map[netip.AddrPort]bool{dropped: true}},
 				Control: tt.control,
@@ -214,7 +214,7 @@ func TestACLOfflineAndHostDown(t *testing.T) {
 	down := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.3"), 22)
 	run := func(targets ...netip.AddrPort) Outcome {
 		return ACLBlocked{
-			Net: berylNet(), Proof: okProof(t), Control: control, Targets: targets, Timeout: 100 * time.Millisecond,
+			Net: lanNet(), Proof: okProof(t), Control: control, Targets: targets, Timeout: 100 * time.Millisecond,
 			Dialer:       &blackholeDialer{drop: map[netip.AddrPort]bool{up: true, off: true, down: true, downCtl: true}},
 			Offline:      func(context.Context) map[netip.Addr]bool { return map[netip.Addr]bool{off.Addr(): true} },
 			HostControls: map[netip.Addr]netip.AddrPort{down.Addr(): downCtl},
@@ -237,7 +237,7 @@ func TestACLRunDeadlineIsNotAPass(t *testing.T) {
 	control := openListener(t)
 	dropped := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), 22)
 	c := ACLBlocked{
-		Net:     berylNet(),
+		Net:     lanNet(),
 		Proof:   okProof(t),
 		Dialer:  &blackholeDialer{drop: map[netip.AddrPort]bool{dropped: true}},
 		Control: control,
@@ -266,10 +266,10 @@ func TestACLNeverDialsForeignNetwork(t *testing.T) {
 }
 
 func TestACLSkips(t *testing.T) {
-	if got := (ACLBlocked{Net: berylNet()}).Run(context.Background()); got.Status != Skip {
+	if got := (ACLBlocked{Net: lanNet()}).Run(context.Background()); got.Status != Skip {
 		t.Errorf("no targets: got %s", got.Status)
 	}
-	c := ACLBlocked{Net: berylNet(), Targets: []netip.AddrPort{netip.AddrPortFrom(nasIP, 22)}}
+	c := ACLBlocked{Net: lanNet(), Targets: []netip.AddrPort{netip.AddrPortFrom(nasIP, 22)}}
 	if got := c.Run(context.Background()); got.Status != Skip || !strings.Contains(got.Detail, "positive control") {
 		t.Errorf("no control: got %s %q", got.Status, got.Detail)
 	}

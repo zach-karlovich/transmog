@@ -45,7 +45,7 @@ func svcCheck(spec config.Service) Service {
 		}
 	}
 	return Service{
-		Net: berylNet(), Proof: proofResult{}, Spec: spec,
+		Net: lanNet(), Proof: proofResult{}, Spec: spec,
 		Client: NewHTTPClient("tcp", 2*time.Second), Dialer: &net.Dialer{},
 	}
 }

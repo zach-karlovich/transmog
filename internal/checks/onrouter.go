@@ -1,13 +1,13 @@
 package checks
 
-// on-beryl: is this machine actually behind the Beryl?
+// on-router: is this machine actually behind the router?
 //
-// A pass proves: the default gateway has the Beryl's LAN IP AND the MAC
+// A pass proves: the default gateway has the router's LAN IP AND the MAC
 // configured in router_mac. Without router_mac the result is warn, because
 // every GL.iNet router ships with 192.168.8.1, including one a hotel might
 // run.
 //
-// A pass does NOT prove: that the Wi-Fi network is "your-wifi" (reading
+// A pass does NOT prove: that the Wi-Fi network is your own (reading
 // the SSID on macOS needs CoreWLAN and location permission, both out of
 // reach for a CGO-free binary).
 
@@ -18,8 +18,8 @@ import (
 	"strings"
 )
 
-// OnBeryl compares the default gateway with the configured router.
-type OnBeryl struct {
+// OnRouterCheck compares the default gateway with the configured router.
+type OnRouterCheck struct {
 	Net       Network
 	RouterMAC string // lowercase aa:bb:cc:dd:ee:ff, or "" when not configured
 	// NeighborMAC is platform.NeighborMAC in production.
@@ -29,11 +29,11 @@ type OnBeryl struct {
 	Nudge func(netip.Addr)
 }
 
-func (OnBeryl) Info() Info {
-	return Info{ID: "on-beryl", Category: "network", Scope: ScopeClient}
+func (OnRouterCheck) Info() Info {
+	return Info{ID: "on-router", Category: "network", Scope: ScopeClient}
 }
 
-func (c OnBeryl) Run(context.Context) Outcome {
+func (c OnRouterCheck) Run(context.Context) Outcome {
 	expected := c.Net.RouterAddr.String()
 	if c.RouterMAC != "" {
 		expected += " / " + c.RouterMAC
@@ -45,7 +45,7 @@ func (c OnBeryl) Run(context.Context) Outcome {
 
 	gw := c.Net.Gateway
 	value := gw.IP.String() + " via " + orDash(gw.Interface)
-	if !c.Net.OnBerylLAN() {
+	if !c.Net.OnRouterLAN() {
 		return Outcome{Status: Warn, Value: value, Expected: expected,
 			Detail: "not on the travel router: the default gateway is another router, so results describe this network, not the travel setup"}
 	}
@@ -77,7 +77,7 @@ func (c OnBeryl) Run(context.Context) Outcome {
 
 // readMAC returns the gateway's MAC, treating an incomplete neighbor entry
 // (all zeros) the same as a missing one.
-func (c OnBeryl) readMAC(ip netip.Addr) (net.HardwareAddr, error) {
+func (c OnRouterCheck) readMAC(ip netip.Addr) (net.HardwareAddr, error) {
 	mac, err := c.NeighborMAC(ip)
 	if err != nil || len(mac) == 0 {
 		return nil, err

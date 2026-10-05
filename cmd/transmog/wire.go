@@ -52,10 +52,10 @@ func snapshotNetwork(cfg *config.Config, scope checks.Scope) checks.Network {
 func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network checks.Network) []checks.Check {
 	var system checks.Resolver = net.DefaultResolver
 
-	// DNS checks ask the system resolver and, when we are on the Beryl's LAN,
-	// the Beryl directly, so a failure can be attributed.
+	// DNS checks ask the system resolver and, when we are on the router's LAN,
+	// the router directly, so a failure can be attributed.
 	dnsResolvers := []checks.NamedResolver{{Name: "system", Resolver: system}}
-	skippedBeryl := ""
+	skippedRouter := ""
 	switch {
 	case network.OnRouter:
 		// The router's own resolv.conf points at the WAN's DNS, not AdGuard
@@ -63,14 +63,14 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 		// ask: dnsmasq on the LAN address, which forwards to AdGuard.
 		system = checks.NewDirectResolver(netip.AddrPortFrom(cfg.RouterAddr, 53))
 		dnsResolvers = []checks.NamedResolver{{Name: "router " + cfg.RouterAddr.String(), Resolver: system}}
-	case network.OnBerylLAN():
+	case network.OnRouterLAN():
 		dnsResolvers = append(dnsResolvers, checks.NamedResolver{
 			Name: "router " + cfg.RouterAddr.String(), Resolver: checks.NewDirectResolver(netip.AddrPortFrom(cfg.RouterAddr, 53))})
 	default:
-		skippedBeryl = "direct query to the router skipped: not on its LAN"
+		skippedRouter = "direct query to the router skipped: not on its LAN"
 	}
 
-	// Private Relay is a property of the network's resolver: ask the Beryl
+	// Private Relay is a property of the network's resolver: ask the router
 	// directly when we can, so the answer is not skewed by this Mac's own
 	// relay settings.
 	relayResolver := dnsResolvers[len(dnsResolvers)-1]
@@ -93,7 +93,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 
 	return append([]checks.Check{
 		checks.Clock{Round: observers},
-		checks.OnBeryl{
+		checks.OnRouterCheck{
 			Net:         network,
 			RouterMAC:   cfg.RouterMAC,
 			NeighborMAC: platform.NeighborMAC,
@@ -131,7 +131,7 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Resolvers:     dnsResolvers,
 			AdDomains:     cfg.DNS.AdDomains,
 			ControlDomain: cfg.DNS.ControlDomain,
-			Skipped:       skippedBeryl,
+			Skipped:       skippedRouter,
 		},
 		checks.PrivateRelay{Resolver: relayResolver},
 		checks.DNSReliability{
@@ -307,7 +307,7 @@ func withoutServices(cfg *config.Config, targets []netip.AddrPort) []netip.AddrP
 }
 
 // peerTargets, on the router, adds every other online tailnet device (SSH
-// port) to what the ACL must block: the Beryl may reach only the NAS and
+// port) to what the ACL must block: the router may reach only the NAS and
 // the exit node, so a device added to the tailnet later is covered without
 // a config change. A timeout means the ACL dropped it; a refusal means the
 // ACL let the packet through.
@@ -620,7 +620,7 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 	if speed {
 		list = append(list, speedCheck(p.cfg, h.speed))
 	}
-	if done := h.checkDone; done != nil && network.OffBeryl() {
+	if done := h.checkDone; done != nil && network.OffRouter() {
 		// Live progress shows results already qualified, so a page never
 		// flashes a failure that the final report turns into a warning.
 		h.checkDone = func(r checks.Result) {
@@ -672,7 +672,7 @@ func (p pipeline) run(ctx context.Context, expect checks.ExpectedProfile, speed 
 		cancel()
 	}
 
-	report.OffBeryl = checks.QualifyOffBeryl(network, report.Results)
+	report.OffRouter = checks.QualifyOffRouter(network, report.Results)
 	report.Summary = checks.Summary(report.Results)
 	report.DurationMS = time.Since(report.StartedAt).Milliseconds()
 	return report

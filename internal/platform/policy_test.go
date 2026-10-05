@@ -22,9 +22,9 @@ func marked(r Rule, mark, mask uint32, invert bool) Rule {
 	return r
 }
 
-// berylPolicy is the Beryl's IPv4 policy with the exit node on, as seen on
+// glPolicy is the router's IPv4 policy with the exit node on, as seen on
 // GL firmware 4.8.1 (`ip rule`, tables main and 52; addresses changed).
-func berylPolicy() Policy {
+func glPolicy() Policy {
 	toLAN := lookup(0, 254)
 	toLAN.Dst = netip.MustParsePrefix("192.168.8.0/24")
 	toWAN := lookup(0, 254)
@@ -58,8 +58,8 @@ func berylPolicy() Policy {
 
 func isTailscaleRule(r Rule) bool { return r.Priority >= 5200 && r.Priority < 5300 }
 
-func TestResolveBerylWithTunnel(t *testing.T) {
-	p := berylPolicy()
+func TestResolveRouterWithTunnel(t *testing.T) {
+	p := glPolicy()
 	for _, mark := range []uint32{0, 0x8000} {
 		v := p.Resolve(Packet{IIF: "br-lan", Mark: mark, Src: lanHost, Dst: public})
 		if v.Dev() != "tailscale0" || v.Rule.Priority != 5270 {
@@ -72,8 +72,8 @@ func TestResolveBerylWithTunnel(t *testing.T) {
 	}
 }
 
-func TestResolveBerylWithoutTunnel(t *testing.T) {
-	p := berylPolicy().Without(isTailscaleRule, 52)
+func TestResolveRouterWithoutTunnel(t *testing.T) {
+	p := glPolicy().Without(isTailscaleRule, 52)
 
 	// Unmarked LAN traffic falls to the br-lan blackhole: fail-closed.
 	v := p.Resolve(Packet{IIF: "br-lan", Src: lanHost, Dst: public})

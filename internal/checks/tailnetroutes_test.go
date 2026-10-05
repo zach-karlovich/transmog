@@ -29,7 +29,7 @@ func runRoutes(approved, advertised []string, stErr error) Outcome {
 }
 
 func TestTailnetRoutes(t *testing.T) {
-	// What the Beryl looks like live: WAN advertised, only the LAN approved.
+	// What the router looks like live: WAN advertised, only the LAN approved.
 	o := runRoutes([]string{"192.168.8.0/24"}, []string{"192.168.8.0/24", "172.20.10.0/28"}, nil)
 	if o.Status != Pass || o.Detail == "" {
 		t.Fatalf("got %+v", o)

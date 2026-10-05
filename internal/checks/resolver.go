@@ -3,7 +3,7 @@ package checks
 // dns-resolver: which recursive resolver ultimately answers our queries?
 //
 // whoami.akamai.net returns the IP of the resolver that asked Akamai's
-// authoritative servers. With the Beryl set up correctly that is Quad9 (via
+// authoritative servers. With the router set up correctly that is Quad9 (via
 // AdGuard over DoT), not the hotel's resolver.
 //
 // A pass proves: that resolver IP is in dns.resolver_cidrs, its reverse
@@ -16,7 +16,7 @@ package checks
 // unrecognized resolver: a warning, with the range offered in Settings,
 // because operators add egress ranges and AdGuard's upstreams change.
 //
-// A pass does NOT prove: that the Beryl reaches Quad9 over encrypted DoT.
+// A pass does NOT prove: that the router reaches Quad9 over encrypted DoT.
 // If AdGuard falls back to plain DNS to 9.9.9.9, whoami still says Quad9
 // while the queries cross the hotel network in cleartext. That is only
 // visible on the router (v1 router-scope check).

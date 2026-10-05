@@ -24,7 +24,7 @@ const plexDirectHash = "0123456789abcdef0123456789abcdef"
 
 // PlexDirect checks that plex.direct names for the NAS are not rebind-blocked.
 type PlexDirect struct {
-	// Resolvers are queried in order: the system resolver, plus the Beryl
+	// Resolvers are queried in order: the system resolver, plus the router
 	// directly when we are on its LAN, so a block can be attributed.
 	Resolvers []NamedResolver
 	NAS       netip.Addr // zero when nas.host is not configured

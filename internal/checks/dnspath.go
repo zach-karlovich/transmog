@@ -1,8 +1,8 @@
 package checks
 
-// dns-path: does this machine send its DNS queries to the Beryl?
+// dns-path: does this machine send its DNS queries to the router?
 //
-// A pass proves: every nameserver in /etc/resolv.conf is the Beryl's LAN
+// A pass proves: every nameserver in /etc/resolv.conf is the router's LAN
 // address. On macOS this file mirrors the primary network service's DNS.
 //
 // A pass does NOT prove: that apps use the system resolver. Browsers with DoH
@@ -21,7 +21,7 @@ import (
 	"strings"
 )
 
-// DNSPath compares the system's configured nameservers with the Beryl.
+// DNSPath compares the system's configured nameservers with the router.
 type DNSPath struct {
 	Router netip.Addr
 	// ReadResolvConf returns the contents of /etc/resolv.conf.

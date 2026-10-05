@@ -4,10 +4,10 @@ package checks
 //
 // A pass proves: at least two independent operators saw the same public IPv4
 // address, and it matches the expected profile (home = the configured home
-// IP, meaning traffic exits through homepi).
+// IP, meaning traffic exits through the exit node).
 //
 // A pass does NOT prove: that every protocol takes the same path (only HTTPS
-// over TCP is measured; UDP/QUIC follow the same route at the Beryl because
+// over TCP is measured; UDP/QUIC follow the same route at the router because
 // the exit node carries all IP traffic). On a client the expected profile
 // comes from config or --expect, since a client cannot see the switch; on the
 // router it comes from GL's exit node setting, which the switch writes. The

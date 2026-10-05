@@ -113,7 +113,7 @@ func settledKicks(ctx context.Context, in <-chan struct{}) <-chan struct{} {
 
 // linkState is one sample: human-readable, compared as strings.
 type linkState struct {
-	tunnel string // "up via homepi-ip", "off (no exit node set)", "down: ..."
+	tunnel string // "up via 100.64.0.20", "off (no exit node set)", "down: ..."
 	uplink string // "Wi-Fi CoffeeShop via 10.20.0.1", "eth1 via 172.20.10.1", or "none"
 }
 

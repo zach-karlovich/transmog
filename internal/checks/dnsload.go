@@ -104,7 +104,7 @@ func (s dnsSample) ok() bool {
 }
 
 func (c DNSReliability) Run(ctx context.Context) Outcome {
-	if !c.Net.OnRouter && !c.Net.OnBerylLAN() {
+	if !c.Net.OnRouter && !c.Net.OnRouterLAN() {
 		return skipped("not on the router's LAN")
 	}
 	expected := "no drops, no SERVFAIL, uncached answers under " + slowUncached.String()

@@ -6,7 +6,7 @@ package checks
 var About = map[string]string{
 	"captive-portal":  "Asks Apple and Google over the hotel link whether anything intercepts plain web requests. Behind a portal, checks that need the internet pause.",
 	"clock":           "Compares this clock with the time websites report over HTTPS. A wrong clock breaks encrypted DNS and Tailscale.",
-	"on-beryl":        "Confirms this device's gateway is the travel router (IP and MAC), not another router.",
+	"on-router":        "Confirms this device's gateway is the travel router (IP and MAC), not another router.",
 	"client-tunnel":   "Looks for a VPN or Tailscale on this device. If one carries traffic, results describe it, not the router.",
 	"egress-ipv4":     "Asks three IP echo services where traffic comes from. Two must agree, and it must be your home IP.",
 	"egress-udp":      "The same question over UDP (QUIC, video calls), asked of three STUN servers.",

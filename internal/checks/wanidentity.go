@@ -1,6 +1,6 @@
 package checks
 
-// wan-identity: does the Beryl identify itself to every network it joins?
+// wan-identity: does the router identify itself to every network it joins?
 //
 // Two things follow a device from hotel to hotel: its MAC address on the
 // uplink, and the hostname it sends in DHCP requests. A locally
