@@ -1,56 +1,89 @@
 # transmog
 
-Network/security/privacy validation for a GL.iNet Beryl AX travel router (SSID `your-wifi`).
-Runs on the router as an agent (`serve`) and from a laptop on its LAN (`run`). User docs:
-[README](README.md), [docs/checks.md](docs/checks.md), [docs/configuration.md](docs/configuration.md),
-[docs/reference.md](docs/reference.md) (commands, page, building).
+Network, security and privacy checks for a travel router. Built for GL.iNet routers on firmware 4.x
+(OpenWrt underneath), and it also runs on other OpenWrt routers and on a laptop. It runs on the router
+as an agent (`serve`) and from a laptop on its LAN (`run`). A tunnel is optional: with no config and
+no Tailscale it still runs and reports on the router's own security settings; configuring a
+Tailscale exit node at home enables the tunnel checks.
+
+User docs: [README](README.md), [docs/checks.md](docs/checks.md),
+[docs/configuration.md](docs/configuration.md), [docs/reference.md](docs/reference.md) (commands,
+page, building), [docs/privacy.md](docs/privacy.md) (what transmog contacts and stores).
+
+Your own setup notes (hostnames, addresses, dated incidents) go in `CLAUDE.local.md` at the repo
+root. It is gitignored and never committed.
 
 ## Platform constraints
-- Must build and run on macOS arm64 and Linux amd64; deploys to linux/arm64 (GL fw 4.x, OpenWrt,
-  512 MB RAM, limited flash). Keep the binary small, no opkg dependencies, CGO_ENABLED=0 everywhere.
+- Must build and run on macOS arm64 and Linux amd64; deploys to linux/arm64 and other OpenWrt
+  architectures (small routers: around 512 MB RAM, limited flash). Keep the binary small, no opkg
+  dependencies, CGO_ENABLED=0 everywhere.
 - Makefile must work with macOS's GNU make 3.81 (no .ONESHELL or newer features). Shell scripts are
   POSIX sh: no bash 4 features, no `sed -i`, no GNU-only flags.
 - Discover routes, interfaces and addresses natively in Go (internal/platform, file build tags),
-  never by parsing `route`/`ip` output. Do checks natively too; shell out only to iperf3 and
-  tcpdump, and a missing binary is skip, not fail.
+  never by parsing `route`/`ip` output. Do checks natively too: the binary does not shell out
+  (there is no os/exec in the Go code). If a future check needs an external tool, a missing binary
+  is a skip, not a fail.
 - ICMP: unprivileged ("udp" ping) on darwin, privileged as root on the router, TCP-connect fallback.
   Report which method was used.
 
+## Profiles
+`expected_egress` is `home`, `direct`, `none`, or empty (auto, the default).
+- `home`: traffic should exit at home through a Tailscale exit node; egress must equal `home_ip`.
+- `direct`: a tunnel exists but the exit node is off.
+- `none`: no tunnel is expected. Tunnel checks skip with a reason; the router's security settings
+  are still checked and the observed public IP is still reported.
+- Auto resolves on every run: the GL exit node setting (the user's intent) wins, then tailscaled's
+  state, then `none` when there is neither. The report carries the resolved profile and its source.
+
 ## Rules
-- Only probe our own gear: the Beryl and the tailnet. Never scan the hotel/upstream network. Every
-  probe beyond one Plex /identity request waits until the identity matches plex_machine_id, because
-  routing through the Beryl alone does not prove the path reaches home.
+- Only probe your own gear: the router and the tailnet. Never scan the upstream (hotel, cafe)
+  network. Every tailnet probe beyond the single proof request (Plex `/identity`, or the first
+  `http` service with `contains` set) waits until the proof matches, because routing through the
+  router alone does not prove the path reaches home. Without a pinned proof those probes skip.
+- Probe targets must be tailnet addresses, inside `tailnet_routes`, or the router itself.
 - No pass without a positive control proving the measurement worked. Otherwise warn.
 - Egress quorum: at least 2 distinct operators must report the same public IP. Disagreement or too
   few answers is warn ("undetermined"), never pass. Discard private, CGNAT and wrong-family answers.
-  home_ip is an IP literal, never a DNS name.
+  `home_ip` is an IP literal, never a DNS name.
 - IPv6: decide from the local routing table first. No v6 route is a pass; public IPv6 outside
-  home_ipv6_prefix under the home profile is a fail (tunnel bypass).
+  `home_ipv6_prefix` under the home profile is a fail (tunnel bypass).
 - ACL check: a blocked target must time out. A refused connection means the ACL let the packet
   through, so it is a warn.
 - Egress "pass" depends on the expected profile and exit node state; read state, never assume.
-  Router mode takes the expected profile from GL's exit node setting (the user's intent), not from
-  tailscaled, and reads the side switch from GPIO.
-- Headline claims only what a finished run proved for the current setting; direct is never
-  "Protected". Each check declares Impact protection or health; only protection decides the headline.
-- Report, don't block. The kill switch is opt-in (`kill_switch`, default false) because it cut all
-  internet during a live tunnel outage on 2026-09-24. Nothing that can cut internet happens silently.
-- The HTTP server binds only to the LAN (192.168.8.1:8088) and the Beryl's Tailscale IP. Never WAN.
+  On a GL router the expected profile comes from GL's exit node setting (the user's intent), not
+  from tailscaled, and the side switch is read from GPIO.
+- The headline (verdict) is computed in Go and claims only what a finished run proved for the
+  current setting. Direct and none are never "Protected"; `home` without `home_ip` is "Not
+  verified". Each check declares Impact protection or health; only protection decides the headline.
+- Report, don't block. The kill switch is opt-in (`kill_switch`, default false) because it cuts all
+  internet during a tunnel outage. Nothing that can cut internet happens silently.
+- Missing or broken config never stops `serve`: it runs with defaults and shows the errors on the
+  page.
+- The HTTP server binds only to the router's LAN address and its Tailscale address (port 8088).
+  Never the WAN.
 - Settings saves use challenge-response with the router admin password; the password and its hash
   never cross the network.
 - install.sh never overwrites an existing router config.
-- No secrets, IPs or home addresses committed. Site-specific values live in config.local.json
-  (gitignored).
-- Style: no em dashes in docs, comments or UI copy.
+- No secrets, real IPs, MACs, hostnames or home addresses committed, in code, tests, docs, commit
+  messages or screenshots. Site-specific values live in `config.local.json` (gitignored). Use
+  documentation values: 203.0.113.x and 198.51.100.x for public addresses, 100.64.0.x for the
+  tailnet, 192.168.50.x for a home LAN, 10.20.0.x for an upstream network, `aa:bb:cc:dd:ee:ff` for
+  MACs. `.gitleaks.toml` allows exactly these.
+- Style: professional and light, written for a stranger. No emojis, no em dashes, and no en dashes
+  in prose, in docs, comments, UI copy or commit messages.
 
-## Gotchas (setup being validated)
-- GL fw 4.8.1 fails open: it marks LAN packets 0x8000 and rule 6000 sends them to main once
-  Tailscale's rules are gone. The kill switch (blackhole per br-* at priority 5299) closes it.
-- The Beryl masquerades LAN -> 100.64.0.0/10 on tailscale0 via /etc/firewall.user (added by hand
-  2026-09-25, not by install.sh) so hosts without accept-routes (hassbox) still answer.
-- Tailscale ACL intent: the Beryl (tagged) may reach only NAS:32400, hassbox:8123 and the exit node.
-- The laptop may run its own Tailscale or the Mullvad app; results then describe the laptop, not the
-  Beryl, so detect and warn loudly. There is no Mullvad exit node.
+## Gotchas (GL firmware and Tailscale)
+- GL firmware fails open (seen on 4.8.x): it marks LAN packets 0x8000 and ip rule 6000 sends them
+  to the main table once Tailscale's rules are gone, for example while Tailscale restarts on an
+  uplink reconnect. The kill switch (a blackhole rule per br-* at priority 5299) closes it.
+- A tailnet host that does not accept subnet routes answers the router but not devices on its LAN.
+  Masquerading LAN to 100.64.0.0/10 on tailscale0 fixes it (docs/configuration.md); install.sh does
+  not add it.
+- The router's tailnet identity should be tagged and allowed to reach only the services you check
+  and the exit node. Every other online peer's SSH port is treated as must-be-blocked.
+- A laptop may run its own Tailscale or VPN app; results then describe the laptop, not the router,
+  so detect it and warn loudly.
 
 ## Not built yet
-- Continuous tcpdump on WAN flagging non-Tailscale traffic; pushing run history home over the tailnet.
+- Continuous WAN capture flagging traffic outside the tunnel; pushing run history home over the
+  tailnet.
