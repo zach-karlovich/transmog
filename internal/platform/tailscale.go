@@ -1,13 +1,17 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -124,6 +128,59 @@ func localAPI(ctx context.Context, socket, method, path string, body io.Reader) 
 		return nil, fmt.Errorf("tailscaled: status %s", resp.Status)
 	}
 	return resp.Body, nil
+}
+
+// TailscaleState is one read of tailscaled: its own status and its peers,
+// from a single LocalAPI request. A run takes one and every check that
+// needs Tailscale shares it.
+type TailscaleState struct {
+	Status TailscaleStatus
+	Peers  []TailscalePeer
+	// Err is why tailscaled could not be read; nil when it answered.
+	Err error
+	// Absent is set when there is no tailscaled on this system at all (its
+	// socket does not exist), as opposed to one that does not answer.
+	Absent bool
+}
+
+// Running reports whether tailscaled answered and is connected.
+func (s TailscaleState) Running() bool { return s.Err == nil && s.Status.Running() }
+
+// ExitEndpoint is the public address Tailscale reaches the current exit
+// node at over a direct path; invalid when relayed or unknown.
+func (s TailscaleState) ExitEndpoint() netip.Addr {
+	for _, p := range s.Peers {
+		if p.ExitNode && p.Online && p.CurAddr.IsValid() {
+			return p.CurAddr.Addr().Unmap()
+		}
+	}
+	return netip.Addr{}
+}
+
+// ReadTailscale takes one snapshot of tailscaled: status and peers in one
+// request.
+func ReadTailscale(ctx context.Context, socket string) TailscaleState {
+	if _, err := os.Stat(socket); errors.Is(err, fs.ErrNotExist) {
+		return TailscaleState{Err: errors.New("tailscaled is not installed (no LocalAPI socket)"), Absent: true}
+	}
+	body, err := localAPI(ctx, socket, http.MethodGet, "/localapi/v0/status", nil)
+	if err != nil {
+		return TailscaleState{Err: err}
+	}
+	defer body.Close()
+	raw, err := io.ReadAll(io.LimitReader(body, 4<<20))
+	if err != nil {
+		return TailscaleState{Err: fmt.Errorf("tailscaled: %w", err)}
+	}
+	st, err := ParseTailscaleStatus(bytes.NewReader(raw))
+	if err != nil {
+		return TailscaleState{Err: err}
+	}
+	peers, err := ParseTailscalePeers(bytes.NewReader(raw))
+	if err != nil {
+		return TailscaleState{Err: err}
+	}
+	return TailscaleState{Status: st, Peers: peers}
 }
 
 // ParseTailscaleStatus decodes a LocalAPI status document. Separate from
