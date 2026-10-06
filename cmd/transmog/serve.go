@@ -60,7 +60,7 @@ func parseServeFlags(args []string, stderr io.Writer) (serveFlags, bool) {
 	fs.StringVar(&o.scope, "scope", "", "override scope detection: client or router")
 	fs.StringVar(&o.out, "out", "", "directory for reports (default: runs/, or /tmp/transmog on the router)")
 	fs.DurationVar(&o.interval, "interval", 15*time.Minute, "time between scheduled runs")
-	fs.IntVar(&o.keep, "keep", 96, "number of runs to keep")
+	fs.IntVar(&o.keep, "keep", -1, "number of runs to keep; 0 keeps every run (default 96 on the router, 0 elsewhere)")
 	fs.StringVar(&o.journal, "journal", "", "file for the change journal (default: /etc/transmog/journal.log on the router, memory elsewhere)")
 	fs.Var(&o.listen, "listen", "address to serve on, repeatable (default: the router's LAN and tailnet IPs on the router, 127.0.0.1 elsewhere)")
 	if err := fs.Parse(args); err != nil {
@@ -114,6 +114,9 @@ func serveMain(args []string, stderr io.Writer) int {
 		return exitUsage
 	}
 	setRouterDetector(scope)
+	if keep < 0 {
+		keep = defaultKeep(scope)
+	}
 
 	logger := log.New(stderr, "", log.LstdFlags)
 	log.SetOutput(stderr)
@@ -219,6 +222,11 @@ func serveMain(args []string, stderr io.Writer) int {
 	}
 	// Never the WAN: see serve.NewListeners and internal/serve/bind.go.
 	listeners := serve.NewListeners(srv, hosts, servePort, scope == checks.ScopeRouter, cfg.RouterAddr, listen)
+	if scope == checks.ScopeRouter {
+		// HTTPS on the tailnet address with tailscaled's certificate, when
+		// the tailnet issues one; plain HTTP otherwise and on the LAN.
+		listeners.TLS = &serve.TailnetTLS{Fetch: serve.TailnetCertFetcher(platform.TailscaleSocket)}
+	}
 
 	logger.Printf("transmog %s serving (%s scope, every %s, keeping %d runs)", version, scope, interval, keep)
 	if scope == checks.ScopeRouter {
@@ -292,7 +300,7 @@ func startWatchers(ctx context.Context, ag *agent.Agent, cfg func() *config.Conf
 	// are carried over, so a deploy right after a switch flip or an
 	// outage does not report them again.
 	ag.RecordOutageFlows(cfg)
-	go watchLeaks(ctx, ag, ag.WatchLeaks(), cfg, intent, journal)
+	go watchLeaks(ctx, ag, ag.WatchLeaks(), cfg, intent, journal, logger)
 	go watchKillSwitch(ctx, logger, func() bool { return cfg().KillSwitch }, func() {
 		journal.Add("switch", describeIntent())
 		// Let Tailscale settle before checking the new state.

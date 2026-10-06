@@ -142,6 +142,7 @@ if [ "$(uci -q get switch-button.@main[0].func 2>/dev/null)" = transmog ]; then
 	uci delete switch-button.@main[0].func && uci commit switch-button
 fi
 rm -f /usr/bin/transmog /usr/bin/transmog.new /etc/init.d/transmog /etc/hotplug.d/iface/99-transmog /etc/gl-switch.d/transmog.sh
+rm -f /etc/transmog/switch.last /etc/transmog/switch.last.tmp
 if [ -f /etc/nginx/conf.d/transmog.conf ]; then
 	rm -f /etc/nginx/conf.d/transmog.conf
 	nginx -s reload 2>/dev/null
@@ -436,6 +437,12 @@ for f in $files; do
 	grep -qxF "$f" /etc/sysupgrade.conf || echo "$f" >>/etc/sysupgrade.conf
 done
 /etc/init.d/transmog enable
+# The egress observers and the firmware check speak HTTPS. Without a CA
+# bundle every certificate fails and those checks warn (never pass falsely),
+# so say so now. GL firmware ships the bundle; a plain OpenWrt build may not.
+if [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/ssl/cert.pem ]; then
+	echo "note: no CA bundle (/etc/ssl/certs/ca-certificates.crt); the public IP and firmware checks will warn until one is installed: opkg install ca-bundle"
+fi
 echo "installed: $(/usr/bin/transmog version)"
 echo "$lan $name" >&3
 EOF

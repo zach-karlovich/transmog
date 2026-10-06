@@ -38,7 +38,7 @@ These run only on a laptop (or any client on the LAN), and describe that device.
 | VPN on this device | `client-tunnel` | Laptop | Protection | Public IPv4, public IPv6 and the home server are all routed outside any VPN or Tailscale on this device | Never. A tunnel on the laptop is a warning: results then describe the laptop, not the router |
 | DNS goes to the router | `dns-path` | Laptop | Protection | Every nameserver in `/etc/resolv.conf` is the router | Never. DNS pointing elsewhere is a warning |
 
-## Where traffic exits
+## Public IP and leaks
 
 | Name | ID | Runs on | Impact | A pass needs | Skips when |
 |---|---|---|---|---|---|
@@ -47,7 +47,7 @@ These run only on a laptop (or any client on the LAN), and describe that device.
 | IPv6 | `egress-ipv6` | Both | Protection | No IPv6 route at all, or IPv6 exits inside `home_ipv6_prefix`, or IPv6 goes into the tunnel and is dropped there | No internet |
 | If the tunnel drops | `fail-closed` | Router | Protection | LAN traffic is routed into the tunnel now. With the kill switch on, it would also be dropped if Tailscale's rules disappeared | No tunnel, direct mode, or no traffic mode |
 | Leaks right now | `lan-leak` | Router | Protection | For a few seconds, no active LAN connection leaves through the upstream network, and the router's own tunnel traffic is seen (the positive control) | No tunnel, direct mode, no traffic mode, or no LAN device was active |
-| Leaks between runs | `leak-watch` | Router | Protection | The same watch, every 10 seconds between runs, saw no leak since the last run | No tunnel, `transmog run` (only `serve` watches), the service just started, or the router was in direct mode |
+| Leaks between runs | `leak-watch` | Router | Protection | The same judgment applied to every new connection the kernel reports between runs (and to a read of the whole table every 10 seconds, which catches up after a missed event) saw no leak since the last run | No tunnel, `transmog run` (only `serve` watches), the service just started, or the router was in direct mode |
 
 Under direct mode, the egress checks warn by design, and the headline already says so. With no
 tunnel, they pass and report the address, since there is nothing to compare it with.
@@ -78,7 +78,7 @@ with a `contains` text. Until that matches, the other probes skip and say so.
 |---|---|---|---|---|---|
 | Home server ping | `nas-ping` | Both | Health | The home server answers. The method is shown: ICMP, or a TCP connect to the Plex port | No tunnel, no `nas.host`, or the path is not proven |
 | Reached home | `plex-identity` | Both | Health; a different server at a subnet-routed address is protection | Plex answers with the pinned machine ID. Without one pinned, it passes and offers the ID in Settings | No tunnel, no `nas.host`, or the route to it does not go through the router or a tailnet interface |
-| Tailscale access rules | `acl-blocked` | Both | Protection | Every port that must be blocked times out, while the Plex port (the positive control) connects. On the router this includes SSH on up to 12 other online tailnet devices | No tunnel, no `nas.host`, nothing to test, or the path is not proven |
+| Tailscale access rules | `acl-blocked` | Both | Protection | Every port that must be blocked times out, while the Plex port, or without Plex the `http` service with a pinned text (the positive control), connects. On the router this includes SSH on up to 12 other online devices of your own tailnet | No tunnel, neither `nas.host` nor an `http` service with `contains`, nothing to test, or the path is not proven |
 | Tailscale key | `tailscale-key` | Router | Protection | Tailscale is connected and its key does not expire, or has more than 14 days left | No tunnel, or Tailscale is not installed |
 | Shared networks | `tailnet-routes` | Router | Protection | Tailscale is running, and no approved route of the router overlaps the upstream network | No tunnel, or Tailscale is not installed |
 | (your service's name) | `svc-<name>` | Both | Health; a `blocked` probe is protection | What the probe asks for: a ping reply, an open port, an HTTP status and text, or a port that times out (see [configuration.md](configuration.md#your-own-services)) | The path is not proven, or a `blocked` probe has no open port on the same host to act as its control |
@@ -90,13 +90,13 @@ On the router, service probes leave from its LAN address, as a phone's would. A 
 answers the router but not its LAN is reported as "router only" (see
 [configuration.md](configuration.md#router-only-services)).
 
-## Router settings
+## Router security
 
 These read the router's own configuration. Nothing is sent to the upstream network.
 
 | Name | ID | Runs on | Impact | A pass needs | Skips when |
 |---|---|---|---|---|---|
-| Open ports | `wan-exposure` | Router | Protection | The firewall lets no listening service, and no port forward, be reached from the upstream network | Never |
+| Firewall to the WAN | `wan-exposure` | Router | Protection | The firewall config lets no listening service, and no port forward, be reached from the upstream network (it reads the config, not the live rules) | Never |
 | Router identity | `wan-identity` | Router | Protection (warns, never fails) | The uplink's MAC is randomized and the DHCP hostname does not name the router model | Never |
 | Remote access | `remote-access` | Router | Protection | GL's cloud management (GoodCloud) is off and no remote terminal (rtty) runs | Not GL.iNet firmware |
 | Wi-Fi security | `wifi-security` | Router | Protection | Every enabled access point uses WPA2 or WPA3 with a strong key, WPS is off, and a guest network keeps its clients apart. Keys are measured, never shown | The router has no Wi-Fi |

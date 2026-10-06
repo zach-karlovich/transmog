@@ -4,16 +4,18 @@ import "strings"
 
 // SectionTitles maps a check category to the heading it is grouped under.
 // The terminal and the web page both use it, so they group the same way.
-// Headings name what the checks are about, in plain words: "network" and
-// "tunnel" checks only run on a laptop and describe that laptop.
+// Headings name what the checks are about, in plain words, with the same
+// nouns the vitals and the posture line use ("Public IP", "Router
+// security"): "network" and "tunnel" checks only run on a laptop and
+// describe that laptop.
 var SectionTitles = map[string]string{
 	"connection":  "Internet connection",
 	"network":     "This device",
 	"tunnel":      "This device",
-	"egress":      "Where traffic exits",
+	"egress":      "Public IP and leaks",
 	"dns":         "DNS",
 	"tailnet":     "Home over Tailscale",
-	"router":      "Router settings",
+	"router":      "Router security",
 	"performance": "Speed",
 }
 

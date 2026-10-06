@@ -8,9 +8,10 @@ package checks
 // packet reached the host, i.e. the ACL let it through and nothing happened
 // to be listening. That is a warn, not a pass.
 //
-// Positive control: NAS:32400 must connect in the same run. If it does not,
-// the tailnet path itself is broken and every timeout is meaningless, so the
-// whole result is inconclusive.
+// Positive control: NAS:32400 (or, without Plex, the http service that
+// proves the path reaches home) must connect in the same run. If it does
+// not, the tailnet path itself is broken and every timeout is meaningless,
+// so the whole result is inconclusive.
 //
 // Default targets are services known to listen on our own gear (NAS SSH,
 // SMB, NAS admin; exit node SSH). A real listener that times out is strong proof that
@@ -45,10 +46,12 @@ type Dialer interface {
 
 // ACLBlocked probes targets that the ACL must block.
 type ACLBlocked struct {
-	Net     Network
-	Proof   *NASProof // required before probing subnet-routed targets
-	Dialer  Dialer
-	Control netip.AddrPort   // NAS:32400; zero when nas.host is not configured
+	Net    Network
+	Proof  Prover // required before probing subnet-routed targets
+	Dialer Dialer
+	// Control is a port on our own gear that must connect: NAS:32400, or
+	// the anchor http service without Plex. Zero when there is neither.
+	Control netip.AddrPort
 	Targets []netip.AddrPort // must all be blocked
 	Timeout time.Duration    // per dial; aclDialTimeout when zero
 	// Offline returns tailnet addresses of peers Tailscale lists as offline
@@ -78,8 +81,8 @@ func (c ACLBlocked) Run(ctx context.Context) Outcome {
 	if len(c.Targets) == 0 {
 		return skipped("no ACL targets configured")
 	}
-	if !c.Control.IsValid() {
-		return skipped("needs nas.host: NAS:32400 is the positive control for the ACL test")
+	if !c.Control.IsValid() || c.Proof == nil {
+		return skipped("needs nas.host or an http service with a pinned text: a port that must connect is the positive control for the ACL test")
 	}
 
 	gate := admit(ctx, c.Net, c.Proof, c.Control.Addr())

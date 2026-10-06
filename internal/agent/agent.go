@@ -161,15 +161,19 @@ func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.Expecte
 	tsCtx, cancel := context.WithTimeout(ctx, tailscaleTimeout)
 	ts := platform.ReadTailscale(tsCtx, platform.TailscaleSocket) // the one snapshot this run uses
 	cancel()
-	expect := Resolve(base, readInputs(a.scope, cfg, ts))
+	in := readInputs(a.scope, cfg, ts)
+	expect := Resolve(base, in)
 
 	report := checks.Report{
 		Tool: "transmog", Version: a.version, StartedAt: time.Now().UTC(), Scope: a.scope,
 		ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
-		ConfigErrors: a.ConfigErrors(),
+		ConfigErrors: a.ConfigErrors(), Fixes: intentFixes(cfg, in),
 	}
 	if expect.Profile == config.ProfileUnset {
 		report.ExpectedEgress = "unset"
+	}
+	if a.scope == checks.ScopeRouter {
+		report.KillSwitch = map[bool]string{true: "on", false: "off"}[cfg.KillSwitch]
 	}
 
 	network := a.Network(cfg)

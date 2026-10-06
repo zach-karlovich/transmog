@@ -460,11 +460,15 @@
   const MODE = { home: "home", direct: "direct", none: "no tunnel", unset: "not set", "": "not set" };
   const modeName = (p) => (p in MODE ? MODE[p] : p);
 
+  // The note says who chose the mode, in the same words as the live intent
+  // (intentNow): the side switch when its position matches, else the
+  // router's setting, else tailscaled ("auto").
   function expectation(report) {
-    const src = report.expected_source || "";
+    const src = report.expected_source || "", p = report.expected_egress;
     const sw = src.match(/switch (on|off)/);
-    const how = sw ? "switch " + sw[1] : /^router/.test(src) ? "router" : /^auto/.test(src) ? "auto" : "";
-    return { value: modeName(report.expected_egress), note: how };
+    const bySwitch = sw && ((sw[1] === "on" && p === "home") || (sw[1] === "off" && p === "direct"));
+    const how = bySwitch ? "switch" : /^router/.test(src) ? "router" : /^(auto|tailscale)/.test(src) ? "auto" : "";
+    return { value: modeName(p), note: how };
   }
 
   function uplinkParts(u) {
@@ -514,9 +518,15 @@
       const m = ping.value.match(/^([\d.]+)\s*ms/);
       add("Home", m ? m[1] + " ms" : ping.value, "", ping.status === "pass" ? "" : ping.status);
     }
+    // What a tunnel drop does to the LAN: with the kill switch off, traffic
+    // uses the hotel network until Tailscale is back.
+    if (report.kill_switch) add("Kill switch", report.kill_switch, report.kill_switch === "off" ? "leaks if the tunnel drops" : "");
     const sp = state.speed.length ? state.speed[state.speed.length - 1] : null;
-    if (sp && sp.metrics) {
-      add("Speed", fmt(sp.metrics.down_mbps, 0) + " / " + fmt(sp.metrics.up_mbps, 0), "Mbps", sp.status === "pass" ? "" : sp.status);
+    if (sp && sp.metrics && isNum(sp.metrics.down_mbps)) {
+      const k4 = SPEED_MARKS.min_4k_mbps || 0, k1080 = SPEED_MARKS.min_1080p_mbps || 0;
+      const down = sp.metrics.down_mbps;
+      const why = down >= k4 || !k4 ? "" : down >= k1080 ? "below 4K" : "below 1080p";
+      add("Speed", fmt(down, 0) + " down · " + fmt(sp.metrics.up_mbps, 0) + " up", "Mbps" + (why ? ", " + why : ""), sp.status === "pass" ? "" : sp.status);
     }
   }
 
@@ -541,6 +551,11 @@
       bar.firstElementChild.style.width = (total ? Math.round((100 * done) / total) : 0) + "%";
     } else {
       status.textContent = state.message;
+      if (state.message && state.messageLink) {
+        const a = el("a", null, state.messageLink.text);
+        a.href = state.messageLink.href;
+        status.append(" ", a);
+      }
       bar.hidden = true;
     }
     chrono();
@@ -600,6 +615,7 @@
 
   async function start(speed) {
     state.message = "";
+    state.messageLink = null;
     state.error = false;
     try {
       const res = await fetch("/api/run", {
@@ -619,12 +635,16 @@
         state.message = body.error ? cap(body.error) : "The checks just ran.";
         if (wait > 0 && !/\d+ ?s\b/.test(state.message)) state.message = trimDot(state.message) + ". Try again in " + wait + " s.";
         if (wait > 0) holdRun(wait);
+      } else if (res.status === 401 && speed) {
+        // The speed test spends the uplink's data, so it asks for the admin.
+        state.message = body.error || "Sign in to run the speed test.";
+        state.messageLink = { text: "Sign in", href: "#settings" };
       } else {
         state.message = body.error || "Request failed (" + res.status + ")";
         state.error = true;
       }
     } catch (e) {
-      state.message = "Houston, we've had a problem: cannot reach the service.";
+      state.message = "Houston, we've had a problem: cannot reach the service. Is the router on, and is this device on its Wi-Fi? Then try again.";
       state.error = true;
     }
     renderAll();
@@ -693,13 +713,21 @@
     return s;
   }
 
-  function axis() {
+  // The column heads, once above the table: what the count and the strip
+  // mean. The same row serves the Health block.
+  // Column heads for a strip table: what the name and value columns hold,
+  // and the time span the strips cover. The speed strips are per test, not
+  // per hour, so their span is "older tests to the latest".
+  function axis(name, value, span) {
     const a = el("div", "axis");
-    a.append(el("span"), el("span"), el("span"));
-    const span = el("span");
-    const hours = WINDOW_MS / 3600000;
-    span.append(el("span", null, "← " + (hours >= 1 ? Math.round(hours) + " h" : Math.round(hours * 60) + " min")), el("span", null, "now"));
-    a.appendChild(span);
+    a.append(el("span"), el("span", null, name), el("span", null, value));
+    const time = el("span");
+    if (span) time.append(el("span", null, span[0]), el("span", null, span[1]));
+    else {
+      const hours = WINDOW_MS / 3600000;
+      time.append(el("span", null, "← " + (hours >= 1 ? Math.round(hours) + " h" : Math.round(hours * 60) + " min")), el("span", null, "now"));
+    }
+    a.appendChild(time);
     return a;
   }
 
@@ -722,7 +750,7 @@
     const root = $("checks");
     // Re-rendering replaces the rows; keep keyboard focus on the same one.
     const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : "";
-    root.replaceChildren(axis());
+    root.replaceChildren(axis("check · passed/checked", "found"));
     for (const g of groupsOf(shownResults())) {
       const problems = g.rows.filter((r) => !r.pending && (r.status === "warn" || r.status === "fail"));
       const open = state.openGroups.has(g.title);
@@ -750,12 +778,17 @@
   // The section's own line: its worst status, how many passed, the values
   // that sum it up, and the history of all its checks together. The whole
   // line folds and unfolds on click; its name is the button for keyboards.
+  // A health problem (a service down, slow DNS) does not color the row it
+  // sits in: color marks what weakens protection, and the Health block
+  // shows the problem in color once.
+  const healthProblem = (r) => !r.pending && isHealth(r) && (r.status === "warn" || r.status === "fail");
+
   function sectionRow(g, problems, open) {
     const pending = g.rows.filter((r) => r.pending).length;
     const counted = g.rows.filter((r) => !r.pending && r.status !== "skip");
     const passed = counted.filter((r) => r.status === "pass").length;
     let worst = "pass";
-    for (const r of g.rows) if (!r.pending && RANK[r.status] > RANK[worst]) worst = r.status;
+    for (const r of g.rows) if (!r.pending && !healthProblem(r) && RANK[r.status] > RANK[worst]) worst = r.status;
     if (!counted.length && !pending) worst = "skip";
 
     const div = el("div", "row section " + (pending ? "pending" : worst));
@@ -765,16 +798,17 @@
     btn.title = (open ? "Fold " : "Show every check in ") + g.title;
     // Nothing counted (every check skipped): no "0/0".
     const count = pending ? (g.rows.length - pending) + "/" + g.rows.length : counted.length ? passed + "/" + counted.length : "";
-    const countEl = el("span", "count", count);
-    countEl.setAttribute("aria-hidden", "true");
     const spoken = pending ? (g.rows.length - pending) + " of " + g.rows.length + " done"
       : counted.length ? passed + " of " + counted.length + " passed" : "skipped";
+    const countEl = el("span", "count", count);
+    countEl.setAttribute("aria-hidden", "true");
+    countEl.title = spoken;
     btn.append(el("span", "name", g.title), countEl, el("span", "vh", ", " + spoken));
     const name = el("span", "id");
     name.appendChild(btn);
     let summary;
     if (pending) summary = "checking…";
-    else if (problems.length) summary = problems.map((r) => nameOf(r.id)).join(", ");
+    else if (problems.length) summary = problems.map((r) => nameOf(r.id) + (healthProblem(r) ? " (health)" : "")).join(", ");
     else if (!counted.length && g.rows.some(notConfigured)) summary = "not configured (optional)";
     else summary = keyValues(g).join(" · ");
     div.append(markEl(pending ? "pending" : worst), name, el("span", "value", summary));
@@ -801,7 +835,8 @@
   }
 
   function row(r) {
-    const cls = "row check " + (r.pending ? "pending" : r.status);
+    const health = healthProblem(r);
+    const cls = "row check " + (r.pending ? "pending" : health ? "health" : r.status);
     const div = el("div", cls);
     div.id = "check-" + r.id;
     const open = state.open.has(r.id) ? !autoOpen(r) : autoOpen(r);
@@ -816,6 +851,11 @@
     btn.textContent = nameOf(r.id);
     btn.title = r.id;
     name.appendChild(btn);
+    if (health) {
+      const tag = el("span", "tag", "health");
+      tag.title = "Does not affect protection; listed under Health";
+      name.appendChild(tag);
+    }
     div.append(
       markEl(r.pending ? "pending" : r.status),
       name,
@@ -1020,6 +1060,7 @@
       return;
     }
     section.hidden = false;
+    rows.appendChild(axis("reading", "this test · scale", hist.length > 1 ? ["← " + hist.length + " tests", "latest"] : ["", hist.length ? "this test" : ""]));
 
     // While a test runs, the phase line ("download 2.1s · 21 Mbps") drives
     // the matching bar so the test is visibly alive.
@@ -1354,7 +1395,8 @@
       renderAll();
     });
     es.onerror = () => {
-      state.message = "Houston, we've had a problem. Reconnecting…";
+      // The browser reconnects on its own, a few seconds apart.
+      state.message = "Houston, we've had a problem: the live feed dropped. Is the router on, and is this device on its Wi-Fi? Reconnecting…";
       renderControls();
     };
     es.onopen = () => {

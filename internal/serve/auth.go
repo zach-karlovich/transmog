@@ -22,9 +22,10 @@ package serve
 // out), sent as an HttpOnly, SameSite=Strict cookie, and valid only from the
 // address that signed in: a cookie copied off the wire is no use elsewhere.
 // Nonces are tied to the address that asked for them. Too many failures
-// lock sign-in for that address for a while; many failures from many
-// addresses lock it for everyone, since a LAN client can claim several
-// addresses and a lockout is a cheaper annoyance than a guessed password.
+// lock sign-in for that address for a while. Across all addresses, a failed
+// attempt holds every further attempt for a second: a LAN client can claim
+// many addresses, and the throttle caps guessing at one per second without
+// letting one device lock the admin out, which a shared lockout would.
 
 import (
 	"bufio"
@@ -43,22 +44,24 @@ import (
 )
 
 const (
-	sessionCookie  = "transmog_admin"
-	nonceTTL       = 2 * time.Minute
-	sessionIdle    = 15 * time.Minute
-	sessionMax     = 12 * time.Hour
-	maxFailures    = 5  // per address, within failWindow
-	maxFailuresAll = 30 // from all addresses together
-	failWindow     = 5 * time.Minute
-	lockFor        = 5 * time.Minute
-	maxNoncesPer   = 8    // open challenges per address
-	maxNoncesAll   = 256  // open challenges in all
-	maxClients     = 1024 // addresses with recent failures kept in memory
+	sessionCookie = "transmog_admin"
+	nonceTTL      = 2 * time.Minute
+	sessionIdle   = 15 * time.Minute
+	sessionMax    = 12 * time.Hour
+	maxFailures   = 5 // per address, within failWindow
+	failWindow    = 5 * time.Minute
+	lockFor       = 5 * time.Minute
+	failThrottle  = time.Second // after any failure, no attempt from anyone
+	maxNoncesPer  = 8           // open challenges per address
+	maxNoncesAll  = 256         // open challenges in all
+	maxClients    = 1024        // addresses with recent failures kept in memory
+	hashCacheTTL  = 30 * time.Second
 )
 
 // Errors a sign-in can end with.
 var (
 	ErrLocked    = errors.New("too many failed sign-ins; try again in a few minutes")
+	ErrThrottled = errors.New("a sign-in just failed; try again in a second")
 	ErrBadLogin  = errors.New("wrong password")
 	ErrNoAuth    = errors.New("sign-in is not available here")
 	errBadNonce  = errors.New("the sign-in challenge expired; try again")
@@ -73,12 +76,25 @@ type Auth struct {
 	// OnEvent, if set, records sign-ins and failures (the journal).
 	OnEvent func(text string)
 
-	mu          sync.Mutex
-	nonces      map[string]nonce    // nonce -> issue
-	sessions    map[string]*session // token -> session
-	clients     map[string]*client  // address -> recent failures
-	failures    []time.Time         // recent failed attempts, all addresses
-	lockedUntil time.Time           // sign-in locked for everyone
+	mu       sync.Mutex
+	nonces   map[string]nonce    // nonce -> issue
+	sessions map[string]*session // token -> session
+	clients  map[string]*client  // address -> recent failures
+	lastFail time.Time           // the most recent failed attempt, any address
+
+	hashMu sync.Mutex
+	hash   hashCache
+}
+
+// hashCache is the shadow entry as last read, so a burst of challenges
+// does not become a burst of reads of a root-only file on flash. It is
+// read again when it is older than hashCacheTTL or the file changed.
+type hashCache struct {
+	hash  string
+	err   error
+	at    time.Time
+	mtime time.Time
+	size  int64
 }
 
 type nonce struct {
@@ -89,6 +105,9 @@ type nonce struct {
 type session struct {
 	created, used time.Time
 	addr          string
+	// secure: issued over TLS, so the cookie was marked Secure and the
+	// session is never accepted over plain HTTP.
+	secure bool
 }
 
 // client is one address's failed sign-ins.
@@ -104,12 +123,31 @@ func (a *Auth) now() time.Time {
 	return time.Now()
 }
 
-// storedHash reads the user's crypt(3) hash. Only formats the page can
-// compute are accepted: md5-crypt ($1$), sha256-crypt ($5$), sha512-crypt ($6$).
+// storedHash returns the user's crypt(3) hash, from the cache when the
+// shadow file has not changed since it was read.
 func (a *Auth) storedHash() (string, error) {
 	if a == nil || a.ShadowPath == "" {
 		return "", ErrNoAuth
 	}
+	st, err := os.Stat(a.ShadowPath)
+	if err != nil {
+		return "", fmt.Errorf("%w: cannot read %s", ErrNoAuth, a.ShadowPath)
+	}
+	now := a.now()
+	a.hashMu.Lock()
+	defer a.hashMu.Unlock()
+	c := a.hash
+	if !c.at.IsZero() && now.Sub(c.at) < hashCacheTTL && now.Sub(c.at) >= 0 && c.mtime.Equal(st.ModTime()) && c.size == st.Size() {
+		return c.hash, c.err
+	}
+	h, err := a.readHash()
+	a.hash = hashCache{hash: h, err: err, at: now, mtime: st.ModTime(), size: st.Size()}
+	return h, err
+}
+
+// readHash reads the user's crypt(3) hash. Only formats the page can
+// compute are accepted: md5-crypt ($1$), sha256-crypt ($5$), sha512-crypt ($6$).
+func (a *Auth) readHash() (string, error) {
 	f, err := os.Open(a.ShadowPath)
 	if err != nil {
 		return "", fmt.Errorf("%w: cannot read %s", ErrNoAuth, a.ShadowPath)
@@ -202,8 +240,9 @@ func (a *Auth) Challenge(addr string) (spec, nonceHex string, err error) {
 
 // Login checks proof = hex(HMAC-SHA256(key: crypt hash, msg: nonce)) and
 // returns a session token. The nonce must have been issued to addr, and is
-// spent whatever the outcome.
-func (a *Auth) Login(nonceHex, proof, addr string) (string, error) {
+// spent whatever the outcome. secure records that the sign-in arrived over
+// TLS; the session is then only ever accepted over TLS.
+func (a *Auth) Login(nonceHex, proof, addr string, secure bool) (string, error) {
 	h, err := a.storedHash()
 	if err != nil {
 		return "", err
@@ -217,6 +256,11 @@ func (a *Auth) Login(nonceHex, proof, addr string) (string, error) {
 	if a.locked(addr) {
 		return "", ErrLocked
 	}
+	// Held, not spent: the admin's own retry a second later still has
+	// its nonce.
+	if !a.lastFail.IsZero() && a.now().Sub(a.lastFail) < failThrottle {
+		return "", ErrThrottled
+	}
 	n, ok := a.nonces[nonceHex]
 	delete(a.nonces, nonceHex)
 	switch {
@@ -228,31 +272,24 @@ func (a *Auth) Login(nonceHex, proof, addr string) (string, error) {
 		a.fail(addr)
 		return "", ErrBadLogin
 	}
-	// The admin is in: earlier failures were typos, here or elsewhere.
+	// The admin is in: earlier failures from here were typos.
 	delete(a.clients, addr)
-	a.failures = nil
 	if a.sessions == nil {
 		a.sessions = map[string]*session{}
 	}
 	token := randomHex(32)
 	now := a.now()
-	a.sessions[token] = &session{created: now, used: now, addr: addr}
+	a.sessions[token] = &session{created: now, used: now, addr: addr, secure: secure}
 	a.event("admin signed in from " + addr)
 	return token, nil
 }
 
-// fail records a failed attempt and locks sign-in after too many: for addr
-// after maxFailures, for everyone after maxFailuresAll. Callers hold mu.
+// fail records a failed attempt: it holds everyone for failThrottle and
+// locks addr after maxFailures. Callers hold mu.
 func (a *Auth) fail(addr string) {
 	now := a.now()
 	a.event("failed admin sign-in from " + addr)
-
-	a.failures = append(recentOnly(a.failures, now), now)
-	if len(a.failures) >= maxFailuresAll {
-		a.lockedUntil = now.Add(lockFor)
-		a.failures = nil
-		a.event(fmt.Sprintf("admin sign-in locked for everyone for %v after %d failures from several addresses", lockFor, maxFailuresAll))
-	}
+	a.lastFail = now
 
 	if a.clients == nil {
 		a.clients = map[string]*client{}
@@ -265,10 +302,10 @@ func (a *Auth) fail(addr string) {
 	c := a.clients[addr]
 	if c == nil {
 		if len(a.clients) >= maxClients {
-			// Failures from this many addresses at once are an attack.
-			a.lockedUntil = now.Add(lockFor)
-			a.event(fmt.Sprintf("admin sign-in locked for everyone for %v after failures from %d addresses", lockFor, maxClients))
-			return
+			// Failures from this many addresses at once are an attack the
+			// throttle already slows; keep memory bounded by forgetting
+			// the address that failed longest ago.
+			a.evictQuietest()
 		}
 		c = &client{}
 		a.clients[addr] = c
@@ -292,14 +329,29 @@ func recentOnly(ts []time.Time, now time.Time) []time.Time {
 	return out
 }
 
+// evictQuietest drops the tracked address whose last failure is oldest.
+// Callers hold mu.
+func (a *Auth) evictQuietest() {
+	var (
+		victim string
+		oldest time.Time
+	)
+	for k, c := range a.clients {
+		last := c.lockedUntil
+		if n := len(c.failures); n > 0 && c.failures[n-1].After(last) {
+			last = c.failures[n-1]
+		}
+		if victim == "" || last.Before(oldest) {
+			victim, oldest = k, last
+		}
+	}
+	delete(a.clients, victim)
+}
+
 // locked reports whether addr may not sign in now. Callers hold mu.
 func (a *Auth) locked(addr string) bool {
-	now := a.now()
-	if now.Before(a.lockedUntil) {
-		return true
-	}
 	c := a.clients[addr]
-	return c != nil && now.Before(c.lockedUntil)
+	return c != nil && a.now().Before(c.lockedUntil)
 }
 
 // event reports outside the lock's critical work; OnEvent must not call back.
@@ -333,7 +385,7 @@ func (a *Auth) Session(r *http.Request) bool {
 		delete(a.sessions, c.Value)
 		return false
 	}
-	if s.addr != addr {
+	if s.addr != addr || (s.secure && r.TLS == nil) {
 		return false
 	}
 	s.used = now
@@ -357,10 +409,12 @@ func (a *Auth) Logout(r *http.Request) {
 	}
 }
 
-func sessionCookieFor(token string, maxAge int) *http.Cookie {
+// sessionCookieFor builds the session cookie; secure marks it for HTTPS
+// only, so a browser never sends it over plain HTTP.
+func sessionCookieFor(token string, maxAge int, secure bool) *http.Cookie {
 	return &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure,
 	}
 }
 

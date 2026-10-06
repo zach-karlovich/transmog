@@ -5,18 +5,21 @@ package checks
 // lan-leak looks at a few seconds of real traffic per run, every 15
 // minutes. The moments that leak are short: GL restarts Tailscale on every
 // WAN reconnect, and with the kill switch off LAN traffic uses the hotel
-// link until it is back. serve samples the connection table every few
-// seconds between runs (a read of /proc, nothing sent) and keeps what it
-// saw; this check reports it. Flows are classified exactly as lan-leak
-// does, including flows carried over from direct mode or an outage.
+// link until it is back. serve listens to the kernel's new-connection
+// events between runs (every flow, as it opens; nothing sent) and reads the
+// connection table every few seconds as well, to catch up after a missed
+// event and to see flows that were already open; this check reports what
+// both saw. Flows are classified exactly as lan-leak does, including flows
+// carried over from direct mode or an outage.
 //
-// A pass proves: the watcher sampled since the last run, saw WAN-side flows
+// A pass proves: the watcher watched since the last run, saw WAN-side flows
 // (positive control, as lan-leak), and no LAN flow masqueraded to the WAN
-// moved in any sample.
+// opened or moved.
 //
-// A pass does NOT prove: anything between two samples for a flow that
-// started and ended in that gap (a few seconds), or anything while the
-// profile was direct (the watcher pauses; leaving via the WAN is the point).
+// A pass does NOT prove: anything while the profile was direct (the watcher
+// pauses; leaving via the WAN is the point), or, where the event feed is
+// not available (no CAP_NET_ADMIN), anything between two table reads for a
+// flow that started and ended in that gap.
 
 import (
 	"context"
@@ -36,6 +39,7 @@ type LeakWatch struct {
 	primed  bool // prev holds a sample to compare with
 	since   time.Time
 	samples int
+	events  int    // new connections judged as they opened
 	paused  int    // samples not judged (see LeakSample.Pause)
 	pause   string // the latest reason for not judging
 	control bool
@@ -102,10 +106,41 @@ func (w *LeakWatch) Sample(s LeakSample) []string {
 	return fresh
 }
 
+// Observe judges connections as they open (the kernel's conntrack events):
+// s.Flows are new flows only, each judged as moving, with the same
+// classification as a sample. The baseline for samples is untouched, so
+// events and table reads mix freely. It returns the leaks not seen before.
+func (w *LeakWatch) Observe(s LeakSample) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.since.IsZero() {
+		w.since = s.At
+	}
+	if s.Pause != "" {
+		w.pause = s.Pause
+		return nil
+	}
+	w.events += len(s.Flows)
+	fr := ClassifyFlowsExcept(nil, s.Flows, s.LANs, s.WAN, s.Carried)
+	w.control = w.control || fr.Control
+	if w.leaks == nil {
+		w.leaks = map[string]leakSeen{}
+	}
+	var fresh []string
+	for i, key := range fr.LeakKeys {
+		if _, ok := w.leaks[key]; !ok {
+			w.leaks[key] = leakSeen{desc: fr.Leaks[i], first: s.At}
+			fresh = append(fresh, fr.Leaks[i])
+		}
+	}
+	return fresh
+}
+
 // LeakSummary is what the watcher saw since the last Take.
 type LeakSummary struct {
 	Since           time.Time
 	Samples, Paused int
+	Events          int    // connections judged as they opened
 	Pause           string // the latest reason for a pause
 	Control         bool
 	Leaks           []string // "192.168.8.20 > 198.51.100.10:443/tcp at 17:32:05"
@@ -115,7 +150,7 @@ type LeakSummary struct {
 func (w *LeakWatch) Take(now time.Time) LeakSummary {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	s := LeakSummary{Since: w.since, Samples: w.samples, Paused: w.paused, Pause: w.pause, Control: w.control}
+	s := LeakSummary{Since: w.since, Samples: w.samples, Events: w.events, Paused: w.paused, Pause: w.pause, Control: w.control}
 	var all []leakSeen
 	for _, l := range w.leaks {
 		all = append(all, l)
@@ -124,7 +159,7 @@ func (w *LeakWatch) Take(now time.Time) LeakSummary {
 	for _, l := range all {
 		s.Leaks = append(s.Leaks, l.desc+" at "+l.first.Local().Format("15:04:05"))
 	}
-	w.since, w.samples, w.paused, w.pause, w.control, w.leaks = now, 0, 0, "", false, nil
+	w.since, w.samples, w.events, w.paused, w.pause, w.control, w.leaks = now, 0, 0, 0, "", false, nil
 	return s
 }
 
@@ -152,10 +187,14 @@ func (c LeakWatchCheck) Run(context.Context) Outcome {
 	if !s.Since.IsZero() {
 		span = "since " + s.Since.Local().Format("15:04")
 	}
+	seen := fmt.Sprintf("%d samples", s.Samples)
+	if s.Events > 0 {
+		seen = fmt.Sprintf("%d new connections and %d samples", s.Events, s.Samples)
+	}
 	switch {
 	case len(s.Leaks) > 0:
 		return Outcome{Status: Fail, Value: fmt.Sprintf("%d flows via WAN between runs", len(s.Leaks)), Expected: expected,
-			Detail: joinDetail(fmt.Sprintf("LAN traffic left outside the tunnel %s (%d samples): %s", span, s.Samples, summarize(s.Leaks, 6)),
+			Detail: joinDetail(fmt.Sprintf("LAN traffic left outside the tunnel %s (%s): %s", span, seen, summarize(s.Leaks, 6)),
 				"usually while Tailscale restarted after a WAN reconnect with the kill switch off; the journal lists each flow")}
 	case s.Samples == 0 && s.Paused > 0:
 		return skipped("paused " + span + ": " + orDefault(s.Pause, PauseDirect))
@@ -163,13 +202,13 @@ func (c LeakWatchCheck) Run(context.Context) Outcome {
 		return skipped("the watcher has not sampled yet (the service just started)")
 	case !s.Control:
 		return Outcome{Status: Warn, Value: "inconclusive", Expected: expected,
-			Detail: fmt.Sprintf("%d samples %s, but none showed a flow from the WAN address, so it is not proven that WAN flows are visible", s.Samples, span)}
+			Detail: fmt.Sprintf("%s %s, but none showed a flow from the WAN address, so it is not proven that WAN flows are visible", seen, span)}
 	}
-	detail := fmt.Sprintf("%d samples %s, no LAN flow masqueraded to the WAN moved", s.Samples, span)
+	detail := fmt.Sprintf("%s %s, no LAN flow masqueraded to the WAN opened or moved", seen, span)
 	if s.Paused > 0 {
 		detail = joinDetail(detail, fmt.Sprintf("paused for %d samples (%s)", s.Paused, orDefault(s.Pause, PauseDirect)))
 	}
-	return Outcome{Status: Pass, Value: fmt.Sprintf("0 leaks in %d samples", s.Samples), Expected: expected, Detail: detail}
+	return Outcome{Status: Pass, Value: "0 leaks in " + seen, Expected: expected, Detail: detail}
 }
 
 // LeakLine is the journal line for flows first seen leaving via the WAN.

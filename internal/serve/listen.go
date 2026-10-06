@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
@@ -58,13 +59,23 @@ type Listeners struct {
 	Check func([]netip.AddrPort) []error
 	// Fixed are the addresses served from the start.
 	Fixed []netip.AddrPort
+	// TLS, when set, serves tailnet addresses over HTTPS whenever it holds
+	// a certificate; a tailnet address bound before one arrived is bound
+	// again with it.
+	TLS *TailnetTLS
 
-	every time.Duration // retryEvery; tests shorten it
+	every      time.Duration         // retryEvery; tests shorten it
+	secureAddr func(netip.Addr) bool // which addresses get TLS; tests widen it
 
 	mu    sync.Mutex
-	bound map[netip.AddrPort]bool         // managed by a start goroutine
-	live  map[netip.AddrPort]net.Listener // listening now
+	bound map[netip.AddrPort]bool // managed by a start goroutine
+	live  map[netip.AddrPort]liveListener
 	wg    sync.WaitGroup
+}
+
+type liveListener struct {
+	ln  net.Listener
+	tls bool
 }
 
 // NewListeners decides where the page is served. On the router: the LAN
@@ -90,7 +101,7 @@ func (l *Listeners) Run(ctx context.Context) {
 		l.every = retryEvery
 	}
 	l.bound = map[netip.AddrPort]bool{}
-	l.live = map[netip.AddrPort]net.Listener{}
+	l.live = map[netip.AddrPort]liveListener{}
 	for _, ap := range l.Fixed {
 		l.start(ctx, ap)
 	}
@@ -101,7 +112,7 @@ func (l *Listeners) Run(ctx context.Context) {
 			l.discover(ctx)
 		}()
 	}
-	if l.Check != nil {
+	if l.Check != nil || l.TLS != nil {
 		l.wg.Add(1)
 		go func() {
 			defer l.wg.Done()
@@ -132,12 +143,14 @@ func (l *Listeners) discover(ctx context.Context) {
 
 // recheck closes any listener whose address the check now refuses (the
 // interface table changed under it, say an uplink took the address). Its
-// start goroutine then waits for the address to pass again.
+// start goroutine then waits for the address to pass again. It also keeps
+// the certificate fresh, and closes a plain listener on a tailnet address
+// once a certificate is held, so it comes back as HTTPS.
 func (l *Listeners) recheck(ctx context.Context) {
 	for sleepCtx(ctx, l.every) {
 		l.mu.Lock()
 		aps := make([]netip.AddrPort, 0, len(l.live))
-		lns := make([]net.Listener, 0, len(l.live))
+		lns := make([]liveListener, 0, len(l.live))
 		for ap, ln := range l.live {
 			aps, lns = append(aps, ap), append(lns, ln)
 		}
@@ -145,14 +158,38 @@ func (l *Listeners) recheck(ctx context.Context) {
 		if len(aps) == 0 {
 			continue
 		}
-		for i, err := range l.Check(aps) { // one read of the interface table per tick
-			if err != nil && !errors.Is(err, errNotLocal) {
-				log.Printf("transmog: stopped serving %s: %v", aps[i], err)
-				l.Hosts.Remove(aps[i].String())
-				_ = lns[i].Close()
+		closed := map[netip.AddrPort]bool{}
+		if l.Check != nil {
+			for i, err := range l.Check(aps) { // one read of the interface table per tick
+				if err != nil && !errors.Is(err, errNotLocal) {
+					log.Printf("transmog: stopped serving %s: %v", aps[i], err)
+					l.Hosts.Remove(aps[i].String())
+					_ = lns[i].ln.Close()
+					closed[aps[i]] = true
+				}
+			}
+		}
+		if l.TLS != nil && l.TLS.refresh(ctx) {
+			for i, ap := range aps {
+				if !closed[ap] && !lns[i].tls && l.wantTLS(ap) {
+					log.Printf("transmog: certificate available, moving %s to https", ap)
+					_ = lns[i].ln.Close()
+				}
 			}
 		}
 	}
+}
+
+// wantTLS reports whether ap is served over HTTPS when a certificate is
+// held: the tailnet addresses only (tests widen this with secureAddr).
+func (l *Listeners) wantTLS(ap netip.AddrPort) bool {
+	if l.TLS == nil {
+		return false
+	}
+	if l.secureAddr != nil {
+		return l.secureAddr(ap.Addr())
+	}
+	return config.IsTailnet(ap.Addr().Unmap())
 }
 
 // vet applies ValidListenAddr and the interface check.
@@ -189,6 +226,10 @@ func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 		for {
 			err := l.vet(ap)
 			var ln net.Listener
+			var tcfg *tls.Config
+			if err == nil && l.wantTLS(ap) && l.TLS.refresh(ctx) {
+				tcfg = l.TLS.Config()
+			}
 			if err == nil {
 				ln, err = listenTCP(ctx, ap)
 			}
@@ -203,11 +244,15 @@ func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 				continue
 			}
 			last = ""
-			l.setLive(ap, ln)
+			scheme := "http"
+			if tcfg != nil {
+				ln, scheme = tls.NewListener(ln, tcfg), "https"
+			}
+			l.setLive(ap, ln, tcfg != nil)
 			l.allowHost(ap)
-			log.Printf("transmog: serving http://%s", ap)
+			log.Printf("transmog: serving %s://%s", scheme, ap)
 			err = l.Server.Serve(ln)
-			l.setLive(ap, nil)
+			l.setLive(ap, nil, false)
 			if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
 				return
 			}
@@ -221,13 +266,13 @@ func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 	}()
 }
 
-func (l *Listeners) setLive(ap netip.AddrPort, ln net.Listener) {
+func (l *Listeners) setLive(ap netip.AddrPort, ln net.Listener, secure bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if ln == nil {
 		delete(l.live, ap)
 	} else {
-		l.live[ap] = ln
+		l.live[ap] = liveListener{ln: ln, tls: secure}
 	}
 }
 

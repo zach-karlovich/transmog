@@ -297,10 +297,13 @@ func TestErrorsSplitsLines(t *testing.T) {
 
 func TestIsPublic(t *testing.T) {
 	for s, want := range map[string]bool{
-		"203.0.113.7": true, "2001:db8::1": true,
+		"203.0.113.7": true, "198.51.100.9": true, "2001:db8::1": true, "8.8.8.8": true, "1.1.1.1": true,
 		"10.1.2.3": false, "192.168.8.1": false, "172.16.0.1": false,
 		"100.64.0.1": false, "127.0.0.1": false, "169.254.1.1": false,
 		"0.0.0.0": false, "fd00::1": false, "fe80::1": false, "::1": false,
+		// Reserved, never routed: a quorum must not count them.
+		"0.1.2.3": false, "192.0.2.5": false, "192.88.99.1": false, "198.18.0.1": false, "198.19.255.254": false,
+		"240.0.0.1": false, "255.255.255.254": false, "100::1": false, "::ffff:192.0.2.5": false,
 	} {
 		if got := IsPublic(mustAddr(t, s)); got != want {
 			t.Errorf("IsPublic(%s) = %v, want %v", s, got, want)

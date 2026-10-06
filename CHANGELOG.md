@@ -5,6 +5,41 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
+A review of the whole repository and its fixes; [docs/review.md](docs/review.md) explains each
+one. Existing configs load unchanged.
+
+- **The side switch restores the exit node:** flipping off saves the current exit node, flipping
+  on brings it back when `exit_node.host` is not set, and refuses to act when it has neither. The
+  report suggests `exit_node.host` under Settings when the router has an exit node the config
+  does not name.
+- **HTTPS on the tailnet address:** `serve` uses tailscaled's Let's Encrypt certificate for the
+  router's tailnet name when HTTPS is enabled in the tailnet; sessions signed in over HTTPS are
+  never accepted over plain HTTP. The LAN address stays HTTP.
+- **Leaks seen as they happen:** between runs the router judges every new connection from the
+  kernel's connection tracking events, with the 10 second table read kept as a catch-up pass.
+- **The speed test needs a sign-in:** it moves 50 to 150 MB over the uplink, so it is no longer
+  open to everyone on the Wi-Fi. Running the checks stays open.
+- **Sign-in failures no longer lock everyone out:** one address is locked after five failures as
+  before; other addresses get a one second hold instead of a five minute lockout.
+- **`acl-blocked` runs without Plex:** the first `http` service with a pinned text serves as the
+  positive control when there is no `nas.host`.
+- **`wan-identity` reads the right uplink:** the UCI interface is matched by device, so a tethered
+  phone or USB modem is read from its own section; more GL.iNet model names are recognized.
+- **Only your own gear is probed:** `acl-blocked` targets exclude devices shared in from other
+  tailnets; a router running as a user's device probes that user's devices and tagged ones.
+- **Reserved addresses cannot join the public IP quorum:** benchmark, documentation and other
+  reserved ranges are rejected.
+- **The uplink's gateway is masked** in the journal like the uplink name.
+- **`--keep 0` keeps every run,** the default off the router; the router still keeps 96.
+- **The installer notes a missing CA bundle** and names the package.
+- **Page and names:** "Firewall to the WAN" (was "Open ports"), "Public IP and leaks" and "Router
+  security" everywhere, verdict titles without config keys, the kill switch as a vital, speed as
+  "43 down · 36 up Mbps" with the reason for its color, health rows no longer painted red inside
+  protection sections, column heads on both strips (kept on phones), the speed test's cost in
+  words next to the button, and error messages that say what to do next.
+- **SECURITY.md** states what the stored hash means, what plain HTTP on the LAN does and does not
+  protect, and what the installer trusts.
+
 ## v0.2.0 (unreleased: prepared 2026-10-05, dated when tagged)
 
 The first public release. transmog now installs on any OpenWrt router, not only the GL.iNet Beryl

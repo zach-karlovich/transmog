@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +59,38 @@ func TestPlanKillSwitch(t *testing.T) {
 	p = planKillSwitch(false, bridges, platform.Policy{Rules: []platform.Rule{ks("br-lan"), {Priority: 9920, Action: platform.ActBlackhole, IIF: "br-lan"}}})
 	if len(p.add) != 0 || strings.Join(p.remove, ",") != "br-lan" {
 		t.Errorf("off must remove only our own rules: %+v", p)
+	}
+}
+
+// Rules are added before stale ones are removed, so a LAN bridge is never
+// without its rule in between; a failed addition leaves the old rules.
+func TestApplyKillSwitchOrder(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		plan    killSwitchPlan
+		failAdd string
+		want    string
+		err     bool
+	}{
+		{"add then remove", killSwitchPlan{add: []string{"br-guest", "br-lan"}, remove: []string{"br-old"}}, "", "+br-guest +br-lan -br-old", false},
+		{"nothing to do", killSwitchPlan{keep: []string{"br-lan"}}, "", "", false},
+		{"off removes", killSwitchPlan{remove: []string{"br-guest", "br-lan"}}, "", "-br-guest -br-lan", false},
+		{"add fails, nothing removed", killSwitchPlan{add: []string{"br-guest", "br-lan"}, remove: []string{"br-old"}}, "br-guest", "", true},
+		{"second add fails, nothing removed", killSwitchPlan{add: []string{"br-guest", "br-lan"}, remove: []string{"br-old"}}, "br-lan", "+br-guest", true},
+	} {
+		var ops []string
+		add := func(b string) error {
+			if b == tt.failAdd {
+				return errors.New("netlink: permission denied")
+			}
+			ops = append(ops, "+"+b)
+			return nil
+		}
+		del := func(b string) error { ops = append(ops, "-"+b); return nil }
+		err := applyKillSwitch(tt.plan, add, del)
+		if (err != nil) != tt.err || strings.Join(ops, " ") != tt.want {
+			t.Errorf("%s: ops %q err %v, want %q", tt.name, strings.Join(ops, " "), err, tt.want)
+		}
 	}
 }
 

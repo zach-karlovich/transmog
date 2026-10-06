@@ -74,7 +74,11 @@ func Guard(hosts *HostSet, next http.Handler) http.Handler {
 				http.Error(w, "missing "+csrfHeader+" header", http.StatusForbidden)
 				return
 			}
-			if origin := r.Header.Get("Origin"); origin != "" && !strings.EqualFold(origin, "http://"+r.Host) {
+			scheme := "http://"
+			if r.TLS != nil {
+				scheme = "https://"
+			}
+			if origin := r.Header.Get("Origin"); origin != "" && !strings.EqualFold(origin, scheme+r.Host) {
 				http.Error(w, "cross-origin request refused", http.StatusForbidden)
 				return
 			}

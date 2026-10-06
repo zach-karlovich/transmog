@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"time"
@@ -85,10 +86,12 @@ func (w wiring) checks() []checks.Check {
 	// own relay settings.
 	relayResolver := dnsResolvers[len(dnsResolvers)-1]
 
-	// One identity fetch per run, shared by plex-identity, nas-ping,
-	// acl-blocked and the services: it proves a subnet-routed NAS really
-	// is ours.
-	proof, control := nasProof(cfg)
+	// One proof per run that the path reaches home, shared by nas-ping,
+	// acl-blocked and the services: Plex's identity when there is a NAS,
+	// otherwise the anchor http service and its pinned text. control is
+	// the port on that gear that must connect.
+	proof, _ := nasProof(cfg)
+	home, control, anchor := homeProof(cfg, network, proof)
 
 	// One round of IPv4 observer requests per run, shared by egress-ipv4
 	// (addresses) and clock (Date headers).
@@ -154,7 +157,7 @@ func (w wiring) checks() []checks.Check {
 		checks.PlexIdentity{Net: network, Proof: proof},
 		checks.ACLBlocked{
 			Net:          network,
-			Proof:        proof,
+			Proof:        home,
 			Dialer:       &net.Dialer{},
 			Control:      control,
 			Targets:      withoutServices(cfg, append(aclTargets(cfg), w.peerTargets()...)),
@@ -190,7 +193,7 @@ func (w wiring) checks() []checks.Check {
 		checks.RemoteAccess{ReadUCI: platform.ReadUCI, Processes: platform.ProcessNames},
 		checks.WiFiSecurity{ReadWireless: func() ([]platform.UCISection, error) { return platform.ReadUCI("wireless") }},
 		checks.Firmware{Model: platform.RouterModel(), Version: platform.GLFirmware()},
-	}, serviceChecks(cfg, network, proof)...)
+	}, serviceChecks(cfg, network, home, anchor)...)
 	if expect.Profile == config.ProfileNone {
 		checks.SkipTunnelChecks(list)
 	}
@@ -214,32 +217,46 @@ func nasProof(cfg *config.Config) (*checks.NASProof, netip.AddrPort) {
 	}, control
 }
 
-// serviceChecks builds one check per configured service. The path to home
-// is proven by the NAS when there is one, otherwise by the anchor service
-// (config.ServiceAnchor), which is itself the one probe allowed first.
-func serviceChecks(cfg *config.Config, network checks.Network, nasProof *checks.NASProof) []checks.Check {
-	if len(cfg.Services) == 0 {
-		return nil
-	}
-	// On the router, probe from its LAN address: that is how a phone's
-	// request arrives at the service, and a tailnet host that cannot route
-	// replies back to the LAN answers the router but not the phone.
-	var source netip.Addr
-	client := checks.NewHTTPClient("tcp", serviceTimeout)
-	var dialer checks.Dialer = &net.Dialer{}
+// serviceSource is where service probes leave from. On the router, from
+// its LAN address: that is how a phone's request arrives at the service,
+// and a tailnet host that cannot route replies back to the LAN answers the
+// router but not the phone.
+func serviceSource(cfg *config.Config, network checks.Network) (source netip.Addr, client *http.Client, dialer checks.Dialer) {
+	client = checks.NewHTTPClient("tcp", serviceTimeout)
+	dialer = &net.Dialer{}
 	if network.OnRouter && cfg.RouterAddr.IsValid() {
 		source = cfg.RouterAddr
 		client = checks.NewHTTPClientFrom("tcp", serviceTimeout, source)
 		dialer = &net.Dialer{LocalAddr: &net.TCPAddr{IP: source.AsSlice()}}
 	}
-	var proof checks.Prover = nasProof
-	var anchor *checks.ServiceProof
-	if !cfg.NAS.Addr.IsValid() {
-		if spec, ok := cfg.ServiceAnchor(); ok {
-			anchor = &checks.ServiceProof{Client: client, Spec: spec}
-			proof = anchor
-		}
+	return source, client, dialer
+}
+
+// homeProof picks what proves the path reaches home this run: the NAS
+// (Plex's identity) when there is one, otherwise the anchor service
+// (config.ServiceAnchor), which is itself the one probe allowed first.
+// control is the port on that gear that must connect, the positive
+// control for acl-blocked; zero when nothing can prove home.
+func homeProof(cfg *config.Config, network checks.Network, nas *checks.NASProof) (proof checks.Prover, control netip.AddrPort, anchor *checks.ServiceProof) {
+	if cfg.NAS.Addr.IsValid() {
+		return nas, nas.NAS, nil
 	}
+	spec, ok := cfg.ServiceAnchor()
+	if !ok {
+		return nas, netip.AddrPort{}, nil
+	}
+	_, client, _ := serviceSource(cfg, network)
+	anchor = &checks.ServiceProof{Client: client, Spec: spec}
+	return anchor, netip.AddrPortFrom(spec.Addr, uint16(spec.Port)), anchor
+}
+
+// serviceChecks builds one check per configured service, all sharing the
+// run's proof of home (homeProof).
+func serviceChecks(cfg *config.Config, network checks.Network, proof checks.Prover, anchor *checks.ServiceProof) []checks.Check {
+	if len(cfg.Services) == 0 {
+		return nil
+	}
+	source, client, dialer := serviceSource(cfg, network)
 	// A reachable tcp/http port per host: the positive control for blocked
 	// probes and the TCP fallback for ping.
 	control := firstPerHost(nil, openServices(cfg))
@@ -331,18 +348,21 @@ func aclTargets(cfg *config.Config) []netip.AddrPort {
 	return append(out, cfg.ACLBlocked...)
 }
 
-// peerTargets, on the router, adds every other online tailnet device (SSH
-// port) to what the ACL must block: the router may reach only the NAS and
-// the exit node, so a device added to the tailnet later is covered without
-// a config change. A timeout means the ACL dropped it; a refusal means the
-// ACL let the packet through.
+// peerTargets, on the router, adds the other online devices of this
+// tailnet (SSH port) to what the ACL must block: the router may reach only
+// the NAS and the exit node, so a device added to the tailnet later is
+// covered without a config change. Only our own gear is probed
+// (platform.TailscalePeer.Ours): never a node shared in from another
+// tailnet, and never another member's device when the router is signed in
+// as a user. A timeout means the ACL dropped it; a refusal means the ACL
+// let the packet through.
 func (w wiring) peerTargets() []netip.AddrPort {
 	if !w.net.OnRouter {
 		return nil
 	}
 	var out []netip.AddrPort
 	for _, p := range w.ts.Peers {
-		if !p.Online || len(out) >= maxPeerTargets {
+		if !p.Online || !p.Ours(w.ts.Status) || len(out) >= maxPeerTargets {
 			continue
 		}
 		for _, a := range p.Addrs {
@@ -462,6 +482,7 @@ func (a *Agent) TestServices(ctx context.Context, draft *config.Config) []checks
 	if control.IsValid() {
 		list = append(list, checks.PlexIdentity{Net: network, Proof: proof})
 	}
-	list = append(list, serviceChecks(draft, network, proof)...)
+	home, _, anchor := homeProof(draft, network, proof)
+	list = append(list, serviceChecks(draft, network, home, anchor)...)
 	return checks.RunAll(ctx, a.scope, list, nil)
 }

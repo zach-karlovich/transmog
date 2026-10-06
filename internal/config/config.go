@@ -704,11 +704,37 @@ func tailnetAddr(host string) (netip.Addr, error) {
 	return a, nil
 }
 
+// notPublic are ranges that pass IsGlobalUnicast but are never routed on
+// the internet: "this network", TEST-NET-1, 6to4 relay anycast, the
+// benchmarking range, class E, and IPv6's discard-only block. An observer
+// answering from one of them is broken or spoofed, and must not join the
+// egress quorum. TEST-NET-2 and TEST-NET-3 (198.51.100.0/24, 203.0.113.0/24)
+// and 2001:db8::/32 stay public on purpose: this project uses them as the
+// stand-ins for real public addresses in tests, docs and the demo.
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("100::/64"),
+}
+
 // IsPublic reports whether a is a globally routable unicast address: not
-// loopback, link-local, RFC 1918, ULA or the tailnet/CGNAT range. Checks use
-// it to reject nonsense answers from public observers.
+// loopback, link-local, RFC 1918, ULA, the tailnet/CGNAT range or one of
+// the reserved ranges in notPublic. Checks use it to reject nonsense
+// answers from public observers.
 func IsPublic(a netip.Addr) bool {
-	return a.IsGlobalUnicast() && !a.IsPrivate() && !IsTailnet(a)
+	if !a.IsGlobalUnicast() || a.IsPrivate() || IsTailnet(a) {
+		return false
+	}
+	a = a.Unmap()
+	for _, p := range notPublic {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
 }
 
 func validMAC(s string) bool {

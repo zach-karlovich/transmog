@@ -64,4 +64,46 @@ func TestLeakWatch(t *testing.T) {
 	if o := (LeakWatchCheck{}).Run(context.Background()); o.Status != Skip {
 		t.Fatalf("no watcher: %+v", o)
 	}
+
+	// Events: a flow that opens and closes between two samples is judged
+	// as it opens, without disturbing the sample baseline.
+	observe := func(w *LeakWatch, at time.Duration, pause string, flows ...platform.Flow) []string {
+		return w.Observe(LeakSample{Flows: flows, LANs: lans, WAN: wan, Pause: pause, At: t0.Add(at)})
+	}
+	w = &LeakWatch{}
+	sample(w, 0, false, tun)
+	if fresh := observe(w, time.Second, "", flow(lanHost, farHost, 443, lanHost, 0)); len(fresh) != 0 {
+		t.Fatalf("a tunneled connection reported: %v", fresh)
+	}
+	if fresh := observe(w, 2*time.Second, "", tsFlow); len(fresh) != 0 {
+		t.Fatalf("the router's own flow reported: %v", fresh)
+	}
+	short := flow(lanHost, farHost, 8443, wanIP, 0)
+	if fresh := observe(w, 3*time.Second, "", short); len(fresh) != 1 || !strings.Contains(fresh[0], ":8443/tcp") {
+		t.Fatalf("a short leak missed: %v", fresh)
+	}
+	if fresh := observe(w, 4*time.Second, "", short); len(fresh) != 0 {
+		t.Fatalf("a known leak is fresh again: %v", fresh)
+	}
+	sample(w, 10*time.Second, false, tun) // the flow is gone from the table: still a leak
+	o := check(w)
+	if o.Status != Fail || !strings.Contains(o.Detail, "4 new connections and 1 samples") || !strings.Contains(o.Detail, ":8443/tcp at ") {
+		t.Fatalf("event leak: %+v", o)
+	}
+	// Paused events are not judged; a clean window with events says so.
+	w = &LeakWatch{}
+	sample(w, 0, false, tun)
+	observe(w, time.Second, PauseDirect, short)
+	observe(w, 2*time.Second, "", tsFlow)
+	sample(w, 10*time.Second, false, tun)
+	if o := check(w); o.Status != Pass || o.Value != "0 leaks in 1 new connections and 1 samples" {
+		t.Fatalf("paused event: %+v", o)
+	}
+	// Carried-over flows are not leaks when they open either.
+	w = &LeakWatch{}
+	sample(w, 0, false, tun)
+	carried := func(key string) bool { return key == short.Key() }
+	if fresh := w.Observe(LeakSample{Flows: []platform.Flow{short}, LANs: lans, WAN: wan, Carried: carried, At: t0}); len(fresh) != 0 {
+		t.Fatalf("carried flow reported: %v", fresh)
+	}
 }

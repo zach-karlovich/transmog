@@ -55,7 +55,7 @@ cannot see the router's exit node setting, so pass `--expect`.
 | `--scope client\|router` | detected | As for `run`. |
 | `--listen addr:port` | the router's LAN and tailnet addresses on the router, `127.0.0.1:8088` elsewhere | Where to serve the page. Repeatable; when given, it replaces the defaults. |
 | `--interval d` | `15m` | Time between scheduled runs, at least `1m`. Raise it if data is metered. |
-| `--keep n` | `96` | Runs kept in history (a day at 15 minutes). |
+| `--keep n` | `96` on the router, `0` elsewhere | Runs kept in history (96 is a day at 15 minutes). `0` keeps every run: on a laptop, `runs/` is your own record and nothing in it is deleted. |
 | `--out dir` | `runs/`, or `/tmp/transmog` on the router | Where reports are kept. |
 | `--journal file` | `/etc/transmog/journal.log` on the router, memory elsewhere | The Recent changes journal. |
 
@@ -128,11 +128,18 @@ length of the test, devices have either no internet (the kill switch held) or un
   to GL's web server that forwards only those names to port 8088, leaving the GL admin page as it
   was. A browser may treat a bare `transmog` as a search; type `transmog/`. On other routers,
   http://transmog:8088/ works when the router's DNS reads `/etc/hosts`.
+- **HTTPS over the tailnet:** when the tailnet issues HTTPS certificates (Tailscale admin console,
+  DNS, **Enable HTTPS**), the router asks its own tailscaled for the certificate of its MagicDNS
+  name and serves `https://<router>.<tailnet>.ts.net:8088/` on the tailnet address, re-reading the
+  certificate daily. Without one, that address stays plain HTTP (Tailscale encrypts it on the wire
+  either way). The LAN address is always plain HTTP: no name a browser trusts points at it.
 - **When it runs:** at start, every 15 minutes, when the uplink or the tunnel changes, when the exit
   node setting changes, after a settings save, every 30 seconds while a login page is in the way,
   and when you press **Run checks**. Runs never overlap.
 - **Run checks** can be pressed again 30 seconds after the last run ends; sooner, the page shows how
-  long to wait (the API answers `429 Too Many Requests`). **Speed test** has a 2 minute cooldown.
+  long to wait (the API answers `429 Too Many Requests`). **Speed test** has a 2 minute cooldown
+  and, on the router, needs the admin signed in (Settings): it moves 50 to 150 MB through the
+  uplink, which is not something any device on the LAN should be able to start.
 - **What the headline claims:** only what a finished run proved for the router's current setting.
   On GL.iNet the page reads the exit node setting and the side switch every 2 seconds, so a flip
   toward the dot reads "Not protected: direct mode" at once, and a flip back reads "Checking
@@ -193,10 +200,15 @@ sh install.sh [options] [target]
   All are listed in `/etc/sysupgrade.conf`, so a firmware upgrade keeps them.
 - **GL.iNet extras, skipped elsewhere:** the side switch script (`/etc/gl-switch.d/transmog.sh`, when
   the model has a switch and it is not already given another function) and the web server block
-  for http://transmog/ (only after `nginx -t` accepts it; otherwise it is removed again).
+  for http://transmog/ (only after `nginx -t` accepts it; otherwise it is removed again). The switch
+  script turns on `exit_node.host` or, when that is not set, the exit node it last turned off
+  (saved in `/etc/transmog/switch.last`); it never clears an exit node it could not bring back.
 - **Config:** a first install copies `config.local.json` when there is one next to the script.
   Otherwise there is none, and transmog runs with defaults.
 - After installing, it restarts the service, waits for the page to listen, and prints its address.
+- **CA bundle:** the public IP observers and the firmware check use HTTPS. GL firmware ships the
+  bundle; on a plain OpenWrt build without `/etc/ssl/certs/ca-certificates.crt` the installer says
+  so and those checks warn until `opkg install ca-bundle`.
 
 ## Makefile
 

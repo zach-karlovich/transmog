@@ -4,8 +4,13 @@
 # GL's button handler (/etc/rc.button/switch) runs it with "on" when the side
 # switch moves away from the dot and "off" when it moves back.
 #
-#   on   exit node = exit_node.host from /etc/transmog/config.json (home)
-#   off  no exit node (direct: hotel captive portals, or when home is down)
+#   on   exit node = exit_node.host from /etc/transmog/config.json (home),
+#        or, when that is not set, the exit node "off" saved
+#   off  no exit node (direct: hotel captive portals, or when home is down);
+#        the exit node in use is saved first so "on" can restore it
+#
+# Without exit_node.host and without a saved exit node, "on" changes
+# nothing: the script never clears an exit node it cannot restore.
 #
 # It changes the setting the same way the GL UI does, so the UI, the switch
 # and transmog always agree, and GL reapplies it on every WAN change. Then it
@@ -13,6 +18,7 @@
 # settled.
 
 CONF=/etc/transmog/config.json
+LAST=/etc/transmog/switch.last
 
 log() { logger -t transmog "switch $1: $2"; }
 
@@ -47,19 +53,32 @@ is_ipv6() {
 	[ ${#1} -le 39 ]
 }
 
+have=$(uci -q get tailscale.settings.exit_node_ip)
+
 case "$1" in
 on)
 	want=$(jsonfilter -i "$CONF" -e '@.exit_node.host' 2>/dev/null)
-	[ -n "$want" ] || { log on "no exit_node.host in $CONF, nothing changed"; exit 1; }
+	from="exit_node.host in $CONF"
+	if [ -z "$want" ] && [ -r "$LAST" ]; then
+		want=$(head -c 64 "$LAST" | tr -d '[:space:]')
+		from="the exit node saved in $LAST"
+	fi
+	[ -n "$want" ] || { log on "no exit_node.host in $CONF and no saved exit node, nothing changed"; exit 1; }
 	# The value goes into a JSON request to GL's API: only an address
 	# literal may get there.
 	if ! is_ipv4 "$want" && ! is_ipv6 "$want"; then
-		log on "exit_node.host in $CONF is not an IP address, nothing changed"
+		log on "$from is not an IP address, nothing changed"
 		exit 1
 	fi
 	;;
 off)
 	want=""
+	# Remember the exit node so "on" can bring it back when exit_node.host
+	# is not set. Written only when there is one, so a double flip does
+	# not save an empty value over a good one.
+	if [ -n "$have" ]; then
+		(umask 077 && printf '%s\n' "$have" >"$LAST.tmp") && mv "$LAST.tmp" "$LAST"
+	fi
 	;;
 *)
 	echo "usage: $0 on|off" >&2
@@ -67,14 +86,13 @@ off)
 	;;
 esac
 
-have=$(uci -q get tailscale.settings.exit_node_ip)
 if [ "$have" = "$want" ]; then
 	log "$1" "exit node already ${want:-off}"
 else
 	bool() { [ "$(uci -q get "tailscale.settings.$1")" = 1 ] && echo true || echo false; }
 	params="{\"enabled\":true,\"lan_enabled\":$(bool lan_enabled),\"wan_enabled\":$(bool wan_enabled),\"exit_node_ip\":\"$want\"}"
 	if ubus call gl-session call "{\"module\":\"tailscale\",\"func\":\"set_config\",\"params\":$params}" >/dev/null; then
-		log "$1" "exit node ${have:-off} -> ${want:-off}"
+		log "$1" "exit node ${have:-off} -> ${want:-off}${from:+ (from $from)}"
 	else
 		log "$1" "GL refused the exit node change"
 		exit 1

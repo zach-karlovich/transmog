@@ -160,6 +160,20 @@ func readInputs(scope checks.Scope, cfg *config.Config, ts platform.TailscaleSta
 
 var errNotRouter = fmt.Errorf("not on the router")
 
+// intentFixes offers the exit node GL is set to use when config does not
+// name one: without exit_node.host the side switch can only restore the
+// exit node it last turned off, and a fresh router has none saved.
+func intentFixes(cfg *config.Config, in Inputs) []checks.Fix {
+	if !in.Router || in.IntentErr != nil || !in.Intent.ExitNode.IsValid() || cfg.ExitNode.Addr.IsValid() {
+		return nil
+	}
+	return []checks.Fix{{
+		Key:   "exit_node.host",
+		Value: in.Intent.ExitNode.String(),
+		Why:   "the exit node the router is set to use; pinned here, the side switch always turns this one back on",
+	}}
+}
+
 // RouterDetector finds the router's LAN address for an empty
 // router_lan_ip: br-lan's (or the UCI setting) on the router. A laptop gets
 // none, so config falls back to the GL.iNet factory address: the default

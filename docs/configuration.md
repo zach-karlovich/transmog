@@ -29,10 +29,14 @@ Open **settings** in the page header. It shows the running config as a form.
   on. Saving, restoring and **Test services** need the router admin password (root's password; on
   GL.iNet, the admin page password).
 - **The password never crosses the network.** The page fetches a one-time challenge and answers it
-  with an HMAC keyed with the password's hash. The router's stored hash never leaves it.
+  with an HMAC keyed with the password's hash. The router's stored hash never leaves it. On the LAN
+  the page is plain HTTP; over the tailnet it is HTTPS when the tailnet issues certificates (see
+  [reference.md](reference.md#the-status-page)), and a session signed in there is never accepted
+  over plain HTTP.
 - **Sessions** live in memory only, end after 15 idle minutes (12 hours at most), and work only from
-  the address that signed in. Five wrong passwords from one address lock it out for five minutes;
-  30 failures from many addresses lock sign-in for everyone for a while.
+  the address that signed in. Five wrong passwords from one address lock it out for five minutes,
+  and every wrong password holds sign-in for one second for everyone, so guessing from many
+  addresses is no faster. The page retries by itself when it lands in that second.
 - **A save is validated exactly as at startup,** so the page can never write a config the service
   would refuse. The previous file is kept as `config.json.bak`, and **Restore the previous version**
   brings it back. Changes apply at once, without a restart, except `router_lan_ip`.
@@ -108,7 +112,7 @@ the tailnet is probed.
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `nas.host` | IP | none | The server's tailnet address (100.64.0.0/10), or an address inside `tailnet_routes`. |
-| `nas.plex_port` | int | `32400` | Plex's port. Also the positive control for `acl-blocked`. |
+| `nas.plex_port` | int | `32400` | Plex's port. Also the positive control for `acl-blocked` (without a NAS, the first `http` service with `contains` is). |
 | `nas.plex_machine_id` | string | none | Plex's `machineIdentifier`, from `http://<server>:32400/identity`. Optional: without it, `plex-identity` reads the ID and Settings offers it, and every probe that needs proof of home skips until it is set. |
 | `nas.blocked_ports` | list of int | `[22, 445, 5000, 5001]` | Ports that listen on the server (SSH, SMB, NAS admin) that your Tailscale access rules must drop. A real listener that times out is strong proof the rules filter. |
 
@@ -116,12 +120,13 @@ the tailnet is probed.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `exit_node.host` | tailnet IP | none | The exit node's tailnet address. Must be in 100.64.0.0/10 or Tailscale's IPv6 range. |
+| `exit_node.host` | tailnet IP | none | The exit node's tailnet address. Must be in 100.64.0.0/10 or Tailscale's IPv6 range. On GL.iNet, the side switch turns this one on; without it, the switch turns on the exit node it last turned off. When the router is set to an exit node this does not name, Settings offers it. |
 | `exit_node.blocked_ports` | list of int | `[22]` | Ports on the exit node the access rules must drop. |
 | `acl.blocked` | list of `ip:port` | `[]` | Extra targets the router must not reach, such as `100.64.0.40:22` (IPv6 as `[addr]:port`). Tailnet addresses, the router, or addresses inside a `tailnet_routes` subnet that `nas.host` shares. |
 
-On the router, SSH on up to 12 other online tailnet devices is added automatically, so a device
-joined later is covered without a config change.
+On the router, SSH on up to 12 other online devices of your own tailnet is added automatically, so a
+device joined later is covered without a config change. Devices shared in from another tailnet and,
+when the router is signed in as a user, other members' untagged devices are left alone.
 
 ### DNS (`dns`)
 

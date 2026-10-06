@@ -57,6 +57,45 @@ func TestExpectedProfilePrecedence(t *testing.T) {
 	}
 }
 
+// The exit node GL is set to use is offered for exit_node.host when config
+// does not name one, so the side switch can always turn it back on.
+func TestIntentFixes(t *testing.T) {
+	home := platform.ExitNodeIntent{Enabled: true, ExitNode: exitNode}
+	pinned := &config.Config{ExitNode: config.ExitNode{Addr: exitNode}}
+	tests := []struct {
+		name string
+		cfg  *config.Config
+		in   Inputs
+		want string
+	}{
+		{"offered", &config.Config{}, Inputs{Router: true, Intent: home}, exitNode.String()},
+		{"GL disabled, still offered", &config.Config{}, Inputs{Router: true, Intent: platform.ExitNodeIntent{ExitNode: exitNode}}, exitNode.String()},
+		{"already pinned", pinned, Inputs{Router: true, Intent: home}, ""},
+		{"no exit node set", &config.Config{}, Inputs{Router: true, Intent: platform.ExitNodeIntent{Enabled: true}}, ""},
+		{"not GL", &config.Config{}, Inputs{Router: true, IntentErr: errors.New("no GL")}, ""},
+		{"laptop", &config.Config{}, Inputs{Intent: home}, ""},
+	}
+	for _, tt := range tests {
+		fixes := intentFixes(tt.cfg, tt.in)
+		got := ""
+		if len(fixes) == 1 {
+			got = fixes[0].Value
+			if fixes[0].Key != "exit_node.host" || fixes[0].Why == "" {
+				t.Errorf("%s: fix %+v", tt.name, fixes[0])
+			}
+		}
+		if got != tt.want || len(fixes) > 1 {
+			t.Errorf("%s: fixes %+v, want value %q", tt.name, fixes, tt.want)
+		}
+	}
+	r := checks.Report{Fixes: intentFixes(&config.Config{}, Inputs{Router: true, Intent: home}),
+		Results: []checks.Result{{ID: "egress-ipv4", Fix: &checks.Fix{Key: "home_ip", Value: homeIP.String()}}}}
+	s := checks.Suggestions(r)
+	if len(s) != 2 || s[0].Key != "exit_node.host" || s[0].From != "router" || s[1].Key != "home_ip" {
+		t.Fatalf("suggestions %+v", s)
+	}
+}
+
 func TestResolve(t *testing.T) {
 	cfg := checks.ExpectedProfile{Profile: config.ProfileHome, Source: "config"}
 	direct := checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "config"}
@@ -128,6 +167,118 @@ func TestResolve(t *testing.T) {
 		if got.Profile != tt.want || got.Source != tt.source {
 			t.Errorf("%s: got %+v", tt.name, got)
 		}
+	}
+}
+
+// Every combination of base (flag, config profile, auto), place (router with
+// GL, router without GL, laptop), GL intent, tailscaled state and tunnel in
+// config, checked against the rules each must obey rather than against a
+// listed answer: the rules are what the other tests and the docs promise.
+func TestResolveMatrix(t *testing.T) {
+	bases := map[string]checks.ExpectedProfile{
+		"flag direct":   {Profile: config.ProfileDirect, Source: "flag"},
+		"flag home":     {Profile: config.ProfileHome, Source: "flag"},
+		"config home":   {Profile: config.ProfileHome, Source: "config"},
+		"config direct": {Profile: config.ProfileDirect, Source: "config"},
+		"config none":   {Profile: config.ProfileNone, Source: "config"},
+		"auto":          {Profile: config.ProfileUnset, Source: "auto"},
+	}
+	intents := map[string]platform.ExitNodeIntent{
+		"exit node set": {Enabled: true, ExitNode: exitNode},
+		"no exit node":  {Enabled: true},
+		"GL disabled":   {ExitNode: exitNode},
+	}
+	states := map[string]platform.TailscaleState{
+		"absent": tsAbsent, "stopped": tsStopped, "logged out": tsLoggedOut, "exit node": tsExit, "no exit node": tsNoExit,
+		"other exit node": {Status: platform.TailscaleStatus{BackendState: "Running", ExitNode: []netip.Addr{otherNode}}},
+		"unreadable":      {Err: errors.New("refused")},
+	}
+	type place struct {
+		router bool
+		gl     bool
+	}
+	places := map[string]place{"router with GL": {true, true}, "router without GL": {true, false}, "laptop": {false, false}}
+
+	n := 0
+	for bn, base := range bases {
+		for pn, pl := range places {
+			for in_, intent := range intents {
+				if !pl.gl && in_ != "exit node set" {
+					continue // without GL the intent is unreadable, whatever it says
+				}
+				for sn, ts := range states {
+					for _, tunnel := range []bool{true, false} {
+						n++
+						name := fmt.Sprintf("%s, %s, GL %s, tailscaled %s, tunnel configured %v", bn, pn, in_, sn, tunnel)
+						in := Inputs{Router: pl.router, TS: ts, TunnelConfigured: tunnel, SwitchErr: errors.New("no switch")}
+						if pl.gl {
+							in.Intent = intent
+						} else {
+							in.IntentErr = errNotRouter
+						}
+						got := Resolve(base, in)
+						if got.Source == "" {
+							t.Errorf("%s: no source", name)
+						}
+						switch {
+						case base.Source == "flag" || base.Profile == config.ProfileNone:
+							if got != base {
+								t.Errorf("%s: an explicit flag or none must stand, got %+v", name, got)
+							}
+							continue
+						case pl.gl && intent.Enabled && intent.ExitNode.IsValid():
+							if got.Profile != config.ProfileHome {
+								t.Errorf("%s: GL's exit node means home, got %+v", name, got)
+							}
+						case pl.gl && intent.Enabled:
+							if got.Profile != config.ProfileDirect {
+								t.Errorf("%s: GL without an exit node means direct, got %+v", name, got)
+							}
+						case pl.gl && !intent.Enabled:
+							wantNone := base.Profile == config.ProfileUnset && !tunnel
+							if (got.Profile == config.ProfileNone) != wantNone || (got.Profile != config.ProfileNone && got.Profile != config.ProfileDirect) {
+								t.Errorf("%s: GL disabled is none only with nothing configured, else direct, got %+v", name, got)
+							}
+						case !pl.router && base.Profile != config.ProfileUnset:
+							if got != base {
+								t.Errorf("%s: a laptop cannot see the router's setting, config stands, got %+v", name, got)
+							}
+						case ts.Running() && len(ts.Status.ExitNode) > 0:
+							if got.Profile != config.ProfileHome {
+								t.Errorf("%s: tailscaled with an exit node means home, got %+v", name, got)
+							}
+						case ts.Running():
+							if got.Profile != config.ProfileDirect {
+								t.Errorf("%s: tailscaled without an exit node means direct, got %+v", name, got)
+							}
+						case base.Profile != config.ProfileUnset:
+							if got.Profile != base.Profile || !strings.HasPrefix(got.Source, "config (tailscale ") {
+								t.Errorf("%s: tailscaled down keeps config, got %+v", name, got)
+							}
+						case pl.router && tunnel:
+							if got.Profile != config.ProfileDirect {
+								t.Errorf("%s: a configured tunnel that is off is direct on the router, got %+v", name, got)
+							}
+						case tunnel:
+							if got.Profile != config.ProfileUnset {
+								t.Errorf("%s: a laptop cannot resolve a configured tunnel that it cannot see, got %+v", name, got)
+							}
+						default:
+							if got.Profile != config.ProfileNone {
+								t.Errorf("%s: nothing configured, nothing running: none, got %+v", name, got)
+							}
+						}
+						if got.Profile == config.ProfileHome && !(pl.gl && intent.Enabled && intent.ExitNode.IsValid()) &&
+							!(ts.Running() && len(ts.Status.ExitNode) > 0) && base.Profile != config.ProfileHome {
+							t.Errorf("%s: home without anything asking for it: %+v", name, got)
+						}
+					}
+				}
+			}
+		}
+	}
+	if n < 300 {
+		t.Fatalf("only %d combinations", n)
 	}
 }
 

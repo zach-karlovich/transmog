@@ -158,3 +158,51 @@ func TestWANIdentity(t *testing.T) {
 		t.Fatalf("factory MAC: got %+v", o)
 	}
 }
+
+// The interface section is found by the device it is bound to, not by
+// guessing from the device name; the guess is the fallback for Wi-Fi
+// uplinks, which the wireless config binds.
+func TestUplinkSection(t *testing.T) {
+	sections := uci(t, "config interface 'wan'\n\toption device 'eth0'\n\toption hostname 'home-router'\n"+
+		"config interface 'tethering'\n\toption device 'usb0'\n\toption hostname '*'\n"+
+		"config interface 'odd'\n\toption ifname 'wlan2 wwan0'\n"+
+		"config interface 'wwan'\n\toption proto 'dhcp'\n")
+	for _, tt := range []struct {
+		uplink, want string
+		ok           bool
+	}{
+		{"eth0", "wan", true}, {"usb0", "tethering", true}, {"wwan0", "odd", true},
+		{"apclix0", "wwan", true}, {"eth1", "wan", true}, {"rndis0", "tethering", true},
+	} {
+		s, ok := uplinkSection(sections, tt.uplink)
+		if ok != tt.ok || s.Name != tt.want {
+			t.Errorf("%s: %q %v, want %q %v", tt.uplink, s.Name, ok, tt.want, tt.ok)
+		}
+	}
+	if _, ok := uplinkSection(sections[:1], "apclix0"); ok {
+		t.Error("no wwan section, yet found")
+	}
+	if guessSection("wwan0") != "wwan" || guessSection("usb0") != "tethering" {
+		t.Error("guesses")
+	}
+	// A phone over USB: the tethering section's "*" means no name is sent.
+	tethered := leakNetwork()
+	tethered.Gateway.Interface = "usb0"
+	o := WANIdentity{
+		Net:          tethered,
+		InterfaceMAC: func(string) (net.HardwareAddr, error) { return net.ParseMAC("ae:12:34:56:78:9a") },
+		ReadNetwork:  func() ([]platform.UCISection, error) { return sections[1:2], nil },
+		Hostname:     func() (string, error) { return "GL-AXT1800", nil },
+	}.Run(context.Background())
+	if o.Status != Pass || o.Value != "random MAC, no hostname sent" {
+		t.Fatalf("tethered: %+v", o)
+	}
+	for _, h := range []string{"GL-AXT1800", "slate-ax", "Flint2", "OpenWrt", "mt6000"} {
+		if !namesModel(h) {
+			t.Errorf("%s not seen as a model name", h)
+		}
+	}
+	if namesModel("tablet") || namesModel("kitchen") {
+		t.Error("ordinary names flagged")
+	}
+}

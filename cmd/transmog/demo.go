@@ -257,7 +257,7 @@ func demoResults(st demoState) []checks.Result {
 	if st.tunnelDown && !st.bare {
 		set("egress-ipv4", checks.Fail, demoHotel, egressDetail)
 		set("egress-udp", checks.Fail, demoHotel, "UDP is NOT exiting through home")
-		set("fail-closed", checks.Warn, "tunnel down (kill switch off)", "Tailscale is restarting; LAN traffic uses the local network until it is back")
+		set("fail-closed", checks.Warn, "tunnel down", "Tailscale is restarting; LAN traffic uses the local network until it is back (the kill switch is off)")
 		set("lan-leak", checks.Fail, fmt.Sprintf("4 of %d flows via WAN", st.flows), "4 LAN flows left through the WAN (apcli0) while the tunnel was down")
 		set("leak-watch", checks.Fail, "6 flows via WAN between runs", "LAN traffic left outside the tunnel since the last run (88 samples)")
 	}
@@ -352,10 +352,10 @@ func demoHomeResults(st demoState, skipScope, egress, egressDetail string) []che
 		res("egress-ipv4", "egress", checks.ScopeBoth, checks.Pass, egress, egressDetail, 229),
 		res("egress-udp", "egress", checks.ScopeBoth, checks.Pass, egress, "UDP exits through home too; STUN: 3 servers agree", 85),
 		res("egress-ipv6", "egress", checks.ScopeBoth, checks.Pass, "no IPv6 route", "the routing table has no IPv6 route to the internet, so nothing can leak over IPv6", 0),
-		res("fail-closed", "egress", checks.ScopeRouter, checks.Pass, "in tunnel (kill switch off)", "LAN traffic is in the tunnel now; the kill switch is off by choice", 17),
+		res("fail-closed", "egress", checks.ScopeRouter, checks.Pass, "in tunnel", "LAN traffic is in the tunnel now; the kill switch is off by choice", 17),
 		res("lan-leak", "egress", checks.ScopeRouter, checks.Pass, fmt.Sprintf("0 of %d flows via WAN", st.flows),
 			fmt.Sprintf("%d active LAN flows in the 3s window, none masqueraded to the WAN (%s)", st.flows, st.uplink.Interface), 3067),
-		res("leak-watch", "egress", checks.ScopeRouter, checks.Pass, "0 leaks in 89 samples", "89 samples since the last run, no LAN flow masqueraded to the WAN moved", 0),
+		res("leak-watch", "egress", checks.ScopeRouter, checks.Pass, "0 leaks in 412 new connections and 89 samples", "412 new connections and 89 samples since the last run, no LAN flow masqueraded to the WAN opened or moved", 0),
 		res("dns-path", "dns", checks.ScopeClient, checks.Skip, "", skipScope, 0),
 		res("dns-resolver", "dns", checks.ScopeBoth, checks.Pass, "74.63.16.21 (resolver.pch.net)", "upstream resolver matches 74.63.16.0/20", 61),
 		res("dns-sinkhole", "dns", checks.ScopeBoth, checks.Pass, "blocked", "router "+demoBerylLANIP+": control ok, all ad domains blocked", 48),
@@ -413,7 +413,7 @@ func demoReport(at time.Time, st demoState) checks.Report {
 	up := st.uplink
 	r := checks.Report{Tool: "transmog", Version: "demo", StartedAt: at, Scope: checks.ScopeRouter,
 		ExpectedEgress: "home", ExpectedSource: demoSource, Uplink: &up, Results: demoResults(st),
-		UptimeS: int64(at.Sub(demoBoot).Seconds())}
+		UptimeS: int64(at.Sub(demoBoot).Seconds()), KillSwitch: "off"}
 	switch {
 	case st.bare:
 		r.ExpectedEgress, r.ExpectedSource = "none", demoBareSource

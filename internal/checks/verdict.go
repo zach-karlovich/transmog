@@ -34,7 +34,9 @@ type Verdict struct {
 	Health []string `json:"health,omitempty"`
 }
 
-// Verdict titles. The page and the journal compare them as strings.
+// Verdict titles. The page and the journal compare them as strings. They
+// use the page's words (mode, home IP, public IP); the config keys belong
+// in the sentence, next to what to do.
 const (
 	TitleLeak       = "Leak: traffic is leaving outside the tunnel"
 	TitlePortal     = "Not protected yet: captive portal"
@@ -43,9 +45,9 @@ const (
 	TitleDirect     = "Not protected: direct mode"
 	TitleFailing    = "Not fully protected"
 	TitleOffRouter  = "Not on the travel router"
-	TitleNoProfile  = "Not verified: no expected profile"
-	TitleNoHomeIP   = "Not verified: home_ip not set"
-	TitleUnproven   = "Not verified: exit address not proven"
+	TitleNoProfile  = "Not verified: traffic mode not set"
+	TitleNoHomeIP   = "Not verified: home IP not set"
+	TitleUnproven   = "Not verified: public IP not proven"
 	TitleWarnings   = "Protected, with warnings"
 	TitleProtected  = "Protected"
 	directEgressPfx = "direct " // see DirectByDesign
@@ -219,11 +221,11 @@ func (r Report) sentence(v Verdict) string {
 		}
 		return s
 	case TitleNoProfile:
-		s = "transmog cannot tell whether traffic should exit at home or directly: set expected_egress in Settings, or pass --expect."
+		s = "transmog cannot tell whether traffic should exit at home or directly: set the mode (expected_egress) in Settings, or pass --expect."
 	case TitleNoHomeIP:
-		s = "Traffic should exit at home, but home_ip is not set, so the public address cannot be compared with it. Set home_ip in Settings."
+		s = "Traffic should exit at home, but the home IP (home_ip) is not set, so the public IP cannot be compared with it. Set it in Settings."
 	case TitleUnproven:
-		s = "Traffic should exit at home, but two independent observers did not agree on the public address, so that is not proven."
+		s = "Traffic should exit at home, but two independent observers did not agree on the public IP, so that is not proven."
 	default: // Protected, with or without warnings
 		s = r.provenSoFar()
 	}

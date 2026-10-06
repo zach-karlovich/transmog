@@ -51,25 +51,50 @@ HMAC over a one-time nonce, keyed with the password's crypt(3) hash. The
 router's stored hash never leaves it. Sessions live in memory only, expire
 after 15 idle minutes (12 hours at most), and are valid only from the
 address that signed in. Failed attempts lock sign-in for that address after
-5 tries in 5 minutes, and for everyone after 30 failures from several
-addresses.
+5 tries in 5 minutes, and every failure, from any address, holds sign-in
+for one second for everyone, so a flood from many addresses cannot guess
+faster than one try a second.
 
-**Plain HTTP has limits.** The page is served over plain HTTP, since a
-router on the move has no certificate a browser would trust. Someone who
-can watch your traffic on the LAN, for example on a shared or open Wi-Fi
-network, could capture a sign-in and try passwords against it offline. How
-fast depends on how the router stores the password: md5-crypt (`$1$`) is
-quick to guess, and the settings page says so when that is the case.
-Recommendations:
+**The stored hash is the secret.** Because the proof is keyed with the
+crypt(3) hash, anyone holding the hash can sign in without knowing the
+password (the same pass-the-hash property as GL.iNet's own sign-in). The
+hash lives in `/etc/shadow`, readable by root only; anyone who can read it
+already owns the router. Keep SSH keys and backups of the router's files as
+private as the password itself.
 
-- Sign in over the tailnet (`http://<router's tailnet address>:8088/`):
-  Tailscale encrypts the whole exchange.
+**Plain HTTP has limits.** On the LAN the page is served over plain HTTP,
+since a router on the move has no certificate a browser would trust for its
+LAN address. Someone who can watch your traffic on the LAN, for example on a
+shared or open Wi-Fi network, could capture a sign-in and try passwords
+against it offline. How fast depends on how the router stores the password:
+md5-crypt (`$1$`) is quick to guess, and the settings page says so when that
+is the case. Someone active on the LAN, not just listening, could also take
+over a signed-in session's cookie or alter the page in transit; the
+`wifi-security` check guards that class of attacker by insisting on an
+encrypted Wi-Fi with no WPS. Recommendations:
+
+- Sign in over the tailnet (`https://<router's tailnet name>:8088/`): the
+  page serves HTTPS there with a certificate from Tailscale, and Tailscale
+  encrypts the whole exchange anyway (see below).
 - On the LAN, sign in only when the LAN is yours: the router's own Wi-Fi
   with a strong passphrase (WPA2 or WPA3), not a network others share.
 - Use a long, unique admin password. If the router stores it as md5-crypt,
   setting a new password through the admin page may store a stronger hash,
   depending on the firmware.
 - Sign out when you are done.
+
+**HTTPS on the tailnet address.** When the tailnet has HTTPS certificates
+turned on, the router asks its own tailscaled for a certificate for its
+tailnet name and serves the page over TLS on the Tailscale address. The
+certificate is renewed by tailscaled and re-read daily. Sessions issued over
+TLS are marked `Secure` and are never accepted over plain HTTP. Without a
+certificate the tailnet address stays plain HTTP, which Tailscale still
+encrypts on the wire. The LAN address is always plain HTTP.
+
+**The installer trusts GitHub.** `install.sh` and the release archive reach
+you over HTTPS from GitHub; that connection is the trust anchor. The
+`SHA256SUMS` file in a release detects a damaged download, not a hostile
+one, since it travels the same way.
 
 **Outbound requests.** transmog makes the outbound requests listed in
 [docs/privacy.md](docs/privacy.md), such as asking public services for your

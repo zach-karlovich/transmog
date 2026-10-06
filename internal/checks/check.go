@@ -110,16 +110,23 @@ type Suggestion struct {
 }
 
 // Suggestions lists the fixes a report found, one per setting, in report
-// order. Taken from the report before public addresses are masked.
+// order: the report's own fixes first, then each check's. Taken from the
+// report before public addresses are masked.
 func Suggestions(r Report) []Suggestion {
 	var out []Suggestion
 	seen := map[string]bool{}
-	for _, res := range r.Results {
-		if res.Fix == nil || res.Fix.Value == "" || seen[res.Fix.Key] {
-			continue
+	add := func(f *Fix, from string) {
+		if f == nil || f.Value == "" || seen[f.Key] {
+			return
 		}
-		seen[res.Fix.Key] = true
-		out = append(out, Suggestion{Fix: *res.Fix, From: res.ID})
+		seen[f.Key] = true
+		out = append(out, Suggestion{Fix: *f, From: from})
+	}
+	for i := range r.Fixes {
+		add(&r.Fixes[i], "router")
+	}
+	for _, res := range r.Results {
+		add(res.Fix, res.ID)
 	}
 	return out
 }

@@ -297,8 +297,11 @@ func (h *Handler) serveLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{"body must be {nonce, proof}"})
 		return
 	}
-	token, err := h.auth.Login(req.Nonce, req.Proof, clientAddr(r))
+	token, err := h.auth.Login(req.Nonce, req.Proof, clientAddr(r), r.TLS != nil)
 	switch {
+	case errors.Is(err, ErrThrottled):
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, http.StatusTooManyRequests, apiError{err.Error()})
 	case errors.Is(err, ErrLocked):
 		writeJSON(w, http.StatusTooManyRequests, apiError{err.Error()})
 	case errors.Is(err, ErrNoAuth):
@@ -306,13 +309,13 @@ func (h *Handler) serveLogin(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeJSON(w, http.StatusUnauthorized, apiError{err.Error()})
 	default:
-		http.SetCookie(w, sessionCookieFor(token, int(sessionMax.Seconds())))
+		http.SetCookie(w, sessionCookieFor(token, int(sessionMax.Seconds()), r.TLS != nil))
 		writeJSON(w, http.StatusOK, map[string]bool{"signed_in": true})
 	}
 }
 
 func (h *Handler) serveLogout(w http.ResponseWriter, r *http.Request) {
 	h.auth.Logout(r)
-	http.SetCookie(w, sessionCookieFor("", -1))
+	http.SetCookie(w, sessionCookieFor("", -1, r.TLS != nil))
 	writeJSON(w, http.StatusOK, map[string]bool{"signed_in": false})
 }

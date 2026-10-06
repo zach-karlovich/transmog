@@ -56,13 +56,18 @@ This is the only packet transmog sends to the upstream network's own equipment; 
 - **The router itself:** DNS queries to its LAN address, and on a laptop one single-byte UDP packet
   to the router's discard port (9) when the laptop has not yet learned the router's MAC address.
 - **Local state only:** Tailscale's status through its local socket, OpenWrt settings (`uci`),
-  `/proc` and AdGuard Home's config file. Nothing leaves the device for these.
+  `/proc` and AdGuard Home's config file. Nothing leaves the device for these. On the router,
+  `serve` also asks tailscaled for the HTTPS certificate of the router's MagicDNS name; tailscaled
+  obtains it from Let's Encrypt, which publishes that name in the public certificate logs, as it
+  does for every `tailscale cert`. Nothing happens unless HTTPS is enabled for your tailnet.
 - **Your tailnet, only after proof.** First, one request to `http://<nas>:32400/identity` (Plex),
   or to your first `http` service that has a `contains` text. Nothing else on the tailnet is probed
   until that answer matches the identity you pinned, which proves the path really reaches your home.
   Then: a ping to the NAS, connection attempts to the ports that must stay blocked (`nas.blocked_ports`,
-  `exit_node.blocked_ports`, `acl.blocked`), on the router port 22 of up to 12 other online tailnet
-  devices (which must also be blocked), and your own `services`.
+  `exit_node.blocked_ports`, `acl.blocked`), on the router port 22 of up to 12 other online devices
+  of your own tailnet (which must also be blocked), and your own `services`. Only your gear counts:
+  a device another tailnet shared with you is never probed, and a router signed in as a user probes
+  that user's devices and the tailnet's tagged devices, not another member's laptop.
 - **With no tunnel configured,** none of the tailnet probes run.
 
 Targets must be tailnet addresses, inside `tailnet_routes`, or the router. transmog refuses a config
@@ -152,3 +157,8 @@ then show public addresses masked, but a Wi-Fi network name in them stays as it 
 files on the router keep what they recorded: reboot to clear run history, and delete
 `/etc/transmog/journal.log` to clear the journal. The command line (`transmog run` over SSH) always
 shows full values.
+
+Masking at record time is one-way. With `mask_ips` on, the public addresses a run observed are not
+stored anywhere on the router, so signing in as the admin shows the real values only for the
+running config, never for a past run or journal line. Turn masking off before a trip if you want
+the full history afterwards.

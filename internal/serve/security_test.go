@@ -2,13 +2,20 @@ package serve
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -156,6 +163,90 @@ func TestListenersFollowTheCheck(t *testing.T) {
 	waitFor(t, func() bool { return listening(ap) })
 }
 
+// selfSignedPEM is a throwaway key and certificate for 127.0.0.1, as the
+// pair tailscaled hands out: key and chain in one PEM.
+func selfSignedPEM(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kb, _ := x509.MarshalPKCS8PrivateKey(key)
+	var out []byte
+	out = append(out, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb})...)
+	out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	return out
+}
+
+// Without a certificate the address is served over plain HTTP; once
+// tailscaled hands one out, the listener comes back as HTTPS and a session
+// signed in there carries a Secure cookie.
+func TestListenersUpgradeToTLSWhenACertificateArrives(t *testing.T) {
+	ap := freeLoopbackPort(t)
+	var haveCert atomic.Bool
+	pemPair := selfSignedPEM(t)
+	var fetches atomic.Int32
+	tt := &TailnetTLS{Refresh: 30 * time.Millisecond, Fetch: func(context.Context) (string, []byte, error) {
+		fetches.Add(1)
+		if !haveCert.Load() {
+			return "", nil, errors.New("HTTPS is not enabled for this tailnet")
+		}
+		return "beryl.tail1234.ts.net", pemPair, nil
+	}}
+	var sawTLS atomic.Bool
+	l := &Listeners{
+		Server: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sawTLS.Store(r.TLS != nil)
+			w.WriteHeader(http.StatusNoContent)
+		})},
+		Hosts: NewHostSet(), Port: ap.Port(), Fixed: []netip.AddrPort{ap},
+		TLS:        tt,
+		secureAddr: func(a netip.Addr) bool { return a.IsLoopback() },
+		every:      20 * time.Millisecond,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { l.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor(t, func() bool { return listening(ap) })
+	if tt.Config() != nil {
+		t.Fatal("a config without a certificate")
+	}
+	plain := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	if resp, err := plain.Get("http://" + ap.String() + "/"); err != nil || resp.StatusCode != 204 || sawTLS.Load() {
+		t.Fatalf("plain http before the certificate: %v %v", resp, err)
+	}
+
+	haveCert.Store(true)
+	secure := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	waitFor(t, func() bool {
+		resp, err := secure.Get("https://" + ap.String() + "/")
+		return err == nil && resp.StatusCode == 204
+	})
+	if !sawTLS.Load() || tt.Domain() != "beryl.tail1234.ts.net" {
+		t.Fatalf("not served over TLS: saw %v, domain %q", sawTLS.Load(), tt.Domain())
+	}
+	if resp, err := plain.Get("http://" + ap.String() + "/"); err == nil && resp.StatusCode == 204 {
+		t.Fatal("plain http still served on the TLS listener")
+	}
+	// Read again every Refresh (30 ms here), not every tick (20 ms).
+	n := fetches.Load()
+	time.Sleep(200 * time.Millisecond)
+	if more := fetches.Load() - n; more < 3 || more > 8 {
+		t.Errorf("fetched %d more times in 200 ms with a 30 ms refresh", more)
+	}
+}
+
 func TestNewListenersDefaults(t *testing.T) {
 	lan := netip.MustParseAddr("192.168.8.1")
 	r := NewListeners(&http.Server{}, NewHostSet(), 8088, true, lan, nil)
@@ -196,7 +287,7 @@ func signInAs(t *testing.T, a *Auth, hash, addr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return a.Login(n, proofFor(hash, n), addr)
+	return a.Login(n, proofFor(hash, n), addr, false)
 }
 
 func requestFrom(addr, token string) *http.Request {
@@ -238,6 +329,46 @@ func TestSessionIsBoundToTheAddress(t *testing.T) {
 	}
 }
 
+// A session issued over HTTPS is marked Secure and never accepted over
+// plain HTTP, even from the same address: the cookie must not be replayed
+// on the unencrypted side.
+func TestSessionIssuedOverTLSStaysOnTLS(t *testing.T) {
+	a := newTestAuth(t, testHash)
+	_, n, err := a.Challenge("100.64.0.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := a.Login(n, proofFor(testHash, n), "100.64.0.9", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := requestFrom("100.64.0.9", token)
+	if a.Session(plain) {
+		t.Fatal("a TLS session was accepted over plain http")
+	}
+	secure := requestFrom("100.64.0.9", token)
+	secure.TLS = &tls.ConnectionState{}
+	if !a.Session(secure) {
+		t.Fatal("a TLS session was refused over TLS")
+	}
+	// A plain-HTTP session still works over TLS: nothing is lost by upgrading.
+	token2, err := signInAs(t, a, testHash, "192.168.8.23")
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := requestFrom("192.168.8.23", token2)
+	both.TLS = &tls.ConnectionState{}
+	if !a.Session(both) || !a.Session(requestFrom("192.168.8.23", token2)) {
+		t.Fatal("a plain session must work on either side")
+	}
+	if c := sessionCookieFor("x", 1, true); !c.Secure || !c.HttpOnly {
+		t.Errorf("cookie over TLS: %+v", c)
+	}
+	if c := sessionCookieFor("x", 1, false); c.Secure {
+		t.Errorf("a Secure cookie over plain http would never come back: %+v", c)
+	}
+}
+
 func TestSessionExpires(t *testing.T) {
 	a := newTestAuth(t, testHash)
 	now := t0
@@ -258,7 +389,7 @@ func TestNonceBelongsToItsAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Login(n, proofFor(testHash, n), "192.168.8.66"); !errors.Is(err, errBadNonce) {
+	if _, err := a.Login(n, proofFor(testHash, n), "192.168.8.66", false); !errors.Is(err, errBadNonce) {
 		t.Fatalf("a nonce answered from another address: %v", err)
 	}
 }
@@ -268,10 +399,12 @@ func TestLockoutIsPerAddress(t *testing.T) {
 	now := t0
 	a.Now = func() time.Time { return now }
 	for range maxFailures {
+		now = now.Add(failThrottle)
 		if _, err := signInAs(t, a, "wrong", "192.168.8.66"); !errors.Is(err, ErrBadLogin) {
 			t.Fatalf("wrong password: %v", err)
 		}
 	}
+	now = now.Add(failThrottle)
 	if _, err := signInAs(t, a, testHash, "192.168.8.66"); !errors.Is(err, ErrLocked) {
 		t.Fatalf("the guessing address is not locked: %v", err)
 	}
@@ -284,21 +417,89 @@ func TestLockoutIsPerAddress(t *testing.T) {
 	}
 }
 
-func TestLockoutForEveryoneAfterManyAddresses(t *testing.T) {
+// A failure from anywhere holds every attempt for a second, so guessing
+// from many addresses is capped at one try per second; nobody is locked
+// out by someone else's failures.
+func TestFailureThrottlesEveryoneBriefly(t *testing.T) {
 	a := newTestAuth(t, testHash)
 	now := t0
 	a.Now = func() time.Time { return now }
-	for i := range maxFailuresAll {
-		if _, err := signInAs(t, a, "wrong", fmt.Sprintf("192.168.8.%d", 10+i)); !errors.Is(err, ErrBadLogin) {
+	if _, err := signInAs(t, a, "wrong", "192.168.8.66"); !errors.Is(err, ErrBadLogin) {
+		t.Fatalf("wrong password: %v", err)
+	}
+	_, nonce, err := a.Challenge("192.168.8.23")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Login(nonce, proofFor(testHash, nonce), "192.168.8.23", false); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("right after a failure elsewhere: %v", err)
+	}
+	now = now.Add(failThrottle)
+	if _, err := a.Login(nonce, proofFor(testHash, nonce), "192.168.8.23", false); err != nil {
+		t.Fatalf("a second later, with the same nonce: %v", err)
+	}
+	for i := range 3 * maxFailures {
+		now = now.Add(failThrottle)
+		if _, err := signInAs(t, a, "wrong", fmt.Sprintf("192.168.8.%d", 100+i)); !errors.Is(err, ErrBadLogin) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 	}
-	if _, err := signInAs(t, a, testHash, "192.168.8.200"); !errors.Is(err, ErrLocked) {
-		t.Fatalf("guessing from %d addresses did not lock sign-in: %v", maxFailuresAll, err)
-	}
-	now = now.Add(lockFor + time.Second)
+	now = now.Add(failThrottle)
 	if _, err := signInAs(t, a, testHash, "192.168.8.200"); err != nil {
-		t.Fatalf("still locked after %v: %v", lockFor, err)
+		t.Fatalf("failures from many addresses locked out the admin: %v", err)
+	}
+}
+
+// The tracked addresses are bounded; past the cap the quietest is forgotten.
+func TestFailedAddressesAreBounded(t *testing.T) {
+	a := newTestAuth(t, testHash)
+	now := t0
+	a.Now = func() time.Time { return now }
+	for i := range maxClients + 5 {
+		now = now.Add(failThrottle)
+		if _, err := signInAs(t, a, "wrong", fmt.Sprintf("10.%d.%d.1", i/256, i%256)); !errors.Is(err, ErrBadLogin) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	if len(a.clients) > maxClients {
+		t.Fatalf("%d addresses tracked, cap %d", len(a.clients), maxClients)
+	}
+	if _, ok := a.clients["10.0.0.1"]; ok {
+		t.Fatal("the oldest address was kept over newer ones")
+	}
+}
+
+// The shadow file is read once per TTL unless it changes.
+func TestStoredHashIsCached(t *testing.T) {
+	a := newTestAuth(t, testHash)
+	now := t0
+	a.Now = func() time.Time { return now }
+	if h, err := a.storedHash(); err != nil || h != testHash {
+		t.Fatalf("first read: %q %v", h, err)
+	}
+	st, _ := os.Stat(a.ShadowPath)
+	// Same size and mtime: the cache cannot tell, and does not read.
+	other := testHash[:len(testHash)-1] + "x"
+	os.WriteFile(a.ShadowPath, []byte("root:"+other+":19000:0:99999:7:::\n"), 0o600)
+	os.Chtimes(a.ShadowPath, st.ModTime(), st.ModTime())
+	if h, _ := a.storedHash(); h != testHash {
+		t.Fatal("an unchanged-looking file was read before the TTL")
+	}
+	now = now.Add(hashCacheTTL)
+	if h, _ := a.storedHash(); h != other {
+		t.Fatalf("after the TTL: %q", h)
+	}
+	// A new mtime (the password was changed) is read at once.
+	third := testHash[:len(testHash)-1] + "y"
+	os.WriteFile(a.ShadowPath, []byte("root:"+third+":19000:0:99999:7:::\n"), 0o600)
+	later := st.ModTime().Add(time.Hour)
+	os.Chtimes(a.ShadowPath, later, later)
+	if h, _ := a.storedHash(); h != third {
+		t.Fatalf("after the file changed: %q", h)
+	}
+	a.Now = nil
+	if h, _ := a.storedHash(); h != third {
+		t.Fatalf("real clock: %q", h)
 	}
 }
 
@@ -725,47 +926,50 @@ func (e *events) wait(t *testing.T, want string) {
 	t.Fatalf("no event with %q in %q", want, e.list)
 }
 
-// A successful sign-in clears the global tally too: the admin's own typos
-// from a phone and a laptop do not add up to a lockout for everyone.
-func TestSignInResetsTheGlobalTally(t *testing.T) {
+// A successful sign-in from one address leaves the lock on another, and
+// the admin's own typos from a phone and a laptop never lock anyone else.
+func TestSignInClearsOnlyItsOwnAddress(t *testing.T) {
 	a := newTestAuth(t, testHash)
 	now := t0
 	a.Now = func() time.Time { return now }
-	for i := range maxFailuresAll - 1 {
-		if _, err := signInAs(t, a, "wrong", fmt.Sprintf("192.168.8.%d", 10+i)); !errors.Is(err, ErrBadLogin) {
-			t.Fatalf("attempt %d: %v", i, err)
+	for range maxFailures {
+		now = now.Add(failThrottle)
+		if _, err := signInAs(t, a, "wrong", "192.168.8.66"); !errors.Is(err, ErrBadLogin) {
+			t.Fatalf("wrong password: %v", err)
 		}
 	}
+	now = now.Add(failThrottle)
 	if _, err := signInAs(t, a, testHash, "192.168.8.23"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := signInAs(t, a, "wrong", "192.168.8.200"); !errors.Is(err, ErrBadLogin) {
-		t.Fatalf("one more typo: %v", err)
-	}
-	if _, err := signInAs(t, a, testHash, "192.168.8.201"); err != nil {
-		t.Fatalf("locked for everyone after a successful sign-in: %v", err)
+	if _, err := signInAs(t, a, testHash, "192.168.8.66"); !errors.Is(err, ErrLocked) {
+		t.Fatalf("another address's sign-in unlocked the guesser: %v", err)
 	}
 }
 
-// Failures from too many addresses to track lock sign-in for everyone,
-// and say so in the journal like every other lockout.
-func TestLockoutWhenAddressesOverflow(t *testing.T) {
-	a := newTestAuth(t, testHash)
-	ev := &events{}
-	a.OnEvent = ev.add
-	now := t0
-	a.Now = func() time.Time { return now }
-	a.clients = map[string]*client{}
-	for i := range maxClients {
-		a.clients[fmt.Sprintf("10.20.%d.%d", i/250, i%250+1)] = &client{failures: []time.Time{now}}
+// A throttled attempt answers 429 with Retry-After, so the page can wait
+// a second and send the same nonce again.
+func TestThrottledLoginRepliesRetryAfter(t *testing.T) {
+	e := newSettingsEnv(t)
+	if code := e.signIn(t, "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong password: %d", code)
 	}
-	if _, err := signInAs(t, a, "wrong", "192.168.8.66"); !errors.Is(err, ErrBadLogin) {
-		t.Fatalf("wrong password: %v", err)
+	code, ch := e.post(t, "/api/auth/challenge", "")
+	if code != http.StatusOK {
+		t.Fatalf("challenge: %d", code)
 	}
-	if _, err := signInAs(t, a, testHash, "192.168.8.23"); !errors.Is(err, ErrLocked) {
-		t.Fatalf("not locked for everyone: %v", err)
+	body, _ := json.Marshal(map[string]string{"nonce": ch["nonce"].(string), "proof": proofFor(testHash, ch["nonce"].(string))})
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/auth/login", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Transmog", "1")
+	res, err := e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ev.wait(t, "locked for everyone")
+	res.Body.Close()
+	if res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Retry-After") != "1" {
+		t.Fatalf("right after a failure: %d %v", res.StatusCode, res.Header)
+	}
 }
 
 // A recheck reads the interface table once for all served addresses, not

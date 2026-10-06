@@ -22,10 +22,10 @@ The page groups its checks into these sections. Every check is listed in [docs/c
 | Section | What it looks at | Needs a tunnel |
 |---|---|---|
 | Internet connection | A login page (captive portal) in the way, and a clock that is right | No |
-| Where traffic exits | Your public IPv4, UDP and IPv6 address, agreed by independent services; whether traffic leaks around the tunnel now, between runs, or if the tunnel drops | Leak checks only |
+| Public IP and leaks | Your public IPv4, UDP and IPv6 address, agreed by independent services; whether traffic leaks around the tunnel now, between runs, or if the tunnel drops | Leak checks only |
 | DNS | Which resolver answers, ad blocking, iCloud Private Relay, dropped or failed lookups, AdGuard Home settings | No |
 | Home over Tailscale | Your home server answers, your own services answer, everything else is blocked, the router's Tailscale key is not about to expire | Yes |
-| Router settings | Open ports toward the upstream network, Wi-Fi encryption and WPS, vendor remote access, a randomized MAC, the firmware | No |
+| Router security | The firewall toward the upstream network, Wi-Fi encryption and WPS, vendor remote access, a randomized MAC, the firmware | No |
 | This device | (laptop only) Its gateway is the travel router, its own VPN is off, its DNS goes to the router | No |
 | Speed | Download, upload and latency against 1080p and 4K marks; only when you ask | No |
 
@@ -120,7 +120,9 @@ The protection checks light up once traffic goes home through a Tailscale exit n
 
 1. At home, run Tailscale on a machine that is always on and advertise it as an exit node.
 2. On a GL.iNet router, sign in to Tailscale in the admin page (Applications, Tailscale), turn on
-   **Custom Exit Node** and pick your home machine. The side switch then turns it on and off.
+   **Custom Exit Node** and pick your home machine. The side switch then turns it on and off: toward
+   the dot turns the exit node off and remembers it, away from the dot turns the remembered one back
+   on. Setting **Exit node** in Settings pins which one the switch turns on.
 3. In Settings, set **Home IP**. Or run `ssh root@192.168.8.1 transmog setup` while the exit node is
    on: it measures your home IP and finds a Plex server for you to confirm.
 
@@ -167,6 +169,7 @@ listens only on the router's LAN address and its tailnet address, never on the n
 | [Privacy](docs/privacy.md) | What transmog contacts and what it keeps |
 | [Contributing](CONTRIBUTING.md) | Building, testing, a stock OpenWrt VM, the style rules |
 | [Security](SECURITY.md) | Threat model and reporting a vulnerability |
+| [Review](docs/review.md) | The October 2026 review: each finding, why it matters on a hotel network, what changed |
 | [Changelog](CHANGELOG.md) | What changed in each release |
 
 ## Why the name

@@ -32,6 +32,63 @@ func TestACLTargets(t *testing.T) {
 	}
 }
 
+// Without Plex, the http service that proves the path reaches home is
+// also acl-blocked's positive control, so the ACL check runs for setups
+// without a NAS. With a NAS, Plex's port is, as before.
+func TestHomeProofControl(t *testing.T) {
+	server := netip.MustParseAddr("100.64.0.20")
+	hass := config.Service{Name: "hass", Addr: server, Probe: config.ProbeHTTP, Port: 8123, Contains: "Home Assistant"}
+	net := checks.Network{}
+	noNAS := &config.Config{Services: []config.Service{{Name: "web", Addr: server, Probe: config.ProbeTCP, Port: 80}, hass}}
+	nas, _ := nasProof(noNAS)
+	proof, control, anchor := homeProof(noNAS, net, nas)
+	if anchor == nil || proof != checks.Prover(anchor) || control != netip.AddrPortFrom(server, 8123) {
+		t.Fatalf("anchor: proof %T control %v anchor %v", proof, control, anchor)
+	}
+	withNAS := &config.Config{NAS: config.NAS{Addr: netip.MustParseAddr("100.64.0.10"), PlexPort: 32400}, Services: noNAS.Services}
+	nas, _ = nasProof(withNAS)
+	proof, control, anchor = homeProof(withNAS, net, nas)
+	if anchor != nil || proof != checks.Prover(nas) || control.Port() != 32400 {
+		t.Fatalf("nas: proof %T control %v anchor %v", proof, control, anchor)
+	}
+	nothing := &config.Config{Services: noNAS.Services[:1]}
+	if _, control, _ := homeProof(nothing, net, nil); control.IsValid() {
+		t.Fatalf("nothing proves home, yet control %v", control)
+	}
+}
+
+// The router probes SSH on the tailnet's other online devices, but only
+// its own gear: not the NAS or exit node (they have their own targets),
+// not a node shared in from another tailnet, not another member's device.
+func TestPeerTargetsAreOurGear(t *testing.T) {
+	nas, exit := netip.MustParseAddr("100.64.0.10"), netip.MustParseAddr("100.64.0.20")
+	cfg := &config.Config{NAS: config.NAS{Addr: nas}, ExitNode: config.ExitNode{Addr: exit}}
+	ts := platform.TailscaleState{
+		Status: platform.TailscaleStatus{UserID: 1},
+		Peers: []platform.TailscalePeer{
+			{HostName: "nas", Online: true, UserID: 1, Addrs: []netip.Addr{nas}},
+			{HostName: "exit", Online: true, UserID: 1, Addrs: []netip.Addr{exit}},
+			{HostName: "phone", Online: true, UserID: 1, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.31")}},
+			{HostName: "asleep", Online: false, UserID: 1, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.32")}},
+			{HostName: "friend", Online: true, UserID: 2, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.33")}},
+			{HostName: "shared", Online: true, UserID: 1, Shared: true, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.34")}},
+			{HostName: "server", Online: true, UserID: 9, Tags: []string{"tag:server"}, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.35")}},
+		},
+	}
+	w := wiring{cfg: cfg, ts: ts, net: checks.Network{OnRouter: true}}
+	var got []string
+	for _, t := range w.peerTargets() {
+		got = append(got, t.String())
+	}
+	if want := "100.64.0.31:22 100.64.0.35:22"; strings.Join(got, " ") != want {
+		t.Fatalf("got %v, want %s", got, want)
+	}
+	w.net.OnRouter = false
+	if w.peerTargets() != nil {
+		t.Fatal("a laptop probes no peers")
+	}
+}
+
 // A port the user lists as an open service is not also required blocked,
 // and each host's first open port is its control, the NAS by Plex.
 func TestServicePorts(t *testing.T) {

@@ -126,7 +126,13 @@ func TestVerdictSentences(t *testing.T) {
 		{"no tunnel", Report{ExpectedEgress: "none", Scope: ScopeRouter, Results: []Result{{ID: "wifi-security", Status: Pass}}},
 			"No tunnel is set up", "Protected"},
 		{"home_ip unset", Report{ExpectedEgress: "home", Results: []Result{{ID: "egress-ipv4", Status: Warn, Expected: ExpectHomeIPUnset}}},
-			"home_ip is not set", ""},
+			"home IP (home_ip) is not set", ""},
+	}
+	// Titles use the page's words; the key stays in the sentence.
+	for _, title := range []string{TitleNoProfile, TitleNoHomeIP, TitleUnproven} {
+		if strings.Contains(title, "_") {
+			t.Errorf("config key in a headline: %q", title)
+		}
 	}
 	for _, c := range cases {
 		s := c.r.Verdict().Sentence

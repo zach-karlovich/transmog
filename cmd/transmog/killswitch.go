@@ -91,15 +91,10 @@ func reconcileKillSwitch(enabled bool) (string, error) {
 		return "", err
 	}
 	p := planKillSwitch(want, lanBridges(), pol)
-	for _, b := range p.add {
-		if err := platform.AddBlackholeRule(checks.KillSwitchPriority, b); err != nil {
-			return "", fmt.Errorf("add kill switch for %s: %w", b, err)
-		}
-	}
-	for _, b := range p.remove {
-		if err := platform.DeleteBlackholeRule(checks.KillSwitchPriority, b); err != nil {
-			return "", fmt.Errorf("remove kill switch for %s: %w", b, err)
-		}
+	add := func(b string) error { return platform.AddBlackholeRule(checks.KillSwitchPriority, b) }
+	del := func(b string) error { return platform.DeleteBlackholeRule(checks.KillSwitchPriority, b) }
+	if err := applyKillSwitch(p, add, del); err != nil {
+		return "", err
 	}
 	on := append(append([]string{}, p.keep...), p.add...)
 	sort.Strings(on)
@@ -112,6 +107,24 @@ func reconcileKillSwitch(enabled bool) (string, error) {
 		return "", fmt.Errorf("exit node set but no LAN bridge found")
 	}
 	return "on for " + strings.Join(on, ", ") + changed(p), nil
+}
+
+// applyKillSwitch carries out a plan: every addition first, then the
+// removals, so a bridge that must stay closed is never open in between. An
+// addition that fails stops everything, leaving the stale rules in place
+// (closed is the safe side).
+func applyKillSwitch(p killSwitchPlan, add, del func(bridge string) error) error {
+	for _, b := range p.add {
+		if err := add(b); err != nil {
+			return fmt.Errorf("add kill switch for %s: %w", b, err)
+		}
+	}
+	for _, b := range p.remove {
+		if err := del(b); err != nil {
+			return fmt.Errorf("remove kill switch for %s: %w", b, err)
+		}
+	}
+	return nil
 }
 
 func changed(p killSwitchPlan) string {

@@ -3,11 +3,16 @@ package main
 // The watcher samples the tunnel and the uplink every few seconds on the
 // router and records changes in the journal, so a drop between scheduled
 // runs is still visible (and survives a reboot). A change counts only once
-// it is seen twice in a row, so a single slow answer is not an outage.
+// it is seen twice in a row, so a single slow answer is not an outage. The
+// leak watcher also listens to the kernel's new-connection events, so a
+// flow too short to be seen in two table reads is still judged.
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -23,34 +28,98 @@ const watchEvery = 10 * time.Second
 // bootWindow: a service start this soon after boot is a router start.
 const bootWindow = 5 * time.Minute
 
-// watchLeaks samples the connection table every watchEvery for leak-watch
-// (read-only), pausing unless the profile is home, and puts each flow first
-// seen leaving via the WAN in the journal.
-func watchLeaks(ctx context.Context, ag *agent.Agent, w *checks.LeakWatch, cfg func() *config.Config, intent *serve.IntentBox, j *serve.Journal) {
+// watchLeaks feeds leak-watch (read-only): every new connection the kernel
+// reports, as it opens, and a read of the connection table every
+// watchEvery, which is the whole feed where events are not available and
+// the catch-up after a missed one. It pauses unless the profile is home and
+// puts each flow first seen leaving via the WAN in the journal.
+func watchLeaks(ctx context.Context, ag *agent.Agent, w *checks.LeakWatch, cfg func() *config.Config, intent *serve.IntentBox, j *serve.Journal, logger *log.Logger) {
+	judge := func(flows []platform.Flow, event bool) {
+		c := cfg()
+		n := ag.Network(c)
+		s := checks.LeakSample{
+			Flows: flows, LANs: checks.LANInterfaces(n), WAN: checks.WANAddrs(n), Carried: ag.Carried,
+			Pause: leakPause(intent.Get(), time.Now()), At: time.Now(),
+		}
+		var fresh []string
+		if event {
+			fresh = w.Observe(s)
+		} else {
+			fresh = w.Sample(s)
+		}
+		if len(fresh) > 0 {
+			line := checks.LeakLine(fresh)
+			if c.Page.MaskIPs {
+				line = checks.MaskPublicIPs(line)
+			}
+			j.Add("leak", line)
+		}
+	}
+	events := leakEvents(ctx, logger)
 	t := time.NewTicker(watchEvery)
 	defer t.Stop()
 	for {
 		if flows, err := platform.ReadConntrack(); err == nil {
-			c := cfg()
-			n := ag.Network(c)
-			fresh := w.Sample(checks.LeakSample{
-				Flows: flows, LANs: checks.LANInterfaces(n), WAN: checks.WANAddrs(n), Carried: ag.Carried,
-				Pause: leakPause(intent.Get(), time.Now()), At: time.Now(),
-			})
-			if len(fresh) > 0 {
-				line := checks.LeakLine(fresh)
-				if c.Page.MaskIPs {
-					line = checks.MaskPublicIPs(line)
-				}
-				j.Add("leak", line)
-			}
+			judge(flows, false)
 		}
 		select {
 		case <-ctx.Done():
 			return
+		case flows, ok := <-events:
+			if !ok {
+				events = nil // the feed ended: table reads alone from here
+				continue
+			}
+			judge(flows, true)
+			continue
 		case <-t.C:
 		}
 	}
+}
+
+// leakEvents subscribes to the kernel's new-connection events and delivers
+// them in batches. Where the subscription is not possible (no
+// CAP_NET_ADMIN, not Linux) it says so once and the channel stays silent:
+// the table reads alone remain, as before. A buffer overrun is logged (the
+// next table read catches up) and the subscription goes on.
+func leakEvents(ctx context.Context, logger *log.Logger) <-chan []platform.Flow {
+	out := make(chan []platform.Flow, 64)
+	ev, err := platform.OpenConntrackEvents()
+	if err != nil {
+		logger.Printf("leak-watch: reading the connection table every %s only: %v", watchEvery, err)
+		return out
+	}
+	go func() {
+		<-ctx.Done()
+		ev.Close()
+	}()
+	go func() {
+		defer close(out)
+		overruns := 0
+		for {
+			flows, err := ev.Next()
+			switch {
+			case errors.Is(err, platform.ErrConntrackOverrun):
+				if overruns++; overruns == 1 || overruns%100 == 0 {
+					logger.Printf("leak-watch: %v (%d so far); the next table read catches up", err, overruns)
+				}
+				continue
+			case errors.Is(err, os.ErrClosed), ctx.Err() != nil:
+				return
+			case err != nil:
+				logger.Printf("leak-watch: events stopped, reading the table every %s only: %v", watchEvery, err)
+				return
+			case len(flows) == 0:
+				continue
+			}
+			select {
+			case out <- flows:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out
 }
 
 // leakPause says why leak-watch should not judge a sample, or "" to judge
@@ -134,7 +203,12 @@ type linkState struct {
 func sampleLinks(ctx context.Context, mask func() bool) linkState {
 	var s linkState
 	if u, err := platform.ReadUplink(); err == nil {
-		s.uplink = uplinkName(u, mask()) + " via " + u.Gateway.String()
+		m := mask()
+		gw := u.Gateway.String()
+		if m {
+			gw = checks.MaskPublicIPs(gw)
+		}
+		s.uplink = uplinkName(u, m) + " via " + gw
 	} else {
 		s.uplink = "none"
 	}

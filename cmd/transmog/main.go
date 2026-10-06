@@ -248,6 +248,16 @@ func outDir(flagValue string, scope checks.Scope) string {
 	return "runs"
 }
 
+// defaultKeep is how many runs serve keeps when --keep is not given: a day
+// at 15 minutes on the router, where history lives in RAM; every run on a
+// laptop, where runs/ is the user's own record and nothing is deleted.
+func defaultKeep(scope checks.Scope) int {
+	if scope == checks.ScopeRouter {
+		return 96
+	}
+	return 0
+}
+
 // progress turns check completions into a spinner message such as
 // "running checks · 8/11 done · waiting on acl-blocked, speed".
 type progress struct {

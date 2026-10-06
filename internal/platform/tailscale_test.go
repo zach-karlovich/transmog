@@ -47,14 +47,50 @@ func TestParseTailscaleStatus(t *testing.T) {
 }
 
 func TestParseTailscalePeers(t *testing.T) {
-	doc := `{"Peer":{"k1":{"HostName":"exit-node","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641"},
-	"k2":{"HostName":"air","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false,"CurAddr":""}}}`
+	doc := `{"Peer":{"k1":{"HostName":"exit-node","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641","UserID":1,"Tags":["tag:server"]},
+	"k2":{"HostName":"air","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false,"CurAddr":"","UserID":2,"ShareeNode":true}}}`
 	ps, err := ParseTailscalePeers(strings.NewReader(doc))
 	if err != nil || len(ps) != 2 || ps[0].HostName != "air" || ps[0].Online || len(ps[0].Addrs) != 2 || !ps[1].Online {
 		t.Fatalf("got %+v %v", ps, err)
 	}
 	if !ps[1].ExitNode || ps[1].CurAddr != netip.MustParseAddrPort("203.0.113.7:41641") || ps[0].CurAddr.IsValid() {
 		t.Errorf("exit node endpoint: %+v", ps)
+	}
+	if ps[1].UserID != 1 || len(ps[1].Tags) != 1 || ps[1].Shared || ps[0].UserID != 2 || !ps[0].Shared {
+		t.Errorf("owners: %+v", ps)
+	}
+	s, err := ParseTailscaleStatus(strings.NewReader(`{"BackendState":"Running","Self":{"UserID":7,"Tags":["tag:router"]}}`))
+	if err != nil || s.UserID != 7 || len(s.Tags) != 1 {
+		t.Errorf("self owner: %+v %v", s, err)
+	}
+}
+
+// Only this tailnet's own gear is probed: never a node shared in from
+// another tailnet, and from a user's router only that user's devices and
+// the tailnet's tagged devices.
+func TestPeerOurs(t *testing.T) {
+	user := TailscaleStatus{UserID: 1}
+	tagged := TailscaleStatus{UserID: 9, Tags: []string{"tag:router"}}
+	old := TailscaleStatus{}
+	cases := []struct {
+		name string
+		self TailscaleStatus
+		peer TailscalePeer
+		want bool
+	}{
+		{"shared in", user, TailscalePeer{UserID: 1, Shared: true}, false},
+		{"shared in, tagged router", tagged, TailscalePeer{Tags: []string{"tag:server"}, Shared: true}, false},
+		{"own device", user, TailscalePeer{UserID: 1}, true},
+		{"another member's device", user, TailscalePeer{UserID: 2}, false},
+		{"tagged server", user, TailscalePeer{UserID: 9, Tags: []string{"tag:server"}}, true},
+		{"tagged router sees every member", tagged, TailscalePeer{UserID: 2}, true},
+		{"old tailscaled without owners", old, TailscalePeer{UserID: 2}, true},
+		{"old tailscaled, peer without owner", user, TailscalePeer{}, true},
+	}
+	for _, c := range cases {
+		if got := c.peer.Ours(c.self); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
 	}
 }
 
@@ -121,6 +157,42 @@ func TestReadTailscaleStatusOverSocket(t *testing.T) {
 	missing := ReadTailscale(context.Background(), filepath.Join(t.TempDir(), "missing.sock"))
 	if !missing.Absent || missing.Err == nil || missing.Running() {
 		t.Errorf("no socket means no tailscaled: %+v", missing)
+	}
+}
+
+func TestReadTailscaleCert(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "ts.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skip("unix sockets unavailable:", err)
+	}
+	const pair = "-----BEGIN PRIVATE KEY-----\nMC4C\n-----END PRIVATE KEY-----\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/localapi/v0/cert/beryl.tail1234.ts.net" && r.URL.Query().Get("type") == "pair":
+			_, _ = w.Write([]byte(pair))
+		case r.URL.Path == "/localapi/v0/cert/nohttps.tail1234.ts.net":
+			http.Error(w, "HTTPS is not enabled for this tailnet\nmore", http.StatusInternalServerError)
+		default:
+			http.Error(w, "bad request", http.StatusForbidden)
+		}
+	})}
+	go func() { _ = srv.Serve(l) }()
+	defer srv.Close()
+
+	got, err := ReadTailscaleCert(context.Background(), sock, "beryl.tail1234.ts.net")
+	if err != nil || string(got) != pair {
+		t.Fatalf("got %q %v", got, err)
+	}
+	_, err = ReadTailscaleCert(context.Background(), sock, "nohttps.tail1234.ts.net")
+	if err == nil || !strings.Contains(err.Error(), "HTTPS is not enabled") || strings.Contains(err.Error(), "more") {
+		t.Errorf("refusal must carry tailscaled's first line: %v", err)
+	}
+	if _, err := ReadTailscaleCert(context.Background(), sock, ""); err == nil {
+		t.Error("no name must be an error")
+	}
+	if _, err := ReadTailscaleCert(context.Background(), sock, "x/../status"); err == nil {
+		t.Error("a name with a path must be refused")
 	}
 }
 

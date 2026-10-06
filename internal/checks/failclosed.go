@@ -127,9 +127,9 @@ func (c FailClosed) Run(context.Context) (out Outcome) {
 		return Outcome{Status: Fail, Value: "leaking now", Expected: expected,
 			Detail: detail(prefix("now: ", leaksNow), notes)}
 	case len(leaksDown) > 0 && !c.KillSwitch && tunnelNow:
-		return Outcome{Status: Pass, Value: "in tunnel (kill switch off)", Expected: expected,
+		return Outcome{Status: Pass, Value: "in tunnel", Expected: expected,
 			Detail: detail([]string{"LAN traffic is in the tunnel now",
-				"kill switch is off by choice: while Tailscale restarts (GL does so on every WAN reconnect), LAN traffic uses the hotel network, which then sees the sites but not HTTPS content",
+				"the kill switch is off by choice: while Tailscale restarts (GL does so on every WAN reconnect), LAN traffic uses the hotel network, which then sees the sites but not HTTPS content",
 				"lan-leak fails if it catches traffic leaving that way; set kill_switch to true to drop it instead"},
 				notes)}
 	case len(leaksDown) > 0 && c.KillSwitch:

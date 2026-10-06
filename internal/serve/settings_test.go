@@ -32,6 +32,14 @@ type settingsEnv struct {
 	mu      sync.Mutex
 	applied []*config.Config
 	events  []string
+	skew    time.Duration // added to the clock Auth sees
+}
+
+// advance moves the sign-in clock forward, past a throttle or a lockout.
+func (e *settingsEnv) advance(d time.Duration) {
+	e.mu.Lock()
+	e.skew += d
+	e.mu.Unlock()
 }
 
 // newSettingsEnv serves a router-scope handler with sign-in against a
@@ -68,11 +76,17 @@ func newSettingsEnvHash(t *testing.T, hash string, opts ...func(*Site)) *setting
 				return nil
 			},
 		},
-		Auth: &Auth{ShadowPath: shadow, User: "root", OnEvent: func(s string) {
-			e.mu.Lock()
-			e.events = append(e.events, s)
-			e.mu.Unlock()
-		}},
+		Auth: &Auth{ShadowPath: shadow, User: "root",
+			Now: func() time.Time {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				return time.Now().Add(e.skew)
+			},
+			OnEvent: func(s string) {
+				e.mu.Lock()
+				e.events = append(e.events, s)
+				e.mu.Unlock()
+			}},
 	}
 	for _, o := range opts {
 		o(&site)
@@ -125,6 +139,26 @@ func (e *settingsEnv) signIn(t *testing.T, hash string) int {
 	return code
 }
 
+// The speed test spends data on the uplink: on the router only the admin
+// starts it. Plain runs stay open to the LAN.
+func TestSpeedTestNeedsSignInOnTheRouter(t *testing.T) {
+	e := newSettingsEnv(t)
+	if code, out := e.post(t, "/api/run", `{"speed": true}`); code != http.StatusUnauthorized || out["error"] == nil {
+		t.Fatalf("speed without session: %d %v", code, out)
+	}
+	if code, _ := e.post(t, "/api/run", `{"speed": false}`); code != http.StatusAccepted {
+		t.Fatalf("plain run without session: %d", code)
+	}
+}
+
+func TestSpeedTestNeedsSignInSignedIn(t *testing.T) {
+	e := newSettingsEnv(t)
+	e.signIn(t, testHash)
+	if code, out := e.post(t, "/api/run", `{"speed": true}`); code != http.StatusAccepted {
+		t.Fatalf("speed with session: %d %v", code, out)
+	}
+}
+
 func TestSettingsNeedSignIn(t *testing.T) {
 	e := newSettingsEnv(t)
 	if code, _ := e.post(t, "/api/config", `{"expected_egress": "direct"}`); code != http.StatusUnauthorized {
@@ -133,6 +167,10 @@ func TestSettingsNeedSignIn(t *testing.T) {
 	if code := e.signIn(t, testHash[:len(testHash)-1]+"x"); code != http.StatusUnauthorized {
 		t.Fatalf("wrong password: %d", code)
 	}
+	if code := e.signIn(t, testHash); code != http.StatusTooManyRequests {
+		t.Fatalf("right password straight after a failure must wait a second: %d", code)
+	}
+	e.advance(failThrottle)
 	if code := e.signIn(t, testHash); code != http.StatusOK {
 		t.Fatalf("right password: %d", code)
 	}
@@ -151,8 +189,12 @@ func TestSettingsNeedSignIn(t *testing.T) {
 func TestSignInLocksAfterFailures(t *testing.T) {
 	e := newSettingsEnv(t)
 	for range maxFailures {
-		e.signIn(t, "nope")
+		e.advance(failThrottle)
+		if code := e.signIn(t, "nope"); code != http.StatusUnauthorized {
+			t.Fatalf("wrong password: %d", code)
+		}
 	}
+	e.advance(failThrottle)
 	if code := e.signIn(t, testHash); code != http.StatusTooManyRequests {
 		t.Fatalf("after %d failures the right password must wait: %d", maxFailures, code)
 	}

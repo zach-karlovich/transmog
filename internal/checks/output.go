@@ -38,6 +38,13 @@ type Report struct {
 	UptimeS int64          `json:"uptime_s,omitempty"`
 	Results []Result       `json:"results"`
 	Summary map[Status]int `json:"summary"`
+	// Fixes are settings the run found out of date that belong to no one
+	// check (the router's exit node setting, read before the checks ran).
+	Fixes []Fix `json:"fixes,omitempty"`
+	// KillSwitch is the kill switch setting the run ran under, "on" or
+	// "off" (router scope only): a fact the page shows as a vital, since
+	// it decides what a tunnel drop does to the LAN.
+	KillSwitch string `json:"kill_switch,omitempty"`
 }
 
 // MarshalJSON adds the verdict and the posture, computed from the results

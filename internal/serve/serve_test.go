@@ -3,6 +3,7 @@ package serve
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"net"
@@ -77,6 +78,21 @@ func TestStoreKeepsNewestAndReloads(t *testing.T) {
 	}
 	if _, ok := again.Get(RunID(latest)); !ok {
 		t.Error("Get by RunID failed")
+	}
+
+	// keep 0 keeps every run, on reload and on add; a negative keep is refused.
+	all, err := OpenStore(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := all.Add(report(t0.Add(time.Hour), checks.Pass)); err != nil {
+		t.Fatal(err)
+	}
+	if h := all.History(); len(h) != 3 {
+		t.Fatalf("keep 0 pruned: %d runs", len(h))
+	}
+	if _, err := OpenStore(dir, -1); err == nil {
+		t.Error("negative keep accepted")
 	}
 }
 
@@ -298,6 +314,24 @@ func TestGuard(t *testing.T) {
 		if got := do(c.method, c.host, c.headers); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
+	}
+
+	// Over TLS the page's origin is https, and an http origin is another site.
+	hosts.Add("beryl.tail1234.ts.net:8088")
+	tlsPost := func(origin string) int {
+		req := httptest.NewRequest(http.MethodPost, "https://beryl.tail1234.ts.net:8088/api/run", nil)
+		req.TLS = &tls.ConnectionState{}
+		req.Header.Set("X-Transmog", "1")
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if got := tlsPost("https://beryl.tail1234.ts.net:8088"); got != 204 {
+		t.Errorf("https same origin: %d", got)
+	}
+	if got := tlsPost("http://beryl.tail1234.ts.net:8088"); got != 403 {
+		t.Errorf("http origin over tls accepted: %d", got)
 	}
 }
 

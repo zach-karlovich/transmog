@@ -376,7 +376,7 @@
       credentials: "same-origin",
     });
     const data = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, data };
+    return { ok: res.ok, status: res.status, data, retry: parseInt(res.headers.get("Retry-After") || "", 10) };
   }
 
   async function load() {
@@ -408,7 +408,10 @@
   function pendingFixes() {
     const latest = root.transmogLatest;
     const out = {};
-    if (latest) for (const r of latest.results) if (r.fix) out[r.fix.key] = r.id;
+    if (latest) {
+      for (const f of latest.fixes || []) out[f.key] = "router";
+      for (const r of latest.results) if (r.fix) out[r.fix.key] = r.id;
+    }
     return out;
   }
 
@@ -538,8 +541,10 @@
     cancel.addEventListener("click", () => { S.signingIn = false; S.message = ""; render(); });
     form.append(pw, go, cancel);
     form.addEventListener("submit", (ev) => { ev.preventDefault(); signIn(pw.value); });
-    bar.append(form, el("p", "calvinball", "Settings have rules. This is not Calvinball."),
-      el("p", "who", "The password never leaves this device: it answers a one-time challenge."));
+    bar.append(form,
+      el("p", "who", "Changes need the router admin password: they decide what the router checks and, with the kill switch, what it may block. " +
+        "The password never leaves this device: it answers a one-time challenge."),
+      el("p", "calvinball", "Settings have rules. This is not Calvinball."));
     if (viewerVia() === "LAN") {
       bar.append(el("p", "who", "This page is plain HTTP, so the rest of the session is not encrypted on the router's Wi-Fi. " +
         "That is fine on a network you trust; elsewhere, sign in over the tailnet."));
@@ -572,7 +577,7 @@
     render();
     const ch = await api("POST", "/api/auth/challenge");
     if (!ch.ok) return fail(ch.data.error || "Sign-in is not available.");
-    S.weakSalt = !!ch.data.weak_hash || String(ch.data.salt || "").startsWith("$1$");
+    S.weakSalt = String(ch.data.salt || "").startsWith("$1$");
     // Let the "Checking…" paint before the hashing blocks the thread.
     await new Promise((r) => setTimeout(r, 30));
     let hash;
@@ -582,7 +587,13 @@
       return fail(e.message);
     }
     const proof = hex(hmacSha256(utf8(hash), utf8(ch.data.nonce)));
-    const r = await api("POST", "/api/auth/login", { nonce: ch.data.nonce, proof });
+    let r = await api("POST", "/api/auth/login", { nonce: ch.data.nonce, proof });
+    if (r.status === 429 && r.retry > 0 && r.retry <= 5) {
+      // Someone's sign-in just failed and every attempt waits a second;
+      // the nonce is still good, so try once more.
+      await new Promise((res) => setTimeout(res, r.retry * 1000 + 50));
+      r = await api("POST", "/api/auth/login", { nonce: ch.data.nonce, proof });
+    }
     if (!r.ok) return fail(r.data.error || "Sign-in failed.");
     S.signingIn = false;
     S.message = "";

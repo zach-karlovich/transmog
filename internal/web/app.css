@@ -277,7 +277,10 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 .status.error { color: var(--fail); }
 .when { color: var(--faint); font-size: 0.85rem; margin-left: auto; white-space: nowrap; }
 @media (min-width: 44.01rem) { .controls { flex-wrap: nowrap; } }
-.controls button, .controls .chrono-box { flex: none; white-space: nowrap; }
+.controls button, .controls .chrono-box, .controls .with-cost { flex: none; white-space: nowrap; }
+/* What a button costs sits beside it in words; a tooltip would not exist on
+   a phone. */
+.controls .cost { margin-left: 0.5rem; font-size: 0.8rem; color: var(--faint); }
 
 /* Progress: a hairline along the bottom rule while a run is live. */
 .progress {
@@ -385,6 +388,17 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 .row.check .id { padding-left: 1rem; color: var(--muted); }
 .row.check .rowbtn:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--faint); }
 .row.check.warn .id, .row.check.fail .id { color: var(--ink); }
+/* A health problem inside a section: ink, with a tag; its color is in the
+   Health block, once. */
+.row.check.health .id { color: var(--ink); }
+.row.check.health .mark { color: var(--muted); }
+.row .tag {
+  margin-left: 0.5rem;
+  font-size: 0.72rem;
+  font-variant: small-caps;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
 .row .detail {
   grid-column: 3 / 5;
   color: var(--muted);
@@ -713,7 +727,11 @@ button.primary:disabled { background: transparent; color: var(--faint); border-c
   main { padding: 1.4rem 1rem 3rem; }
   .verdict h1 { font-size: 2.1rem; }
   .vitals { gap: 0.5rem 1.4rem; }
-  .axis { display: none; }
+  /* The column heads fold to one compact line: the count's meaning and the
+     strip's span still read before the rows. */
+  .axis { display: flex; justify-content: space-between; gap: 0.6rem; column-gap: 0; }
+  .axis span:nth-child(1), .axis span:nth-child(3) { display: none; }
+  .axis span:last-child { gap: 0.5rem; }
   /* Name and a compact strip share the first line; the value goes under. */
   .row, .perf .prow { grid-template-columns: 1.2rem minmax(0, 1fr) 7.5rem; align-items: center; }
   .row .id, .perf .prow .id { grid-column: 2; grid-row: 1; }

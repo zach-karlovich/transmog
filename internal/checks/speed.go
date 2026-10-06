@@ -248,10 +248,10 @@ func (c Speed) upload(parent context.Context, phase time.Duration) float64 {
 		if err != nil {
 			break
 		}
-		io.Copy(io.Discard, io.LimitReader(resp.Body, maxSmallBody))
+		_, rerr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxSmallBody))
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			break
+		if resp.StatusCode != http.StatusOK || rerr != nil {
+			break // a chunk whose reply did not arrive whole is not counted
 		}
 		total += int64(chunk)
 		c.report("speed · upload %.1fs of %.0fs · %.0f Mbps", time.Since(start).Seconds(), phase.Seconds(), mbps(total, time.Since(start)))

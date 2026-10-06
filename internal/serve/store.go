@@ -89,7 +89,8 @@ type stored struct {
 
 // Store keeps the last keep reports in memory and as JSON files in dir. On
 // the router dir is under /tmp, so history survives a service restart but
-// not a reboot, and never wears the flash.
+// not a reboot, and never wears the flash. keep 0 keeps every run: on a
+// laptop, runs/ is the user's own record and nothing in it is deleted.
 type Store struct {
 	dir  string
 	keep int
@@ -100,10 +101,11 @@ type Store struct {
 }
 
 // OpenStore loads existing reports from dir (including ones written by
-// `transmog run`), keeps the newest keep, and deletes the rest.
+// `transmog run`), keeps the newest keep, and deletes the rest; with keep
+// 0 it deletes nothing.
 func OpenStore(dir string, keep int) (*Store, error) {
-	if keep < 1 {
-		return nil, fmt.Errorf("keep must be at least 1, got %d", keep)
+	if keep < 0 {
+		return nil, fmt.Errorf("keep must be 0 (keep every run) or more, got %d", keep)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create %s: %w", dir, err)
@@ -195,9 +197,10 @@ func (s *Store) SpeedHistory() []SpeedPoint {
 	return append([]SpeedPoint(nil), s.speed...)
 }
 
-// prune drops the oldest reports beyond keep. Callers hold mu (or own s).
+// prune drops the oldest reports beyond keep; keep 0 never prunes. Callers
+// hold mu (or own s).
 func (s *Store) prune() {
-	for len(s.runs) > s.keep {
+	for s.keep > 0 && len(s.runs) > s.keep {
 		if p := s.runs[0].path; p != "" && strings.HasPrefix(filepath.Base(p), "run-") {
 			_ = os.Remove(p)
 		}

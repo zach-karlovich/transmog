@@ -39,6 +39,10 @@ type TailscaleStatus struct {
 	// KeyExpiry is when this node's key expires; zero when it never does
 	// (tagged nodes, or expiry disabled in the admin console).
 	KeyExpiry time.Time
+	// UserID is the tailnet user this node belongs to (for a tagged node,
+	// Tailscale's tagged-devices owner); Tags are its ACL tags.
+	UserID int64
+	Tags   []string
 }
 
 // Running reports whether tailscaled is connected to the tailnet.
@@ -108,10 +112,44 @@ func SetTailscaleRunning(ctx context.Context, socket string, running bool) error
 	return body.Close()
 }
 
+// certTimeout bounds one certificate request: the first issuance goes to
+// Let's Encrypt and can take most of a minute; a renewal or a cached
+// certificate answers at once.
+const certTimeout = 90 * time.Second
+
+// ReadTailscaleCert asks tailscaled for the TLS certificate and key of this
+// node's MagicDNS name (domain, e.g. beryl.tail1234.ts.net), the same path
+// `tailscale cert` takes. tailscaled obtains and renews it from Let's
+// Encrypt; it answers an error when HTTPS certificates are not turned on
+// for the tailnet. The result is PEM holding both the key and the
+// certificate chain, as crypto/tls reads it.
+func ReadTailscaleCert(ctx context.Context, socket, domain string) ([]byte, error) {
+	if domain == "" || strings.ContainsAny(domain, "/?#") {
+		return nil, fmt.Errorf("tailscale cert: no MagicDNS name")
+	}
+	body, err := localAPIWithin(ctx, socket, http.MethodGet, "/localapi/v0/cert/"+domain+"?type=pair", nil, certTimeout)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	pem, err := io.ReadAll(io.LimitReader(body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("tailscale cert: %w", err)
+	}
+	if !bytes.Contains(pem, []byte("PRIVATE KEY-----")) || !bytes.Contains(pem, []byte("-----BEGIN CERTIFICATE-----")) {
+		return nil, fmt.Errorf("tailscale cert: tailscaled did not return a key and certificate")
+	}
+	return pem, nil
+}
+
 // localAPI sends one request to tailscaled and returns the body of a 200.
 func localAPI(ctx context.Context, socket, method, path string, body io.Reader) (io.ReadCloser, error) {
+	return localAPIWithin(ctx, socket, method, path, body, 5*time.Second)
+}
+
+func localAPIWithin(ctx context.Context, socket, method, path string, body io.Reader, timeout time.Duration) (io.ReadCloser, error) {
 	client := &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: timeout,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
@@ -133,7 +171,13 @@ func localAPI(ctx context.Context, socket, method, path string, body io.Reader) 
 		return nil, fmt.Errorf("tailscaled: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
+		// tailscaled explains refusals in the body ("HTTPS is not enabled
+		// for this tailnet"); one line of it is worth logging.
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
 		resp.Body.Close()
+		if line := strings.TrimSpace(strings.SplitN(string(msg), "\n", 2)[0]); line != "" {
+			return nil, fmt.Errorf("tailscaled: status %s: %s", resp.Status, line)
+		}
 		return nil, fmt.Errorf("tailscaled: status %s", resp.Status)
 	}
 	return resp.Body, nil
@@ -203,6 +247,8 @@ func ParseTailscaleStatus(r io.Reader) (TailscaleStatus, error) {
 			TailscaleIPs  []string
 			PrimaryRoutes []string
 			KeyExpiry     *time.Time
+			UserID        int64
+			Tags          []string
 		}
 		ExitNodeStatus *struct {
 			Online       bool
@@ -221,6 +267,7 @@ func ParseTailscaleStatus(r io.Reader) (TailscaleStatus, error) {
 		if doc.Self.KeyExpiry != nil {
 			s.KeyExpiry = *doc.Self.KeyExpiry
 		}
+		s.UserID, s.Tags = doc.Self.UserID, doc.Self.Tags
 	}
 	if doc.ExitNodeStatus != nil {
 		s.ExitNode = parseAddrs(doc.ExitNodeStatus.TailscaleIPs)
@@ -264,6 +311,28 @@ type TailscalePeer struct {
 	// traffic to it is relayed (DERP). For the exit node it is where
 	// tunneled traffic leaves for the internet.
 	CurAddr netip.AddrPort
+	// UserID and Tags say whose device it is (see TailscaleStatus). Shared
+	// is set for a node another tailnet shared in: someone else's gear.
+	UserID int64
+	Tags   []string
+	Shared bool
+}
+
+// Ours reports whether peer p is this tailnet's own gear from the point of
+// view of self: never a node shared in from another tailnet; when self is
+// a user's device, that user's other devices and the tailnet's tagged
+// devices; when self is tagged (the router's own identity), every device
+// in the tailnet.
+func (p TailscalePeer) Ours(self TailscaleStatus) bool {
+	switch {
+	case p.Shared:
+		return false
+	case len(self.Tags) > 0 || len(p.Tags) > 0:
+		return true
+	case self.UserID == 0 || p.UserID == 0:
+		return true // an older tailscaled that does not say: as before
+	}
+	return p.UserID == self.UserID
 }
 
 // ReadTailscalePeers lists the other nodes in the tailnet.
@@ -287,6 +356,9 @@ func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {
 			ExitNodeOption bool
 			ExitNode       bool
 			CurAddr        string
+			UserID         int64
+			Tags           []string
+			ShareeNode     bool
 		}
 	}
 	if err := json.NewDecoder(r).Decode(&doc); err != nil {
@@ -296,7 +368,8 @@ func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {
 	for _, p := range doc.Peer {
 		cur, _ := netip.ParseAddrPort(p.CurAddr)
 		out = append(out, TailscalePeer{HostName: p.HostName, Addrs: parseAddrs(p.TailscaleIPs), Online: p.Online,
-			ExitNodeOption: p.ExitNodeOption, ExitNode: p.ExitNode, CurAddr: cur})
+			ExitNodeOption: p.ExitNodeOption, ExitNode: p.ExitNode, CurAddr: cur,
+			UserID: p.UserID, Tags: p.Tags, Shared: p.ShareeNode})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].HostName < out[j].HostName })
 	return out, nil

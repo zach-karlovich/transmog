@@ -81,7 +81,7 @@ func TestFailClosedKillSwitchOffPassesWhileInTunnel(t *testing.T) {
 		Net:        routerNetwork(),
 		ReadPolicy: func() (platform.Policy, error) { return glPolicy(false), nil },
 	}.Run(context.Background())
-	if o.Status != Pass || o.Value != "in tunnel (kill switch off)" || !strings.Contains(o.Detail, "HTTPS content") {
+	if o.Status != Pass || o.Value != "in tunnel" || !strings.Contains(o.Detail, "kill switch is off by choice") || !strings.Contains(o.Detail, "HTTPS content") {
 		t.Fatalf("got %+v", o)
 	}
 }
