@@ -68,15 +68,19 @@ build-beryl:
 deploy-beryl: deploy
 uninstall-beryl: uninstall
 
-# One archive for every router, so the install is the same everywhere:
-#   tar xzf transmog-<version>.tar.gz && cd transmog-<version> && sh install.sh
+# One archive for every router, so the install is the same everywhere. Its
+# name has no version, so the latest release always has the same URL:
+#   curl -fsSL https://github.com/<owner>/transmog/releases/latest/download/transmog.tar.gz | tar xz
+#   sh transmog/install.sh
 # It holds install.sh at the top, bin/transmog-linux-<arch> for each router
 # CPU (install.sh copies only the one the router needs), the deploy scripts,
-# the example config and the docs. Plus SHA256SUMS.
+# the example config, the docs and a VERSION file. Plus SHA256SUMS.
 release: test shellcheck
 	rm -rf dist/release
-	@name=$(BINARY)-$(VERSION); dir=dist/release/$$name; \
+	@noxattrs=; if tar --no-xattrs -cf - Makefile >/dev/null 2>&1; then noxattrs=--no-xattrs; fi; \
+	name=$(BINARY); dir=dist/release/$$name; \
 	mkdir -p $$dir/bin $$dir/deploy && \
+	echo $(VERSION) >$$dir/VERSION && \
 	$(MAKE) --no-print-directory build-router ARCHS="$(ROUTER_ARCHS)" OUT=$$dir/bin && \
 	cp deploy/install.sh $$dir/ && \
 	cp deploy/transmog.init deploy/transmog.hotplug deploy/transmog.switch deploy/transmog.nginx $$dir/deploy/ && \
@@ -87,7 +91,7 @@ release: test shellcheck
 		echo "  `basename $$f`  $$((size / 1024)) KB"; \
 		if [ $$size -gt $(MAX_BYTES) ]; then echo "  warning: `basename $$f` is over 10 MB; router flash is small"; fi; \
 	done && \
-	COPYFILE_DISABLE=1 tar -C dist/release -czf dist/release/$$name.tar.gz $$name && \
+	COPYFILE_DISABLE=1 tar $$noxattrs -C dist/release -czf dist/release/$$name.tar.gz $$name && \
 	rm -rf $$dir
 	cd dist/release && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } >SHA256SUMS
 	@ls -l dist/release
