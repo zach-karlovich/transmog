@@ -296,9 +296,9 @@
   const f = (key, label, type, opt) => Object.assign({ key, label, type }, opt || {});
   const SCHEMA = [
     { title: "Protection", fields: [
-      f("expected_egress", "Expected egress", "select", {
-        options: [["home", "home"], ["direct", "direct"], ["", "unset"]],
-        hint: "home: traffic must exit at your home IP. On the router, the exit node setting and the switch decide; this is the fallback.",
+      f("expected_egress", "Traffic mode", "select", {
+        options: [["", "Auto (detect)"], ["home", "Home"], ["direct", "Direct"], ["none", "No tunnel"]],
+        hint: "Auto reads the router's exit node setting and Tailscale on every run. Home: traffic must exit at your home IP. Direct: a tunnel is set up but off. No tunnel: tunnel checks are skipped; everything else still runs.",
       }),
       f("kill_switch", "Kill switch", "bool", {
         hint: "Cuts all internet whenever the tunnel drops. Off: the page reports it loudly and the internet stays up.",
@@ -306,11 +306,11 @@
       }),
     ] },
     { title: "Home", fields: [
-      f("home_ip", "Home IP", "text", { placeholder: "203.0.113.7", hint: "Your home's public IPv4 address. Under the home profile, traffic must exit here." }),
-      f("home_ipv6_prefix", "Home IPv6 prefix", "text", { placeholder: "2001:db8:1::/48", hint: "Public IPv6 outside this prefix fails under the home profile." }),
+      f("home_ip", "Home IP", "text", { placeholder: "203.0.113.7", hint: "Your home's public IPv4 address. In home mode, traffic must exit here." }),
+      f("home_ipv6_prefix", "Home IPv6 prefix", "text", { placeholder: "2001:db8:1::/48", hint: "In home mode, a public IPv6 address outside this prefix fails." }),
     ] },
     { title: "Router", fields: [
-      f("router_lan_ip", "LAN address", "text", { hint: "Changes take effect after a restart." }),
+      f("router_lan_ip", "LAN address", "text", { placeholder: "detected", hint: "Empty: detected automatically. Changes take effect after a restart." }),
       f("router_mac", "MAC address", "text", { placeholder: "aa:bb:cc:dd:ee:ff", hint: "Lets a laptop confirm its gateway really is this router." }),
     ] },
     { title: "Plex server", fields: [
@@ -334,7 +334,7 @@
       f("dns.resolver_cidrs", "Resolver ranges", "list"),
       f("dns.resolver_ptr_suffixes", "Resolver names", "list"),
     ] },
-    { title: "Egress observers", observers: true },
+    { title: "Public IP services", observers: true },
     { title: "Speed", fields: [
       f("speed.url", "Test server", "text"),
       f("speed.min_1080p_mbps", "1080p needs", "float", { unit: "Mbps" }),
@@ -349,7 +349,7 @@
     ping: { label: "ping", hint: "Answers a ping. The method used is reported.", fields: [] },
     tcp: { label: "tcp", hint: "The port accepts a connection.", fields: ["port"] },
     http: { label: "http", hint: "The page answers with this status, and this text if set. The first service with a text proves the path when there is no Plex server.", fields: ["port", "path", "status", "contains", "https"] },
-    blocked: { label: "blocked", hint: "The tailnet ACL must drop this port. Needs a tcp or http service on the same host as its positive control.", fields: ["port"] },
+    blocked: { label: "blocked", hint: "Your Tailscale access rules must drop this port. Needs a tcp or http service on the same host, to prove the host itself answers.", fields: ["port"] },
   };
 
   const S = {
@@ -364,6 +364,7 @@
     confirmKill: false,
     suggest: {},      // detected values by config key, for the admin (see /api/config/suggestions)
     focus: "",        // a field to scroll to, when opened from a check's "Update in Settings"
+    weakSalt: false,  // the last sign-in challenge used md5-crypt
   };
   let rootEl = null;
 
@@ -520,6 +521,7 @@
       b.type = "button";
       b.addEventListener("click", () => { S.signingIn = true; render(); rootEl.querySelector("#set-pw").focus(); });
       bar.append(b, el("span", "who", "Viewing is open to anyone on this network; changes need the router admin password."));
+      if (weakHash()) bar.append(weakNote());
       return bar;
     }
     const form = el("form", "set-signin");
@@ -537,8 +539,21 @@
     form.append(pw, go, cancel);
     form.addEventListener("submit", (ev) => { ev.preventDefault(); signIn(pw.value); });
     bar.append(form, el("p", "calvinball", "Settings have rules. This is not Calvinball."),
-      el("p", "who", "The password never leaves this device: it answers a one-time challenge."));
+      el("p", "who", "This page is plain HTTP. The password never leaves this device: it answers a one-time challenge. " +
+        "The rest of the session is not encrypted, which is fine on your own Wi-Fi or over Tailscale; " +
+        "avoid signing in while people you do not trust share the router's Wi-Fi."));
+    if (weakHash()) bar.append(weakNote());
     return bar;
+  }
+
+  // The router keeps its admin password as md5-crypt ($1$): the server
+  // flags it (edit.weak_hash), and so does the salt of a challenge.
+  const weakHash = () => !!(S.view && S.view.edit && (S.view.edit.weak_hash || S.view.edit.hash === "md5crypt")) || S.weakSalt;
+  function weakNote() {
+    return el("p", "hint warn weak-hash",
+      "The router stores its admin password as an MD5 hash, an older format that is quick to guess against. " +
+      "Someone who records a sign-in on this network could try passwords offline, so a long admin password " +
+      "(four or more random words) matters here.");
   }
 
   async function signIn(password) {
@@ -548,6 +563,7 @@
     render();
     const ch = await api("POST", "/api/auth/challenge");
     if (!ch.ok) return fail(ch.data.error || "Sign-in is not available.");
+    S.weakSalt = !!ch.data.weak_hash || String(ch.data.salt || "").startsWith("$1$");
     // Let the "Checking…" paint before the hashing blocks the thread.
     await new Promise((r) => setTimeout(r, 30));
     let hash;
@@ -740,7 +756,7 @@
       }
       case "blocked": {
         const ctl = (S.draft.services || []).find((x) => x.host === svc.host && (x.probe === "tcp" || x.probe === "http"));
-        return "the tailnet policy drops port " + (svc.port || "?") + (ctl ? " (while " + ctl.name + " answers)" : "");
+        return "your Tailscale access rules drop port " + (svc.port || "?") + (ctl ? " (while " + ctl.name + " answers)" : "");
       }
     }
     return "";
@@ -874,7 +890,7 @@
 
   function observers() {
     const wrap = el("div", "set-observers");
-    wrap.appendChild(el("p", "hint", "Public IP echoes, run by distinct operators. At least two must agree before egress can pass."));
+    wrap.appendChild(el("p", "hint", "Services that report your public IP, each run by a different operator. At least two must agree before the public IP check can pass."));
     for (const fam of ["observers_v4", "observers_v6"]) {
       const list = S.draft.egress[fam] || (S.draft.egress[fam] = []);
       const t = el("table", "set-table obs");

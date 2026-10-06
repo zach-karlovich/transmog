@@ -10,7 +10,12 @@
   const SECTIONS = boot.sections || {};
   const RANK = { skip: 0, pass: 1, warn: 2, fail: 3 };
   const ABOUT = boot.about || {};
+  // Plain names per check (checks.Names); the ID stays in the detail.
+  const NAMES = boot.names || {};
+  const nameOf = (id) => NAMES[id] || (/^svc-/.test(id) ? "Service: " + id.slice(4) : id);
   const MARKS = { pass: "✓", warn: "!", fail: "✗", skip: "–" };
+  // What each glyph means, for screen readers.
+  const MARK_WORDS = { pass: "passed", warn: "needs a look", fail: "failed", skip: "skipped", pending: "checking" };
   const STRIP_RUNS = 96; // slots per strip, newest at the right
   const TICK_W = 3;
   const STRIP_H = 14;
@@ -18,14 +23,16 @@
   const WINDOW_MS = STRIP_RUNS * INTERVAL_S * 1000; // a strip spans this much time
   const SPEED_MARKS = boot.speed_marks || {};
 
-  // The checks that best sum up each section when it is folded, in order.
+  // The checks that best sum up each section when it is folded, in order,
+  // by check category (headings are copy and may change).
   const KEY_CHECKS = {
-    "Connection": ["captive-portal", "clock"],
-    "This device": ["on-beryl", "client-tunnel"],
-    "Tunnel": ["lan-leak", "fail-closed"],
-    "DNS": ["dns-sinkhole", "dns-resolver"],
-    "Home & tailnet": ["plex-identity", "acl-blocked"],
-    "The router": ["wan-exposure", "wan-identity"],
+    connection: ["captive-portal", "clock"],
+    network: ["on-router", "on-beryl"],
+    tunnel: ["client-tunnel"],
+    egress: ["lan-leak", "egress-ipv4", "fail-closed"],
+    dns: ["dns-sinkhole", "dns-resolver"],
+    tailnet: ["plex-identity", "acl-blocked"],
+    router: ["wan-exposure", "wan-identity"],
   };
 
   const state = {
@@ -40,6 +47,7 @@
     openGroups: new Set(),        // section titles expanded by hand
     journal: boot.journal || [],  // recent changes, oldest first
     journalAll: false,
+    configured: null,             // anything set beyond the defaults; null until known
     message: "",
     error: false,
   };
@@ -64,6 +72,22 @@
     return node;
   };
   const reducedMotion = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // A status glyph, with its meaning in words for screen readers.
+  function markEl(status) {
+    const m = el("span", "mark");
+    if (!MARKS[status] && status !== "pending") return m;
+    m.appendChild(el("span", null, status === "pending" ? "·" : MARKS[status])).setAttribute("aria-hidden", "true");
+    m.appendChild(el("span", "vh", MARK_WORDS[status]));
+    return m;
+  }
+  // A text button for a row: no chrome, keyboard and screen reader ready.
+  function rowButton(onClick, expanded) {
+    const b = el("button", "rowbtn");
+    b.type = "button";
+    if (expanded !== undefined) b.setAttribute("aria-expanded", expanded ? "true" : "false");
+    b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
+    return b;
+  }
 
   // ---- time -------------------------------------------------------------
 
@@ -122,94 +146,56 @@
 
   // ---- verdict ----------------------------------------------------------
 
-  // Direct egress restates direct mode itself, as in Go's DirectByDesign.
-  const directByDesign = (r) => r.status === "warn" && /^direct /.test(r.detail || "");
-
-  // The headline is about protection, as in Go's Report.Verdict: speed and
-  // health checks are left out and marked in their own blocks instead.
-  // Direct mode is never "Protected", however clean the run.
+  // The verdict and the router's security posture are decided in Go
+  // (Report.Verdict) and arrive with each report, so the page and the
+  // terminal never disagree. The page only renders them. A report without
+  // them (from an older version) gets a neutral line, never a guess.
   const isHealth = (r) => r.impact === "health";
-  function verdictOf(report) {
-    const v = protectionVerdict(report);
-    v.health = report.results.filter((r) => r.id !== "speed" && isHealth(r) && (r.status === "warn" || r.status === "fail")).map((r) => r.id);
-    return v;
+  const verdictOf = (report) => (report && report.verdict && report.verdict.title ? report.verdict : null);
+  const postureOf = (report) => (report && report.posture && report.posture.title ? report.posture : null);
+  const trimDot = (s) => String(s || "").replace(/\.$/, "");
+
+  // Health problems (a service down, slow DNS) have their own block and
+  // never reach the headline.
+  function healthIds(report) {
+    if (report.verdict && Array.isArray(report.verdict.health)) return report.verdict.health;
+    return report.results.filter((r) => r.id !== "speed" && isHealth(r) && (r.status === "warn" || r.status === "fail")).map((r) => r.id);
   }
 
-  function protectionVerdict(report) {
-    const direct = report.expected_egress === "direct";
-    const failed = [], warned = [];
-    for (const r of report.results) {
-      if (r.id === "speed" || isHealth(r) || (direct && directByDesign(r))) continue;
-      if (r.status === "fail") failed.push(r.id);
-      if (r.status === "warn") warned.push(r.id);
+  // A link piece for a check: its plain name, colored like its status.
+  function linkPiece(report, id) {
+    const r = resultOf(report, id);
+    return { id, status: r ? r.status : "", text: nameOf(id) };
+  }
+
+  // linked renders a sentence from the server, turning the checks it names
+  // (by ID or by plain name) into links to their rows. Checks in ids that
+  // it does not name are listed after it, unless shown elsewhere (skip).
+  function linked(report, text, ids, skip) {
+    const out = [];
+    const want = (ids || []).filter((id) => resultOf(report, id));
+    const words = [];
+    for (const id of want) {
+      words.push([id, id]);
+      if (NAMES[id]) words.push([NAMES[id], id]);
     }
-    const leak = resultOf(report, "lan-leak");
-    if (leak && leak.status === "fail") return { status: "fail", title: "Leak: traffic is leaving outside the tunnel.", ids: failed };
-    const portal = resultOf(report, "captive-portal");
-    if (portal && portal.value === "portal: log in") return { status: "warn", title: "Not protected yet: captive portal.", ids: ["captive-portal"], portal: true };
-    if (portal && portal.value === "no internet") return { status: "warn", title: "No internet on the uplink.", ids: ["captive-portal"], portal: true };
-    if (direct && !report.off_beryl) {
-      return { status: failed.length ? "fail" : "warn", title: "Not protected: direct mode.", ids: failed.concat(warned), direct: true };
-    }
-    if (failed.length) return { status: "fail", title: "Not fully protected.", ids: failed };
-    if (report.off_beryl) return { status: "warn", title: "Not on the travel router.", ids: warned };
-    if (report.expected_egress === "unset") return { status: "warn", title: "Not verified: no expected profile.", ids: warned };
-    if (warned.length) return { status: "warn", title: "Protected, with warnings.", ids: warned };
-    return { status: "pass", title: "Protected.", ids: [] };
-  }
-
-  // Why traffic is direct and how to send it home. how is "switch" (the side
-  // switch is toward the dot), "setting" (no exit node in the router's
-  // Tailscale settings) or anything else (the config or --expect said so).
-  function directWhy(how) {
-    const exposed = "traffic leaves through this network without the tunnel, so the network can see where it goes.";
-    if (how === "switch") return "The side switch is toward the dot: " + exposed + " Move it away from the dot to send traffic home.";
-    if (how === "setting") return "No exit node is set: " + exposed + " Move the side switch away from the dot, or set the exit node in the router's Tailscale settings, to send traffic home.";
-    return "Direct egress is expected: " + exposed;
-  }
-
-  // How a report came to expect direct, from its expected_source.
-  const directHow = (report) => {
-    const src = report.expected_source || "";
-    return /switch off/.test(src) ? "switch" : /^router/.test(src) ? "setting" : "";
-  };
-
-  // One sentence, built from what actually passed, in plain words.
-  function sentenceOf(report, v) {
-    const r = Object.fromEntries(report.results.map((x) => [x.id, x]));
-    const ok = (id) => r[id] && r[id].status === "pass";
-    if (v.portal && r["captive-portal"].value === "portal: log in") {
-      if (report.expected_egress === "direct") {
-        return "The network wants a login. Open any http:// page on a device to get the login screen. Traffic stays direct and unprotected until the switch is moved away from the dot.";
+    words.sort((a, b) => b[0].length - a[0].length);
+    const named = new Set();
+    if (text && words.length) {
+      const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp("(?<![\\w-])(" + words.map((w) => esc(w[0])).join("|") + ")(?![\\w-])", "g");
+      let last = 0, m;
+      while ((m = re.exec(text))) {
+        const id = words.find((w) => w[0] === m[1])[1];
+        if (m.index > last) out.push(text.slice(last, m.index));
+        out.push(linkPiece(report, id));
+        named.add(id);
+        last = m.index + m[1].length;
       }
-      return "The network wants a login. Flip the switch toward the dot, open any http:// page on a device to get the login screen, then flip it back. Checks resume on their own.";
-    }
-    if (v.portal) return "Nothing answers through the router's uplink. Checks that need the internet are paused until it does.";
-    if (v.direct) {
-      const out = [directWhy(directHow(report))];
-      if (v.ids.length) out.push(" Also needs a look: ", ...listed(v.ids.map((id) => ({ id, status: r[id].status, text: id }))), ".");
-      return out;
-    }
-    if (v.status === "fail") {
-      return ["Failing: ", ...listed(v.ids.map((id) => ({ id, status: r[id].status, text: id + (r[id].value ? " (" + r[id].value + ")" : "") }))), "."];
-    }
-    if (report.off_beryl) {
-      return "This device's gateway is another router, so these results describe that network, not the travel setup.";
-    }
-    const parts = [];
-    if (ok("egress-ipv4")) parts.push(report.expected_egress === "direct" ? "traffic exits directly, as expected" : "traffic exits at home");
-    if (ok("lan-leak")) parts.push("nothing leaks around the tunnel");
-    if (ok("dns-sinkhole")) parts.push("ads are blocked");
-    if (ok("plex-identity")) parts.push("Plex answers");
-    if (ok("acl-blocked")) parts.push("the tailnet ACL holds");
-    const out = [parts.length ? cap(joinWords(parts)) + "." : ""];
-    if (v.ids.length) {
-      out.push((out[0] ? " " : "") + "Needs a look: ", ...listed(v.ids.map((id) => ({ id, status: r[id].status, text: id }))), ".");
-    }
-    if (v.health.length) {
-      out.push((out[0] || v.ids.length ? " " : "") + "Also needs a look, not a protection problem: ",
-        ...listed(v.health.map((id) => ({ id, status: r[id].status, text: id }))), ".");
-    }
+      out.push(text.slice(last));
+    } else if (text) out.push(text);
+    const rest = want.filter((id) => !named.has(id) && !(skip && skip.has(id)));
+    if (rest.length) out.push((text ? " " : "") + "Needs a look: ", ...listed(rest.map((id) => linkPiece(report, id))), ".");
     return out;
   }
 
@@ -235,9 +221,9 @@
     return nodes;
   }
 
-  // goTo scrolls a check's row (or the speed block) into view and outlines
-  // it for a moment. Problem rows are shown even in a folded section; the
-  // section opens only if the row is not there.
+  // goTo scrolls a check's row (or the speed block) into view, outlines it
+  // for a moment and moves keyboard focus to it. Problem rows are shown even
+  // in a folded section; the section opens only if the row is not there.
   function goTo(id) {
     let target = id === "speed" ? $("perf-head") : $("check-" + id);
     if (!target && id !== "speed") {
@@ -247,13 +233,10 @@
     }
     if (!target) return;
     target.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
+    const b = target.querySelector("button");
+    if (b) b.focus({ preventScroll: true });
     target.classList.add("flash");
     setTimeout(() => target.classList.remove("flash"), 1600);
-  }
-  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  function joinWords(a) {
-    if (a.length < 2) return a.join("");
-    return a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
   }
 
   // 20 July 1969: the one day a year the headline gets a footnote.
@@ -275,9 +258,10 @@
 
   // headline decides what the top of the page claims: {status, title,
   // sentence, settled}. A past run is shown as it was. Otherwise it claims
-  // only what a finished run proved for the router's current setting:
-  // direct is never protected, a switch to home is not protected until a run
-  // proves it, and while a run is in flight the last verdict is history.
+  // only what a finished run proved for the router's current setting: when
+  // the setting changed since that run, its verdict no longer applies
+  // (direct is never protected; home is not protected until a run proves
+  // it), and while a run is in flight the last verdict is history.
   function headline() {
     const report = shownReport();
     if (state.selected) return report ? settled(report) : waiting(false);
@@ -285,13 +269,13 @@
     const stale = !!(want && (want.moving || !report || report.expected_egress !== want.profile));
     const soon = live ? " Checking now." : " Checks start shortly.";
     if (want && want.profile === "direct" && (stale || live)) {
-      return { status: "warn", title: "Not protected: direct mode.", sentence: directWhy(want.how) + soon };
+      const back = want.how === "switch" ? " Move the side switch away from the dot to send it home." : "";
+      return { status: "warn", title: "Not protected: direct mode", sentence: "The router is set to send traffic out directly, without the tunnel." + back + soon };
     }
     if (stale) {
-      const cause = want.how === "switch" ? "The side switch moved away from the dot" : "An exit node was set";
       return {
         status: "pending", title: "Checking protection…",
-        sentence: cause + ", so traffic should now go home through the tunnel. The page says Protected once a run proves it." + soon,
+        sentence: "The router is now set to send traffic home. The page says Protected once a run proves it." + soon,
       };
     }
     if (!report) return waiting(!!live);
@@ -300,13 +284,14 @@
       if (failing.length) {
         return {
           status: "fail", title: "Problem found, still checking…",
-          sentence: ["Failing so far: ", ...listed(failing.map((r) => ({ id: r.id, status: "fail", text: r.id }))), "."],
+          sentence: ["Failing so far: ", ...listed(failing.map((r) => ({ id: r.id, status: "fail", text: nameOf(r.id) }))), "."],
         };
       }
       const last = verdictOf(report);
+      const before = last ? [": ", { status: last.status, text: trimDot(last.title) }, "."] : ["."];
       return {
         status: "pending", title: "Checking…",
-        sentence: ["Last run, " + ago(report.started_at) + ": ", { status: last.status, text: last.title.replace(/\.$/, "") }, ". The headline updates when this run finishes."],
+        sentence: ["Last run, " + ago(report.started_at), ...before, " The headline updates when this run finishes."],
       };
     }
     return settled(report);
@@ -314,13 +299,18 @@
 
   function settled(report) {
     const v = verdictOf(report);
-    return { status: v.status, title: v.title, sentence: sentenceOf(report, v), settled: true };
+    if (!v) {
+      return { status: "pending", title: "No summary for this run", sentence: "Each check's result is below." };
+    }
+    const posture = postureOf(report);
+    const onPosture = new Set(posture ? posture.ids || [] : []);
+    return { status: v.status, title: trimDot(v.title), sentence: linked(report, v.sentence || "", v.ids, onPosture), settled: true };
   }
 
   function waiting(live) {
     if (live) return { status: "pending", title: "Checking…", sentence: "The first run is under way. Each result appears below as it finishes." };
     const every = boot.interval_s ? " and every " + Math.round(boot.interval_s / 60) + " min" : "";
-    return { status: "pending", title: "Waiting for the first run.", sentence: "Checks run when the service starts" + every + ". Run now starts one." };
+    return { status: "pending", title: "Waiting for the first run", sentence: "Checks run when the service starts" + every + ". Run checks starts one now." };
   }
 
   function renderVerdict() {
@@ -335,6 +325,9 @@
       title.appendChild(fn);
     }
     sentence.replaceChildren(...sentenceNodes(h.sentence));
+    renderPosture(report, h);
+    renderNotes(report);
+    renderConfigErrors();
     if (!report) {
       when.textContent = "";
       $("vitals").replaceChildren();
@@ -353,13 +346,107 @@
     renderVitals(report);
   }
 
+  // The router's own security settings, whatever the tunnel does: one line
+  // under the headline, naming each setting that needs a look. Hidden while
+  // the headline is about a setting that just changed or a run in flight.
+  function renderPosture(report, h) {
+    const p = $("posture");
+    const posture = postureOf(report);
+    if (!posture || posture.status === "skip" || !h.settled) {
+      p.hidden = true;
+      return;
+    }
+    p.hidden = false;
+    p.className = "posture " + posture.status;
+    const ids = (posture.ids || []).filter((id) => resultOf(report, id));
+    const nodes = [el("span", "posture-title", trimDot(posture.title))];
+    if (ids.length) nodes.push(document.createTextNode(": "), ...sentenceNodes(listed(ids.map((id) => linkPiece(report, id)))));
+    p.replaceChildren(...nodes);
+  }
+
+  // Quiet notes under the headline: tunnel checks that are not set up yet,
+  // and a first-run hint. Neither is a problem, so neither is colored.
+  function renderNotes(report) {
+    const box = $("notes");
+    box.replaceChildren();
+    if (report && report.expected_egress === "none") {
+      const p = el("p", null, "Tunnel checks: not configured. Optional: send traffic home through a Tailscale exit node. ");
+      p.append(settingsLink("Settings", "expected_egress"), document.createTextNode("."));
+      box.appendChild(p);
+    }
+    if (!state.selected && report && state.configured === false) {
+      const p = el("p", null, "Nothing configured yet. Every check below still ran; configure the rest in ");
+      p.append(settingsLink("Settings"), document.createTextNode("."));
+      box.appendChild(p);
+    }
+    box.hidden = !box.childElementCount;
+  }
+
+  // Settings problems: the service runs on defaults until they are fixed.
+  function renderConfigErrors() {
+    const box = $("config-errors");
+    const report = state.latest;
+    const errs = (report && report.config_errors) || boot.config_errors || [];
+    box.hidden = !errs.length;
+    box.replaceChildren();
+    if (!errs.length) return;
+    const head = el("p", null, errs.length === 1
+      ? "A setting could not be used, so transmog runs with its default. "
+      : "Some settings could not be used, so transmog runs with their defaults. ");
+    head.append(settingsLink("Open Settings"), document.createTextNode(" to fix them."));
+    const ul = el("ul");
+    for (const e of errs) ul.appendChild(el("li", null, e));
+    box.append(head, ul);
+  }
+
+  function settingsLink(text, focus) {
+    const a = el("a", null, text);
+    a.href = "#settings";
+    if (focus) a.addEventListener("click", () => { settingsFocus = focus; });
+    return a;
+  }
+
+  // Whether anything differs from the defaults, from the public config
+  // view (the same one Settings reads). null until known.
+  async function loadConfigured() {
+    if (typeof boot.configured === "boolean") { state.configured = boot.configured; return; }
+    try {
+      const res = await fetch("/api/config");
+      if (!res.ok) return;
+      const v = await res.json();
+      state.configured = Object.keys(changed(v.config, v.defaults)).length > 0;
+      renderVerdict();
+    } catch (e) { /* the hint is optional */ }
+  }
+
+  // changed keeps what differs from the defaults (as Settings saves it).
+  function changed(v, d) {
+    if (Array.isArray(v) || v === null || typeof v !== "object") return v;
+    const out = {};
+    for (const k of Object.keys(v)) {
+      const dv = d ? d[k] : undefined;
+      if (JSON.stringify(v[k]) === JSON.stringify(dv)) continue;
+      if (Array.isArray(v[k]) && !v[k].length && (dv === null || dv === undefined)) continue;
+      if (v[k] === "" && dv === undefined) continue;
+      const m = changed(v[k], dv);
+      if (m && typeof m === "object" && !Array.isArray(m) && !Object.keys(m).length) continue;
+      out[k] = m;
+    }
+    return out;
+  }
+
   // ---- vitals: the handful of numbers worth reading at a glance ------------
+
+  // The traffic mode in plain words: home (through the tunnel), direct
+  // (tunnel set up, exit node off), no tunnel, or not set.
+  const MODE = { home: "home", direct: "direct", none: "no tunnel", unset: "not set", "": "not set" };
+  const modeName = (p) => (p in MODE ? MODE[p] : p);
 
   function expectation(report) {
     const src = report.expected_source || "";
     const sw = src.match(/switch (on|off)/);
-    let how = sw ? "switch " + sw[1] : src.startsWith("router") ? "router" : src || "";
-    return { value: report.expected_egress, note: how };
+    const how = sw ? "switch " + sw[1] : /^router/.test(src) ? "router" : /^auto/.test(src) ? "auto" : "";
+    return { value: modeName(report.expected_egress), note: how };
   }
 
   function uplinkParts(u) {
@@ -391,13 +478,13 @@
     // run is being inspected.
     const want = !state.selected && intentNow();
     const e = want
-      ? { value: want.profile, note: want.moving ? "switching" : want.how === "switch" ? "switch" : "router" }
+      ? { value: modeName(want.profile), note: want.moving ? "switching" : want.how === "switch" ? "switch" : "router" }
       : expectation(report);
-    add("Expect", e.value, e.note);
+    add("Mode", e.value, e.note);
     const up = uplinkParts(report.uplink);
     if (up) add("Uplink", up.value, up.note);
     const eg = val("egress-ipv4");
-    if (eg) add("Exit IP", eg.value, "", eg.status === "pass" ? "" : eg.status);
+    if (eg) add("Public IP", eg.value, "", eg.status === "pass" ? "" : eg.status);
     const res = val("dns-resolver");
     if (res) {
       const m = res.value.match(/^(\S+)(?: \((.*)\))?$/);
@@ -430,7 +517,7 @@
       if (total) msg += " · " + done + " of " + total;
       const waiting = (live.ids || []).filter((id) => !(live.done || []).some((r) => r.id === id));
       if (live.phase && waiting.includes("speed")) msg += " · " + live.phase.replace(/^speed · /, "");
-      else if (waiting.length && waiting.length <= 3) msg += " · waiting on " + waiting.join(", ");
+      else if (waiting.length && waiting.length <= 3) msg += " · waiting on " + waiting.map(nameOf).join(", ");
       status.textContent = msg;
       bar.hidden = false;
       bar.firstElementChild.style.width = (total ? Math.round((100 * done) / total) : 0) + "%";
@@ -499,6 +586,11 @@
         // fill in when it has not.
         if (!running()) state.live = body;
         state.selected = null;
+      } else if (res.status === 429) {
+        // A cooldown between runs: not an error, just a wait.
+        const wait = parseInt(res.headers.get("Retry-After") || body.retry_after_s || "", 10);
+        state.message = body.error || "A run just finished.";
+        if (wait > 0 && !/\d+ ?s\b/.test(state.message)) state.message = trimDot(state.message) + ". Try again in " + wait + " s.";
       } else {
         state.message = body.error || "Request failed (" + res.status + ")";
         state.error = true;
@@ -600,6 +692,8 @@
   function renderChecks() {
     renderHealth();
     const root = $("checks");
+    // Re-rendering replaces the rows; keep keyboard focus on the same one.
+    const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : "";
     root.replaceChildren(axis());
     for (const g of groupsOf(shownResults())) {
       const problems = g.rows.filter((r) => !r.pending && (r.status === "warn" || r.status === "fail"));
@@ -610,6 +704,10 @@
       for (const r of shown) box.appendChild(row(r));
       root.appendChild(box);
     }
+    if (focused) {
+      const again = root.querySelector('[data-focus="' + CSS.escape(focused) + '"]');
+      if (again) again.focus({ preventScroll: true });
+    }
   }
 
   function toggleGroup(title) {
@@ -617,8 +715,13 @@
     renderChecks();
   }
 
+  // Tunnel checks skip with this reason when no tunnel is set up: a choice,
+  // not a problem, so their section says so plainly.
+  const notConfigured = (r) => r.status === "skip" && /no tunnel configured|not configured/.test(r.detail || "");
+
   // The section's own line: its worst status, how many passed, the values
-  // that sum it up, and the history of all its checks together.
+  // that sum it up, and the history of all its checks together. The whole
+  // line folds and unfolds on click; its name is the button for keyboards.
   function sectionRow(g, problems, open) {
     const pending = g.rows.filter((r) => r.pending).length;
     const counted = g.rows.filter((r) => !r.pending && r.status !== "skip");
@@ -628,29 +731,33 @@
     if (!counted.length && !pending) worst = "skip";
 
     const div = el("div", "row section " + (pending ? "pending" : worst));
-    div.tabIndex = 0;
-    div.setAttribute("role", "button");
-    div.setAttribute("aria-expanded", open ? "true" : "false");
-    div.title = (open ? "Fold " : "Show every check in ") + g.title;
+    const toggle = () => toggleGroup(g.title);
+    const btn = rowButton(toggle, open);
+    btn.dataset.focus = "group:" + g.title;
+    btn.title = (open ? "Fold " : "Show every check in ") + g.title;
+    const count = pending ? (g.rows.length - pending) + "/" + g.rows.length : passed + "/" + counted.length;
+    const countEl = el("span", "count", count);
+    countEl.setAttribute("aria-hidden", "true");
+    btn.append(el("span", "name", g.title), countEl,
+      el("span", "vh", pending ? ", " + (g.rows.length - pending) + " of " + g.rows.length + " done" : ", " + passed + " of " + counted.length + " passed"));
     const name = el("span", "id");
-    name.append(el("span", "name", g.title), el("span", "count", pending ? (g.rows.length - pending) + "/" + g.rows.length : passed + "/" + counted.length));
+    name.appendChild(btn);
     let summary;
     if (pending) summary = "checking…";
-    else if (problems.length) summary = problems.map((r) => r.id).join(", ");
+    else if (problems.length) summary = problems.map((r) => nameOf(r.id)).join(", ");
+    else if (!counted.length && g.rows.some(notConfigured)) summary = "not configured (optional)";
     else summary = keyValues(g).join(" · ");
-    div.append(el("span", "mark", pending ? "·" : MARKS[worst]), name, el("span", "value", summary));
+    div.append(markEl(pending ? "pending" : worst), name, el("span", "value", summary));
     const st = el("span", "strip");
     st.appendChild(strip(g.rows.map((r) => r.id), g.title));
     div.appendChild(st);
-    div.addEventListener("click", () => toggleGroup(g.title));
-    div.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleGroup(g.title); }
-    });
+    div.addEventListener("click", toggle);
     return div;
   }
 
   function keyValues(g) {
-    const ids = KEY_CHECKS[g.title] || [];
+    const ids = [];
+    for (const r of g.rows) for (const id of KEY_CHECKS[r.category] || []) if (!ids.includes(id)) ids.push(id);
     const out = [];
     for (const id of ids) {
       const r = g.rows.find((x) => x.id === id);
@@ -667,34 +774,35 @@
     const cls = "row check " + (r.pending ? "pending" : r.status);
     const div = el("div", cls);
     div.id = "check-" + r.id;
-    div.append(
-      el("span", "mark", r.pending ? "·" : MARKS[r.status] || ""),
-      el("span", "id", r.id),
-      el("span", "value", r.status === "skip" ? "skipped" : r.value || "–"),
-    );
-    const s = el("span", "strip");
-    s.appendChild(strip([r.id], r.id));
-    div.appendChild(s);
-
     const open = state.open.has(r.id) ? !autoOpen(r) : autoOpen(r);
-    if (open && (r.detail || r.expected || ABOUT[r.id])) div.appendChild(detail(r));
-    const id = div.querySelector(".id");
-    id.tabIndex = 0;
+    const hasDetail = !!(r.detail || r.expected || ABOUT[r.id]);
     const toggle = () => {
       state.open.has(r.id) ? state.open.delete(r.id) : state.open.add(r.id);
       renderChecks();
     };
-    id.addEventListener("click", toggle);
-    id.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
-    });
+    const name = el("span", "id");
+    const btn = rowButton(toggle, hasDetail ? open : undefined);
+    btn.dataset.focus = "check:" + r.id;
+    btn.textContent = nameOf(r.id);
+    btn.title = r.id;
+    name.appendChild(btn);
+    div.append(
+      markEl(r.pending ? "pending" : r.status),
+      name,
+      el("span", "value", r.status === "skip" ? (notConfigured(r) ? "not configured" : "skipped") : r.value || "–"),
+    );
+    const s = el("span", "strip");
+    s.appendChild(strip([r.id], nameOf(r.id)));
+    div.appendChild(s);
+    if (open && hasDetail) div.appendChild(detail(r));
     return div;
   }
 
   const autoOpen = (r) => !r.pending && (r.status === "warn" || r.status === "fail");
 
   // What a check saw leads, then what a pass needs, then what the check
-  // does: a labelled list, one clause per line, each a sentence.
+  // does: a labelled list, one clause per line, each a sentence. The check
+  // ID comes last: it is what the terminal and the docs call the check.
   function detail(r) {
     const d = el("dl", "detail");
     const add = (label, lines, cls) => {
@@ -707,13 +815,13 @@
     if (r.expected && r.status !== "pass") add("Expected", [r.expected], "expected");
     if (ABOUT[r.id]) add("About", [ABOUT[r.id]], "about");
     if (r.fix && r.status !== "pass") {
-      const a = el("a", null, "Update " + r.fix.key + " in Settings");
-      a.href = "#settings";
-      a.addEventListener("click", () => { settingsFocus = r.fix.key; });
       const dd = el("dd");
-      dd.appendChild(a);
+      dd.appendChild(settingsLink("Update " + r.fix.key + " in Settings", r.fix.key));
       d.append(el("dt", null, "Fix"), dd);
     }
+    const idd = el("dd", "cid");
+    idd.appendChild(el("code", null, r.id));
+    d.append(el("dt", null, "Check ID"), idd);
     return d;
   }
 
@@ -765,7 +873,9 @@
         list = el("dl");
         root.appendChild(list);
       }
-      list.append(el("dt", null, r.id), el("dd", null, ABOUT[r.id]));
+      const dt = el("dt", null, nameOf(r.id));
+      dt.append(" ", el("code", "cid", r.id));
+      list.append(dt, el("dd", null, ABOUT[r.id]));
     }
   }
 
@@ -844,7 +954,7 @@
   function renderHealth() {
     const section = $("health"), rows = $("health-rows");
     const report = running() ? null : shownReport();
-    const ids = report ? verdictOf(report).health : [];
+    const ids = report ? healthIds(report).filter((id) => resultOf(report, id)) : [];
     section.hidden = !ids.length;
     rows.replaceChildren();
     if (!ids.length) return;
@@ -853,19 +963,19 @@
       const r = resultOf(report, id);
       if (r.status === "fail") worst = "fail";
       const div = el("div", "row check " + r.status);
-      const name = el("span", "id", r.id);
-      name.tabIndex = 0;
-      name.title = "Show " + r.id + " in its section";
-      name.addEventListener("click", () => goTo(r.id));
-      name.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goTo(r.id); } });
-      div.append(el("span", "mark", MARKS[r.status]), name, el("span", "value", r.value || "–"));
+      const name = el("span", "id");
+      const btn = rowButton(() => goTo(r.id));
+      btn.textContent = nameOf(r.id);
+      btn.title = "Show " + nameOf(r.id) + " in its section";
+      name.appendChild(btn);
+      div.append(markEl(r.status), name, el("span", "value", r.value || "–"));
       const s = el("span", "strip");
-      s.appendChild(strip([r.id], r.id));
+      s.appendChild(strip([r.id], nameOf(r.id)));
       div.appendChild(s);
       rows.appendChild(div);
     }
     $("health-head").className = worst;
-    $("health-mark").textContent = MARKS[worst];
+    $("health-mark").replaceChildren(...markEl(worst).childNodes);
     $("health-meta").textContent = "does not affect protection";
   }
 
@@ -898,7 +1008,7 @@
     if (live) bits.push(live.phase ? live.phase.replace(/^speed · /, "") : "starting");
     else if (last) {
       if (last.uplink) bits.push(uplinkLabel(last.uplink));
-      if (last.expected_egress && last.expected_egress !== "unset") bits.push(last.expected_egress === "home" ? "through home" : "direct");
+      if (last.expected_egress && MODE[last.expected_egress] !== "not set") bits.push(last.expected_egress === "home" ? "through home" : modeName(last.expected_egress));
       bits.push(ago(last.started_at));
     }
     meta.replaceChildren(document.createTextNode(bits.join(" · ")));
@@ -907,8 +1017,7 @@
     const st = !live && last && (last.status === "warn" || last.status === "fail") ? last.status : "";
     $("perf-head").className = st;
     const mark = $("perf-mark");
-    mark.textContent = st ? MARKS[st] : "";
-    mark.setAttribute("aria-label", st ? (st === "fail" ? "failing" : "needs a look") : "");
+    mark.replaceChildren(...(st ? markEl(st).childNodes : []));
     if (!live && last && last.grade) {
       meta.append(document.createTextNode(" · "), el("span", "grade " + last.status, last.grade.split(";")[0]));
     }
@@ -1069,7 +1178,7 @@
       const where = uplinkLabel(q.p.uplink);
       s.appendChild(titled(svg("circle", { class: "spark-hit", cx: x(q.i), cy: y(q.v), r: 6 }),
         (o.prefix || "") + fmt(q.v, 0) + (o.unit || "") + " · " + dayClock(q.p.started_at) + (where ? " · " + where : "") +
-        (q.p.expected_egress === "direct" ? " · direct" : "")));
+        (q.p.expected_egress === "direct" || q.p.expected_egress === "none" ? " · " + modeName(q.p.expected_egress) : "")));
     }
     return s;
   }
@@ -1151,6 +1260,18 @@
       el("span", null, boot.interval_s ? "runs every " + Math.round(boot.interval_s / 60) + " min" : ""),
       repoLink(),
     );
+  }
+
+  // The router's LAN address for the help commands: what the server
+  // detected, else the address this page was opened on, else GL's default.
+  function routerAddr() {
+    if (boot.router_addr) return boot.router_addr;
+    const h = location.hostname;
+    if (boot.scope === "router" && /^\d{1,3}(\.\d{1,3}){3}$/.test(h) && !/^127\./.test(h)) return h;
+    return "192.168.8.1";
+  }
+  function renderRouterAddr() {
+    for (const n of document.querySelectorAll(".router-addr")) n.textContent = routerAddr();
   }
 
   const REPO = "https://github.com/zach-karlovich/transmog";
@@ -1269,9 +1390,11 @@
       if (e.key === "ArrowRight") step(1);
       if (e.key === "Escape") select(null);
     });
+    renderRouterAddr();
     renderAll();
     route();
     connect();
+    loadConfigured();
     // Ages and the strips' time axis move with the clock.
     setInterval(() => { renderVerdict(); renderMeta(); if (!running()) renderChecks(); }, 60000);
   });
