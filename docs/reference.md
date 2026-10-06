@@ -61,9 +61,11 @@ cannot see the router's exit node setting, so pass `--expect`.
 
 `--listen` takes only specific loopback, private or tailnet addresses; a wildcard such as `0.0.0.0`
 or a public address is refused. Each address is checked against the interface that holds it, before
-binding and every 30 seconds after: a 100.64.0.0/10 address is served only from a Tailscale
-interface (hotels and phone hotspots hand out addresses from that range too), and on the router an
-address on an uplink is never served. If an address moves onto an uplink, the page stops serving it.
+binding and every 30 seconds after. A 100.64.0.0/10 address is served only from a Tailscale
+interface, since hotels and phone hotspots hand out addresses from that range too. On Linux and the
+router that means `tailscale0`, never another VPN's interface; on macOS, where the Tailscale app and
+other VPNs all get a `utunN` interface, any `utun` counts. On the router an address on an uplink is
+never served. If an address moves onto an uplink, the page stops serving it.
 An address not up yet (the LAN at boot, Tailscale still connecting) is retried every 30 seconds.
 
 ### `transmog demo`
