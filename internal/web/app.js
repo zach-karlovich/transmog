@@ -541,9 +541,15 @@
     const sp = state.speed.length ? state.speed[state.speed.length - 1] : null;
     if (sp && sp.metrics && isNum(sp.metrics.down_mbps)) {
       const k4 = SPEED_MARKS.min_4k_mbps || 0, k1080 = SPEED_MARKS.min_1080p_mbps || 0;
-      const down = sp.metrics.down_mbps;
-      const why = down >= k4 || !k4 ? "" : down >= k1080 ? "below 4K" : "below 1080p";
-      add("Speed", fmt(down, 0) + " down · " + fmt(sp.metrics.up_mbps, 0) + " up", "Mbps" + (why ? ", " + why : ""), sp.status === "pass" ? "" : sp.status);
+      const m = sp.metrics, down = m.down_mbps, up = m.up_mbps;
+      // Every cause of the color, not only download: a fast link whose
+      // latency jumps under load stutters as well.
+      const why = [];
+      if (down === 0) why.push("download failed");
+      else if (k4 && down < k4) why.push(down >= k1080 ? "below 4K" : "below 1080p");
+      if (up === 0 && down > 0) why.push("upload failed");
+      if (isNum(m.idle_ms) && isNum(m.loaded_ms) && m.loaded_ms - m.idle_ms > (SPEED_MARKS.stutter_ms || 100)) why.push("stutters under load");
+      add("Speed", fmt(down, 0) + " down · " + fmt(up, 0) + " up", ["Mbps", ...why].join(", "), sp.status === "pass" ? "" : sp.status);
     }
   }
 
@@ -654,7 +660,7 @@
         if (wait > 0) holdRun(wait);
       } else if (res.status === 401 && speed) {
         // The speed test spends the uplink's data, so it asks for the admin.
-        state.message = body.error || "Sign in to run the speed test.";
+        state.message = body.error ? cap(body.error) : "Sign in to run the speed test.";
         state.messageLink = { text: "Sign in", href: "#settings" };
       } else {
         state.message = body.error || "Request failed (" + res.status + ")";

@@ -730,8 +730,8 @@ button.primary:disabled { background: transparent; color: var(--faint); border-c
   /* The column heads fold to one compact line: the count's meaning and the
      strip's span still read before the rows. */
   .axis { display: flex; justify-content: space-between; gap: 0.6rem; column-gap: 0; }
-  .axis span:nth-child(1), .axis span:nth-child(3) { display: none; }
-  .axis span:last-child { gap: 0.5rem; }
+  .axis > span:nth-child(1), .axis > span:nth-child(3) { display: none; }
+  .axis > span:last-child { gap: 0.5rem; }
   /* Name and a compact strip share the first line; the value goes under. */
   .row, .perf .prow { grid-template-columns: 1.2rem minmax(0, 1fr) 7.5rem; align-items: center; }
   .row .id, .perf .prow .id { grid-column: 2; grid-row: 1; }
