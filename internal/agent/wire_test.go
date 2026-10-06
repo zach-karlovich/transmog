@@ -57,6 +57,39 @@ func TestHomeProofControl(t *testing.T) {
 	}
 }
 
+// A pinned http service on the router cannot prove home: the router
+// answers whether or not the tunnel is up. It is no anchor and no control,
+// every probe that needs the proof skips with why, and so does acl-blocked.
+func TestRouterAnchorProvesNothing(t *testing.T) {
+	cfg, err := config.Parse([]byte(`{"router_lan_ip": "192.168.8.1",
+		"services": [{"name": "admin", "host": "192.168.8.1", "probe": "http", "port": 80, "contains": "router"}],
+		"acl": {"blocked": ["100.64.0.40:22"]}}`))
+	if err != nil {
+		t.Fatalf("a router anchor is a note, not an error: %v", err)
+	}
+	if _, ok := cfg.ServiceAnchor(); ok {
+		t.Fatal("a service on the router became the anchor")
+	}
+	nas, _ := nasProof(cfg)
+	proof, control, anchor := homeProof(cfg, checks.Network{}, nas)
+	if control.IsValid() || anchor != nil {
+		t.Fatalf("control %v anchor %v", control, anchor)
+	}
+	if err := proof.Verify(context.Background()); err == nil || !strings.Contains(err.Error(), "on the router") {
+		t.Fatalf("proof: %v", err)
+	}
+	for _, c := range (wiring{cfg: cfg}).checks() {
+		if acl, ok := c.(checks.ACLBlocked); ok {
+			got := acl.Run(context.Background())
+			if got.Status != checks.Skip || !strings.Contains(got.Detail, "cannot prove the path reaches home") {
+				t.Fatalf("acl-blocked: %s %q", got.Status, got.Detail)
+			}
+			return
+		}
+	}
+	t.Fatal("no acl-blocked check")
+}
+
 // The router probes SSH on the tailnet's other online devices, but only
 // its own gear: not the NAS or exit node (they have their own targets),
 // not a node shared in or out, not a Mullvad exit node, not another

@@ -72,13 +72,15 @@ is changed. `transmog failtest` proves the same thing with real traffic (see
 Everything here except `tailnet-routes` and `tailscale-key` sends packets into your tailnet. Before
 any of it, transmog makes one request that proves the path reaches your home: Plex's `/identity`
 on `nas.host`, matched against `nas.plex_machine_id`, or, without Plex, your first `http` service
-with a `contains` text. Until that matches, the other probes skip and say so.
+on a tailnet address with a `contains` text. A service on the router cannot be the proof: the
+router answers whether or not the tunnel reaches home. Until the proof matches, the other probes
+skip and say so.
 
 | Name | ID | Runs on | Impact | A pass needs | Skips when |
 |---|---|---|---|---|---|
 | Home server ping | `nas-ping` | Both | Health | The home server answers. The method is shown: ICMP, or a TCP connect to the Plex port | No tunnel, no `nas.host`, or the path is not proven |
 | Reached home | `plex-identity` | Both | Health; a different server at a subnet-routed address is protection | Plex answers with the pinned machine ID. Without one pinned, it passes and offers the ID in Settings | No tunnel, no `nas.host`, or the route to it does not go through the router or a tailnet interface |
-| Tailscale access rules | `acl-blocked` | Both | Protection | Every port that must be blocked times out, while the Plex port, or without Plex the `http` service with a pinned text (the positive control), connects. On the router this includes SSH on up to 12 other online devices of your own tailnet | No tunnel, neither `nas.host` nor an `http` service with `contains`, nothing to test, or the path is not proven |
+| Tailscale access rules | `acl-blocked` | Both | Protection | Every port that must be blocked times out, while the Plex port, or without Plex the `http` service on a tailnet address with a pinned text (the positive control), connects. On the router this includes SSH on up to 12 other online devices of your own tailnet | No tunnel, neither `nas.host` nor an `http` service on a tailnet address with `contains`, nothing to test, or the path is not proven |
 | Tailscale key | `tailscale-key` | Router | Protection | Tailscale is connected and its key does not expire, or has more than 14 days left | No tunnel, or Tailscale is not installed |
 | Shared networks | `tailnet-routes` | Router | Protection | Tailscale is running, and no approved route of the router overlaps the upstream network | No tunnel, or Tailscale is not installed |
 | (your service's name) | `svc-<name>` | Both | Health; a `blocked` probe is protection | What the probe asks for: a ping reply, an open port, an HTTP status and text, or a port that times out (see [configuration.md](configuration.md#your-own-services)) | The path is not proven, or a `blocked` probe has no open port on the same host to act as its control |

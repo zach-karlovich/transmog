@@ -6,6 +6,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -163,6 +164,7 @@ func (w wiring) checks() []checks.Check {
 			Targets:      withoutServices(cfg, append(aclTargets(cfg), w.peerTargets()...)),
 			Offline:      w.offlinePeers(),
 			HostControls: hostControls(cfg),
+			NoControl:    noControl(cfg),
 		},
 		checks.TailscaleKey{State: w.tailscale},
 		checks.TailnetRoutes{
@@ -234,21 +236,30 @@ func serviceSource(cfg *config.Config, network checks.Network) (source netip.Add
 
 // homeProof picks what proves the path reaches home this run: the NAS
 // (Plex's identity) when there is one, otherwise the anchor service
-// (config.ServiceAnchor), which is itself the one probe allowed first.
-// control is the port on that gear that must connect, the positive
-// control for acl-blocked; zero when nothing can prove home.
+// (config.ServiceAnchor, never one on the router), which is itself the one
+// probe allowed first. control is the port on that gear that must connect,
+// the positive control for acl-blocked; zero when nothing can prove home.
 func homeProof(cfg *config.Config, network checks.Network, nas *checks.NASProof) (proof checks.Prover, control netip.AddrPort, anchor *checks.ServiceProof) {
 	if cfg.NAS.Addr.IsValid() {
 		return nas, nas.NAS, nil
 	}
 	spec, ok := cfg.ServiceAnchor()
 	if !ok {
+		if s, onRouter := cfg.RouterAnchor(); onRouter {
+			return unproven(cfg.AnchorNote(s)), netip.AddrPort{}, nil
+		}
 		return nas, netip.AddrPort{}, nil
 	}
 	_, client, _ := serviceSource(cfg, network)
 	anchor = &checks.ServiceProof{Client: client, Spec: spec}
 	return anchor, netip.AddrPortFrom(spec.Addr, uint16(spec.Port)), anchor
 }
+
+// unproven is the proof when the only candidate cannot prove home (see
+// config.Config.AnchorNote): every probe that needs it skips with why.
+type unproven string
+
+func (u unproven) Verify(context.Context) error { return errors.New(string(u)) }
 
 // serviceChecks builds one check per configured service, all sharing the
 // run's proof of home (homeProof).
@@ -275,6 +286,15 @@ func serviceChecks(cfg *config.Config, network checks.Network, proof checks.Prov
 		out = append(out, c)
 	}
 	return out
+}
+
+// noControl is acl-blocked's skip reason when the config's only candidate
+// for a positive control cannot prove home; empty otherwise.
+func noControl(cfg *config.Config) string {
+	if s, ok := cfg.RouterAnchor(); ok && !cfg.NAS.Addr.IsValid() {
+		return cfg.AnchorNote(s)
+	}
+	return ""
 }
 
 // openServices lists, in config order, the address and port of every tcp

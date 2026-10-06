@@ -62,3 +62,34 @@ func TestServicesLoad(t *testing.T) {
 		t.Errorf("anchor: %+v %v", a, ok)
 	}
 }
+
+// The anchor must be reachable only through the tailnet. A pinned service
+// on the router loads, with a note that it proves nothing, and is no
+// anchor; a pinned service on a tailnet address after it is.
+func TestServiceAnchorNotOnRouter(t *testing.T) {
+	router := `{"name": "admin", "host": "192.168.8.1", "probe": "http", "port": 80, "contains": "router"}`
+	cfg, _, warnings, err := Load(writeConfig(t, `{"router_lan_ip": "192.168.8.1", "services": [`+router+`]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.ServiceAnchor(); ok {
+		t.Error("the router became the anchor")
+	}
+	if s, ok := cfg.RouterAnchor(); !ok || s.Name != "admin" {
+		t.Errorf("router anchor: %+v %v", s, ok)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `services "admin"`) || !strings.Contains(warnings[0], "on the router") {
+		t.Errorf("warnings: %q", warnings)
+	}
+	cfg, _, warnings, err = Load(writeConfig(t, `{"router_lan_ip": "192.168.8.1", "services": [`+router+`,
+		{"name": "hass", "host": "100.64.0.20", "probe": "http", "port": 8123, "contains": "Home Assistant"}]}`))
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("%v %q", err, warnings)
+	}
+	if a, ok := cfg.ServiceAnchor(); !ok || a.Name != "hass" {
+		t.Errorf("anchor: %+v %v", a, ok)
+	}
+	if _, ok := cfg.RouterAnchor(); ok {
+		t.Error("a real anchor exists, yet a router anchor is reported")
+	}
+}

@@ -112,7 +112,7 @@ the tailnet is probed.
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `nas.host` | IP | none | The server's tailnet address (100.64.0.0/10), or an address inside `tailnet_routes`. |
-| `nas.plex_port` | int | `32400` | Plex's port. Also the positive control for `acl-blocked` (without a NAS, the first `http` service with `contains` is). |
+| `nas.plex_port` | int | `32400` | Plex's port. Also the positive control for `acl-blocked` (without a NAS, the first `http` service on a tailnet address with `contains` is). |
 | `nas.plex_machine_id` | string | none | Plex's `machineIdentifier`, from `http://<server>:32400/identity`. Optional: without it, `plex-identity` reads the ID and Settings offers it, and every probe that needs proof of home skips until it is set. |
 | `nas.blocked_ports` | list of int | `[22, 445, 5000, 5001]` | Ports that listen on the server (SSH, SMB, NAS admin) that your Tailscale access rules must drop. A real listener that times out is strong proof the rules filter. |
 
@@ -215,8 +215,10 @@ Each service becomes a check named `svc-<name>`.
 - A `blocked` probe needs a `tcp` or `http` service on the same host, as its positive control: a
   timeout alone cannot tell "blocked" from "switched off". A port cannot be both open and blocked.
 - **The path must be proven first.** With `nas.host` set, Plex's identity proves it. Without it, one
-  `http` service needs a `contains` text that only your server returns; the first such service is
-  the proof, and the others wait for it.
+  `http` service on a tailnet address needs a `contains` text that only your server returns; the
+  first such service is the proof, and the others wait for it. A service on the router cannot be
+  the proof, since the router answers even when the tunnel is down: such a config loads, with a
+  note saying so, and the tailnet probes skip until something at home can prove the path.
 - A port you list as open is dropped from the default must-be-blocked list (for example SSH on a
   device you do want to reach).
 

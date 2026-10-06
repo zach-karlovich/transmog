@@ -121,8 +121,9 @@ control it knew was the Plex port from `nas.host`. Without Plex the check skippe
 without a Plex server still have something at home worth proving reachable, and the config already
 lets them name it.
 
-**What changed.** The first `http` service with a pinned text (`contains`) now serves as the
-control when there is no NAS, the same service that already anchors the "reaches home" proof. The
+**What changed.** The first `http` service on a tailnet address with a pinned text (`contains`)
+now serves as the control when there is no NAS (never one on the router, which answers whether or
+not the tunnel reaches home), the same service that already anchors the "reaches home" proof. The
 skip message names what it needs: `nas.host` or an `http` service with `contains`.
 Files: `internal/checks/acl.go`, `internal/agent/wire.go`, `docs/checks.md`.
 

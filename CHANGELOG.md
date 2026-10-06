@@ -21,8 +21,11 @@ one. Existing configs load unchanged.
   open to everyone on the Wi-Fi. Running the checks stays open.
 - **Sign-in failures no longer lock everyone out:** one address is locked after five failures as
   before; other addresses get a one second hold instead of a five minute lockout.
-- **`acl-blocked` runs without Plex:** the first `http` service with a pinned text serves as the
-  positive control when there is no `nas.host`.
+- **`acl-blocked` runs without Plex:** the first `http` service on a tailnet address with a
+  pinned text serves as the positive control when there is no `nas.host`. A service on the router
+  never does (it answers whether or not the tunnel reaches home); a config that has only that
+  loads with a note, and the check skips saying why. Each host's known-open port is dialed only
+  after the same routing and proof guard as the targets.
 - **`wan-identity` reads the right uplink:** the UCI interface is matched by device, so a tethered
   phone or USB modem is read from its own section; more GL.iNet model names are recognized.
 - **Only your own gear is probed:** `acl-blocked` targets exclude devices shared into your

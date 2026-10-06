@@ -274,3 +274,28 @@ func TestACLSkips(t *testing.T) {
 		t.Errorf("no control: got %s %q", got.Status, got.Detail)
 	}
 }
+
+// A host's known-open port is dialed only after the same guard as a target:
+// one inside a tailnet route that is on this machine's own network would
+// reach the local LAN, not home, so it is never dialed.
+func TestACLHostControlIsGuarded(t *testing.T) {
+	control := openListener(t)
+	onLink := netip.MustParseAddr("192.168.50.10")
+	n := lanNet()
+	n.Locals = append(n.Locals, platform.LocalAddr{Interface: "en1", Addr: netip.MustParseAddr("192.168.50.5"),
+		Prefix: netip.MustParsePrefix("192.168.50.0/24")})
+	d := &blackholeDialer{}
+	got := ACLBlocked{
+		Net: n, Proof: okProof(t), Dialer: d, Control: control, Timeout: 100 * time.Millisecond,
+		Targets:      []netip.AddrPort{netip.AddrPortFrom(onLink, 22)},
+		HostControls: map[netip.Addr]netip.AddrPort{onLink: netip.AddrPortFrom(onLink, 5000)},
+	}.Run(context.Background())
+	for _, a := range d.dialed {
+		if strings.HasPrefix(a, "192.168.50.") {
+			t.Fatalf("dialed %s on the local network", a)
+		}
+	}
+	if got.Status == Pass {
+		t.Fatalf("got %s %q", got.Status, got.Detail)
+	}
+}

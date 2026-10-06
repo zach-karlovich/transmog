@@ -301,7 +301,7 @@ func Default() *Config {
 // Load reads path, applies defaults and validates. A missing file is not an
 // error: defaults are returned and found is false, so checks that need
 // site-specific values skip with a reason. warnings lists non-fatal issues
-// (e.g. the file is readable by other users).
+// (e.g. the file is readable by other users, or Notes).
 func Load(path string) (cfg *Config, found bool, warnings []string, err error) {
 	raw, err := os.ReadFile(path)
 	switch {
@@ -325,7 +325,7 @@ func Load(path string) (cfg *Config, found bool, warnings []string, err error) {
 		}
 		return cfg, true, warnings, err
 	}
-	return cfg, true, warnings, nil
+	return cfg, true, append(warnings, cfg.Notes()...), nil
 }
 
 // Errors splits an error from Load or Parse into one line per problem,
@@ -614,23 +614,77 @@ func (c *Config) checkServices(fail func(string, ...any)) {
 		}
 	}
 	if len(c.Services) > 0 && c.NAS.Host == "" {
-		if _, ok := c.ServiceAnchor(); !ok {
-			fail("services: with no nas.host, one http service needs a \"contains\" text that only your server " +
-				"returns; it proves the path reaches your network before anything else is probed")
+		if _, ok := c.pinnedService(func(netip.Addr) bool { return true }); !ok {
+			fail("services: with no nas.host, one http service on a tailnet address needs a \"contains\" text that " +
+				"only your server returns; it proves the path reaches your network before anything else is probed")
 		}
 	}
 }
 
 // ServiceAnchor is the http service whose pinned text proves the path
 // reaches home when there is no Plex server to do it: the first http
-// service with contains set.
+// service with contains set whose address can only be reached through the
+// tailnet (provesHome). A service on the router never qualifies: the
+// router answers whether or not the tunnel is up.
 func (c *Config) ServiceAnchor() (Service, bool) {
+	return c.pinnedService(c.provesHome)
+}
+
+// RouterAnchor is the first http service with contains set when no service
+// qualifies as ServiceAnchor: one the user meant as the proof of home that
+// sits on the router (or anywhere else that cannot prove home). ok is
+// false when there is a real anchor or no pinned service at all.
+func (c *Config) RouterAnchor() (Service, bool) {
+	if _, ok := c.ServiceAnchor(); ok {
+		return Service{}, false
+	}
+	return c.pinnedService(func(netip.Addr) bool { return true })
+}
+
+func (c *Config) pinnedService(where func(netip.Addr) bool) (Service, bool) {
 	for _, s := range c.Services {
-		if s.Probe == ProbeHTTP && s.Contains != "" && s.Addr.IsValid() {
+		if s.Probe == ProbeHTTP && s.Contains != "" && s.Addr.IsValid() && where(s.Addr) {
 			return s, true
 		}
 	}
 	return Service{}, false
+}
+
+// provesHome reports whether an answer from a can only have come through
+// the tailnet: a tailnet address, or an address inside the tailnet route
+// that nas.host is in (the rule probeAddr applies to routed targets).
+// Never the router's own address.
+func (c *Config) provesHome(a netip.Addr) bool {
+	switch {
+	case !a.IsValid() || a == c.RouterAddr:
+		return false
+	case IsTailnet(a):
+		return true
+	}
+	route, routed := c.SubnetRoute(a)
+	nasRoute, nasRouted := c.SubnetRoute(c.NAS.Addr)
+	return routed && nasRouted && route == nasRoute
+}
+
+// Notes lists non-fatal problems of a config that loaded: settings that
+// are accepted but cannot do what they look like they do.
+func (c *Config) Notes() []string {
+	var out []string
+	if s, ok := c.RouterAnchor(); ok && c.NAS.Host == "" {
+		out = append(out, c.AnchorNote(s))
+	}
+	return out
+}
+
+// AnchorNote explains why service s cannot prove the path reaches home.
+func (c *Config) AnchorNote(s Service) string {
+	where := s.Host + " is not a tailnet address"
+	if s.Addr == c.RouterAddr {
+		where = "it is on the router, which answers whether or not the path reaches home"
+	}
+	return fmt.Sprintf("services %q: its pinned text cannot prove the path reaches home, because %s; "+
+		"tailnet probes skip until nas.host is set or an http service on a tailnet address has \"contains\"",
+		s.Name, where)
 }
 
 func validServiceName(n string) bool {
