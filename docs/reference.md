@@ -139,7 +139,9 @@ length of the test, devices have either no internet (the kill switch held) or un
 - **Run checks** can be pressed again 30 seconds after the last run ends; sooner, the page shows how
   long to wait (the API answers `429 Too Many Requests`). **Speed test** has a 2 minute cooldown
   and, on the router, needs the admin signed in (Settings): it moves 50 to 150 MB through the
-  uplink, which is not something any device on the LAN should be able to start.
+  uplink, which is not something any device on the LAN should be able to start. A router with no
+  admin password has no one to sign in, so there the button answers "Set a router admin password
+  to enable the speed test". On a laptop and in the demo it stays open.
 - **What the headline claims:** only what a finished run proved for the router's current setting.
   On GL.iNet the page reads the exit node setting and the side switch every 2 seconds, so a flip
   toward the dot reads "Not protected: direct mode" at once, and a flip back reads "Checking

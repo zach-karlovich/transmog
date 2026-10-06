@@ -17,10 +17,13 @@ one. Existing configs load unchanged.
   never accepted over plain HTTP. The LAN address stays HTTP.
 - **Leaks seen as they happen:** between runs the router judges every new connection from the
   kernel's connection tracking events, with the 10 second table read kept as a catch-up pass.
-- **The speed test needs a sign-in:** it moves 50 to 150 MB over the uplink, so it is no longer
-  open to everyone on the Wi-Fi. Running the checks stays open.
+- **The speed test needs a sign-in on the router:** it moves 50 to 150 MB over the uplink, so it
+  is no longer open to everyone on the Wi-Fi; a router with no admin password asks you to set one.
+  Running the checks stays open, and on a laptop the speed test does too.
 - **Sign-in failures no longer lock everyone out:** one address is locked after five failures as
-  before; other addresses get a one second hold instead of a five minute lockout.
+  before; other addresses on the same path (LAN or tailnet) wait 1 second after a failure, doubling
+  up to 30 seconds while failures continue, instead of a five minute lockout. Failures on the LAN
+  never hold sign-in over the tailnet.
 - **`acl-blocked` runs without Plex:** the first `http` service on a tailnet address with a
   pinned text serves as the positive control when there is no `nas.host`. A service on the router
   never does (it answers whether or not the tunnel reaches home); a config that has only that

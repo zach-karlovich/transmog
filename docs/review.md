@@ -40,8 +40,9 @@ test" button, which moves 50 to 150 MB over the uplink.
 **Why it matters.** On a tethered phone or a metered hotel plan, anyone on the Wi-Fi (or a guest
 you handed the password to) could run the test in a loop.
 
-**What changed.** Running the checks stays open to the LAN. The speed test now needs a signed-in
-admin; the page asks you to sign in when you press the button without a session, and the button
+**What changed.** Running the checks stays open to the LAN. On the router the speed test now needs
+a signed-in admin (a router with no admin password answers "Set a router admin password to enable
+the speed test"; a laptop stays open); the page asks you to sign in when you press the button without a session, and the button
 shows its cost in words next to it instead of in a tooltip (phones have no tooltips).
 Files: `internal/serve/http.go`, `internal/web/app.js`, `internal/web/index.html`.
 
@@ -56,8 +57,9 @@ switch on. A denial of that page at the moment you need it is a real cost, and t
 only to be on the same Wi-Fi.
 
 **What changed.** The per-address lockout stays (five failures in five minutes locks that address
-for five minutes). The global lockout is now a one second hold after any failure, from anyone,
-which keeps guessing slow without shutting you out. The page retries on its own when it meets the
+for five minutes). The global lockout is now a hold per path (LAN or tailnet): 1 second after a
+failure, doubling with each further failure in five minutes up to 30 seconds, which keeps guessing
+slow without shutting you out, and a LAN neighbor can never hold sign-in over the tailnet. The page retries on its own when it meets the
 hold. The router's password hash, read from `/etc/shadow` for each challenge, is also cached for
 30 seconds (and re-read when the file changes), so a flood of challenge requests does not become a
 flood of reads from a root-only file on flash.
@@ -186,8 +188,8 @@ Both had tests for a few cases.
 **What changed.** The resolver has a table test over the full matrix (every base, place, GL intent,
 seven tailscaled states, tunnel configured or not, several hundred combinations) with rule-based
 assertions, so a change that quietly turns a direct run into "none" fails the build. The kill
-switch plan is applied by a pure function that adds rules before removing any, with a test for the
-order and for a failure part way through.
+switch keeps its existing order, adding rules before removing any; applying a plan is now a pure
+function, with a test for that order and for a failure part way through.
 Files: `internal/agent/profile_test.go`, `cmd/transmog/killswitch.go`, `cmd/transmog/main_test.go`.
 
 ## Addition: HTTPS on the tailnet address

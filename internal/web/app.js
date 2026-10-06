@@ -662,6 +662,10 @@
         // The speed test spends the uplink's data, so it asks for the admin.
         state.message = body.error ? cap(body.error) : "Sign in to run the speed test.";
         state.messageLink = { text: "Sign in", href: "#settings" };
+      } else if (res.status === 403 && speed) {
+        // A router with no admin password has no one to sign in: a setup
+        // step, not an error.
+        state.message = body.error ? cap(body.error) : "Set a router admin password to enable the speed test.";
       } else {
         state.message = body.error || "Request failed (" + res.status + ")";
         state.error = true;

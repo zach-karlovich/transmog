@@ -34,9 +34,10 @@ Open **settings** in the page header. It shows the running config as a form.
   [reference.md](reference.md#the-status-page)), and a session signed in there is never accepted
   over plain HTTP.
 - **Sessions** live in memory only, end after 15 idle minutes (12 hours at most), and work only from
-  the address that signed in. Five wrong passwords from one address lock it out for five minutes,
-  and every wrong password holds sign-in for one second for everyone, so guessing from many
-  addresses is no faster. The page retries by itself when it lands in that second.
+  the address that signed in. Five wrong passwords from one address lock it out for five minutes.
+  After any wrong password, sign-ins on the same path (the LAN, or the tailnet) wait 1 second,
+  doubling with each further failure in the last 5 minutes up to 30 seconds, so guessing from many
+  addresses stays slow; failures on the LAN never hold sign-in over the tailnet.
 - **A save is validated exactly as at startup,** so the page can never write a config the service
   would refuse. The previous file is kept as `config.json.bak`, and **Restore the previous version**
   brings it back. Changes apply at once, without a restart, except `router_lan_ip`.
