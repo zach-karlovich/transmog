@@ -1,7 +1,29 @@
+# Build output (release archives, OpenWrt images, demo frames)
 /bin/
 /dist/
+
+# Site-specific config and notes: real addresses, IDs and hostnames.
+# Only the *.example files are committed.
 config.local.json
-*.pcap
-.DS_Store
+*.local.json
+!*.local.json.example
+CLAUDE.local.md
+.env
+.env.*
+!.env.example
+
+# Reports, captures and router backups can hold real addresses
 runs/
+*.pcap
+*.pcapng
+*.tar.gz
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Claude Code worktrees and local settings
 .claude/worktrees/
+.claude/settings.local.json
