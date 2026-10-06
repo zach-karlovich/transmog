@@ -121,8 +121,10 @@ func (r Report) verdict() Verdict {
 		return Verdict{Status: Fail, Title: TitleLeak, IDs: failed}
 	case portal != "":
 		return Verdict{Status: Warn, Title: portal, IDs: append(failed, "captive-portal")}
-	case profile == config.ProfileNone:
+	case profile == config.ProfileNone && !r.OffRouter:
 		// Nothing to protect: the status is the security settings' own.
+		// Off the router the results describe another network, which
+		// says so first, as under direct.
 		v := Verdict{Status: Pass, Title: TitleNoTunnel, IDs: append(failed, warned...)}
 		switch {
 		case len(failed) > 0:

@@ -108,6 +108,16 @@ func TestUnconfiguredLaptopElsewhereIsOffRouter(t *testing.T) {
 	if v := r.Verdict(); v.Title != TitleOffRouter {
 		t.Errorf("verdict %q, want %q", v.Title, TitleOffRouter)
 	}
+
+	// The same with nothing configured: no tunnel, and still off the router.
+	r = Report{ExpectedEgress: string(config.ProfileNone), Results: []Result{
+		{ID: "on-router", Status: Warn},
+		{ID: "egress-ipv4", Status: Pass, Detail: "no tunnel configured: traffic exits at this public address"},
+	}}
+	r.OffRouter = QualifyOffRouter(n, r.Results)
+	if v := r.Verdict(); v.Title != TitleOffRouter || v.Status != Warn {
+		t.Errorf("none: verdict %q %s, want %q", v.Title, v.Status, TitleOffRouter)
+	}
 }
 
 // Without a guess there is a router to compare DNS with: another server
