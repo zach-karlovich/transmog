@@ -60,8 +60,9 @@ type Listeners struct {
 	// Fixed are the addresses served from the start.
 	Fixed []netip.AddrPort
 	// TLS, when set, serves tailnet addresses over HTTPS whenever it holds
-	// a certificate; a tailnet address bound before one arrived is bound
-	// again with it.
+	// a usable certificate: a tailnet address bound before one arrived is
+	// bound again with it, and one whose certificate is dropped is bound
+	// again as plain HTTP.
 	TLS *TailnetTLS
 
 	every      time.Duration         // retryEvery; tests shorten it
@@ -70,7 +71,10 @@ type Listeners struct {
 	mu    sync.Mutex
 	bound map[netip.AddrPort]bool // managed by a start goroutine
 	live  map[netip.AddrPort]liveListener
-	wg    sync.WaitGroup
+	// swapping marks listeners closed to change between HTTP and HTTPS:
+	// their start goroutine binds again at once instead of waiting.
+	swapping map[netip.AddrPort]bool
+	wg       sync.WaitGroup
 }
 
 type liveListener struct {
@@ -102,6 +106,14 @@ func (l *Listeners) Run(ctx context.Context) {
 	}
 	l.bound = map[netip.AddrPort]bool{}
 	l.live = map[netip.AddrPort]liveListener{}
+	l.swapping = map[netip.AddrPort]bool{}
+	if l.TLS != nil {
+		l.wg.Add(1)
+		go func() {
+			defer l.wg.Done()
+			l.refreshTLS(ctx)
+		}()
+	}
 	for _, ap := range l.Fixed {
 		l.start(ctx, ap)
 	}
@@ -143,40 +155,71 @@ func (l *Listeners) discover(ctx context.Context) {
 
 // recheck closes any listener whose address the check now refuses (the
 // interface table changed under it, say an uplink took the address). Its
-// start goroutine then waits for the address to pass again. It also keeps
-// the certificate fresh, and closes a plain listener on a tailnet address
-// once a certificate is held, so it comes back as HTTPS.
+// start goroutine then waits for the address to pass again. It also moves
+// tailnet listeners between HTTP and HTTPS as the certificate comes and
+// goes, reading only what is held: fetching is refreshTLS's job, so a slow
+// tailscaled never delays this guard.
 func (l *Listeners) recheck(ctx context.Context) {
 	for sleepCtx(ctx, l.every) {
-		l.mu.Lock()
-		aps := make([]netip.AddrPort, 0, len(l.live))
-		lns := make([]liveListener, 0, len(l.live))
-		for ap, ln := range l.live {
-			aps, lns = append(aps, ap), append(lns, ln)
+		if l.Check != nil {
+			l.mu.Lock()
+			aps := make([]netip.AddrPort, 0, len(l.live))
+			lns := make([]liveListener, 0, len(l.live))
+			for ap, ln := range l.live {
+				aps, lns = append(aps, ap), append(lns, ln)
+			}
+			l.mu.Unlock()
+			if len(aps) > 0 {
+				for i, err := range l.Check(aps) { // one read of the interface table per tick
+					if err != nil && !errors.Is(err, errNotLocal) {
+						log.Printf("transmog: stopped serving %s: %v", aps[i], err)
+						l.Hosts.Remove(aps[i].String())
+						l.mu.Lock()
+						if cur, ok := l.live[aps[i]]; ok && cur.ln == lns[i].ln {
+							delete(l.live, aps[i]) // so syncTLS leaves it alone
+						}
+						l.mu.Unlock()
+						_ = lns[i].ln.Close()
+					}
+				}
+			}
 		}
-		l.mu.Unlock()
-		if len(aps) == 0 {
+		if l.TLS != nil {
+			l.syncTLS(l.TLS.held())
+		}
+	}
+}
+
+// refreshTLS keeps the certificate fresh in the background (a fetch can
+// take a minute and a half) and moves listeners over as soon as one
+// arrives or is dropped.
+func (l *Listeners) refreshTLS(ctx context.Context) {
+	for {
+		l.syncTLS(l.TLS.refresh(ctx))
+		if !sleepCtx(ctx, l.every) {
+			return
+		}
+	}
+}
+
+// syncTLS closes each tailnet listener whose scheme no longer matches
+// whether a certificate is held; its start goroutine binds it again at
+// once with the right one.
+func (l *Listeners) syncTLS(held bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for ap, ln := range l.live {
+		if ln.tls == held || !l.wantTLS(ap) {
 			continue
 		}
-		closed := map[netip.AddrPort]bool{}
-		if l.Check != nil {
-			for i, err := range l.Check(aps) { // one read of the interface table per tick
-				if err != nil && !errors.Is(err, errNotLocal) {
-					log.Printf("transmog: stopped serving %s: %v", aps[i], err)
-					l.Hosts.Remove(aps[i].String())
-					_ = lns[i].ln.Close()
-					closed[aps[i]] = true
-				}
-			}
+		if held {
+			log.Printf("transmog: certificate available, moving %s to https", ap)
+		} else {
+			log.Printf("transmog: no usable certificate, moving %s back to plain http", ap)
 		}
-		if l.TLS != nil && l.TLS.refresh(ctx) {
-			for i, ap := range aps {
-				if !closed[ap] && !lns[i].tls && l.wantTLS(ap) {
-					log.Printf("transmog: certificate available, moving %s to https", ap)
-					_ = lns[i].ln.Close()
-				}
-			}
-		}
+		l.swapping[ap] = true
+		delete(l.live, ap)
+		_ = ln.ln.Close()
 	}
 }
 
@@ -224,12 +267,14 @@ func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 		defer l.wg.Done()
 		last := ""
 		for {
+			var tcfg *tls.Config
+			if l.wantTLS(ap) {
+				l.TLS.waitFirst(ctx, firstCertWait)
+				tcfg = l.TLS.Config() // what is held now; never a fetch
+			}
+			// Vetted right before the bind, with nothing slow in between.
 			err := l.vet(ap)
 			var ln net.Listener
-			var tcfg *tls.Config
-			if err == nil && l.wantTLS(ap) && l.TLS.refresh(ctx) {
-				tcfg = l.TLS.Config()
-			}
 			if err == nil {
 				ln, err = listenTCP(ctx, ap)
 			}
@@ -246,18 +291,21 @@ func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 			last = ""
 			scheme := "http"
 			if tcfg != nil {
-				ln, scheme = tls.NewListener(ln, tcfg), "https"
+				ln, scheme = tls.NewListener(redirectPlain(ln, l.TLS, ap.Port()), tcfg), "https"
 			}
 			l.setLive(ap, ln, tcfg != nil)
 			l.allowHost(ap)
 			log.Printf("transmog: serving %s://%s", scheme, ap)
 			err = l.Server.Serve(ln)
-			l.setLive(ap, nil, false)
+			swapped := l.endLive(ap, ln)
 			if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
 				return
 			}
 			if !errors.Is(err, net.ErrClosed) {
 				log.Printf("transmog: serve %s: %v", ap, err)
+			}
+			if swapped {
+				continue
 			}
 			if !sleepCtx(ctx, l.every) {
 				return
@@ -269,11 +317,20 @@ func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 func (l *Listeners) setLive(ap netip.AddrPort, ln net.Listener, secure bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if ln == nil {
+	l.live[ap] = liveListener{ln: ln, tls: secure}
+}
+
+// endLive forgets ln once it has stopped serving and reports whether it
+// was closed to change scheme.
+func (l *Listeners) endLive(ap netip.AddrPort, ln net.Listener) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if cur, ok := l.live[ap]; ok && cur.ln == ln {
 		delete(l.live, ap)
-	} else {
-		l.live[ap] = liveListener{ln: ln, tls: secure}
 	}
+	swapped := l.swapping[ap]
+	delete(l.swapping, ap)
+	return swapped
 }
 
 // sleepCtx waits d, or returns false once ctx is done.

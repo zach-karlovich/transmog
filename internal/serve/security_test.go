@@ -163,17 +163,18 @@ func TestListenersFollowTheCheck(t *testing.T) {
 	waitFor(t, func() bool { return listening(ap) })
 }
 
-// selfSignedPEM is a throwaway key and certificate for 127.0.0.1, as the
-// pair tailscaled hands out: key and chain in one PEM.
-func selfSignedPEM(t *testing.T) []byte {
+// selfSignedPEM is a throwaway key and certificate for name (and
+// 127.0.0.1), valid until notAfter, as the pair tailscaled hands out: key
+// and chain in one PEM.
+func selfSignedPEM(t *testing.T, name string, notAfter time.Time) []byte {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature,
+		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: notAfter,
+		DNSNames: []string{name}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -193,7 +194,7 @@ func selfSignedPEM(t *testing.T) []byte {
 func TestListenersUpgradeToTLSWhenACertificateArrives(t *testing.T) {
 	ap := freeLoopbackPort(t)
 	var haveCert atomic.Bool
-	pemPair := selfSignedPEM(t)
+	pemPair := selfSignedPEM(t, "beryl.tail1234.ts.net", time.Now().Add(90*24*time.Hour))
 	var fetches atomic.Int32
 	tt := &TailnetTLS{Refresh: 30 * time.Millisecond, Fetch: func(context.Context) (string, []byte, error) {
 		fetches.Add(1)
@@ -222,7 +223,8 @@ func TestListenersUpgradeToTLSWhenACertificateArrives(t *testing.T) {
 	if tt.Config() != nil {
 		t.Fatal("a config without a certificate")
 	}
-	plain := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	plain := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if resp, err := plain.Get("http://" + ap.String() + "/"); err != nil || resp.StatusCode != 204 || sawTLS.Load() {
 		t.Fatalf("plain http before the certificate: %v %v", resp, err)
 	}
@@ -236,8 +238,8 @@ func TestListenersUpgradeToTLSWhenACertificateArrives(t *testing.T) {
 	if !sawTLS.Load() || tt.Domain() != "beryl.tail1234.ts.net" {
 		t.Fatalf("not served over TLS: saw %v, domain %q", sawTLS.Load(), tt.Domain())
 	}
-	if resp, err := plain.Get("http://" + ap.String() + "/"); err == nil && resp.StatusCode == 204 {
-		t.Fatal("plain http still served on the TLS listener")
+	if resp, err := plain.Get("http://" + ap.String() + "/"); err != nil || resp.StatusCode != http.StatusMovedPermanently {
+		t.Fatalf("plain http on the TLS listener: %v %v", resp, err)
 	}
 	// Read again every Refresh (30 ms here), not every tick (20 ms).
 	n := fetches.Load()
