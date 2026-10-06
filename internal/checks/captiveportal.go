@@ -168,3 +168,26 @@ type Blocked struct {
 }
 
 func (b Blocked) Run(context.Context) Outcome { return skipped(b.Reason) }
+
+// NoTunnelReason is why tunnel checks skip under the none profile.
+const NoTunnelReason = "no tunnel configured"
+
+// tunnelChecks only make sense with a tunnel: under the none profile they
+// skip (see SkipTunnelChecks).
+var tunnelChecks = map[string]bool{
+	"fail-closed": true, "lan-leak": true, "leak-watch": true, "tailscale-key": true, "tailnet-routes": true,
+	"acl-blocked": true, "plex-identity": true, "plex-direct": true, "nas-ping": true,
+}
+
+// IsTunnelCheck reports whether a check id only makes sense with a tunnel.
+func IsTunnelCheck(id string) bool { return tunnelChecks[id] }
+
+// SkipTunnelChecks replaces the tunnel checks in list with a skip that says
+// no tunnel is configured.
+func SkipTunnelChecks(list []Check) {
+	for i, c := range list {
+		if tunnelChecks[c.Info().ID] {
+			list[i] = Blocked{Check: c, Reason: NoTunnelReason}
+		}
+	}
+}

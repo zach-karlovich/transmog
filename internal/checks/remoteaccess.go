@@ -10,10 +10,13 @@ package checks
 // so only the LAN and the tailnet can reach SSH.
 //
 // A pass proves: GoodCloud is not enabled and no rtty process runs
-// (positive control: the configs were read).
+// (positive control: the configs were read). Without GL's cloud settings
+// (plain OpenWrt) there is no GoodCloud to check, and the check skips.
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"strings"
 
 	"github.com/zach-karlovich/transmog/internal/platform"
@@ -32,7 +35,10 @@ func (RemoteAccess) Info() Info {
 func (c RemoteAccess) Run(context.Context) Outcome {
 	const expected = "no vendor remote access"
 	cloud, err := c.ReadUCI("gl-cloud")
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return skipped("no GL.iNet cloud settings: not GL firmware, so there is no GoodCloud to check")
+	case err != nil:
 		return Outcome{Status: Warn, Value: "unverified", Expected: expected, Detail: "GL cloud settings unreadable: " + err.Error()}
 	}
 	var open, notes []string

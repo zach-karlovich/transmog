@@ -60,7 +60,7 @@ func (p *NASProof) Identity(ctx context.Context) (plexIdentity, error) {
 // identifier. Without a pinned identifier nothing can be proven.
 func (p *NASProof) Verify(ctx context.Context) error {
 	if p.MachineID == "" {
-		return errors.New("nas.plex_machine_id is not set, so the NAS identity cannot be proven")
+		return errors.New("plex_machine_id not set; transmog proves it reached home before probing")
 	}
 	id, err := p.Identity(ctx)
 	if err != nil {

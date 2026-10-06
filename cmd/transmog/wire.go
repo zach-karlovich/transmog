@@ -156,13 +156,13 @@ func buildChecks(cfg *config.Config, expect checks.ExpectedProfile, network chec
 			Offline:      offlinePeers(network),
 			HostControls: hostControls(cfg),
 		},
-		checks.TailscaleKey{Status: func(ctx context.Context) (platform.TailscaleStatus, error) {
-			return platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
+		checks.TailscaleKey{State: func(ctx context.Context) platform.TailscaleState {
+			return platform.ReadTailscale(ctx, platform.TailscaleSocket)
 		}},
 		checks.TailnetRoutes{
 			Net: network,
-			Status: func(ctx context.Context) (platform.TailscaleStatus, error) {
-				return platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
+			State: func(ctx context.Context) platform.TailscaleState {
+				return platform.ReadTailscale(ctx, platform.TailscaleSocket)
 			},
 			Prefs: func(ctx context.Context) (platform.TailscalePrefs, error) {
 				return platform.ReadTailscalePrefs(ctx, platform.TailscaleSocket)

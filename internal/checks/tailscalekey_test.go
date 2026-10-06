@@ -26,12 +26,26 @@ func TestTailscaleKey(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := TailscaleKey{Now: func() time.Time { return now },
-				Status: func(context.Context) (platform.TailscaleStatus, error) {
-					return platform.TailscaleStatus{BackendState: "Running", KeyExpiry: tt.expiry}, tt.err
+				State: func(context.Context) platform.TailscaleState {
+					return platform.TailscaleState{Status: platform.TailscaleStatus{BackendState: "Running", KeyExpiry: tt.expiry}, Err: tt.err}
 				}}
 			if got := c.Run(context.Background()); got.Status != tt.want {
 				t.Fatalf("got %s %q %q", got.Status, got.Value, got.Detail)
 			}
 		})
+	}
+}
+
+// Logged out must not pass (no key in use has no expiry to read), and no
+// Tailscale at all is a skip.
+func TestTailscaleKeyNotConnected(t *testing.T) {
+	run := func(s platform.TailscaleState) Outcome {
+		return TailscaleKey{State: func(context.Context) platform.TailscaleState { return s }}.Run(context.Background())
+	}
+	if o := run(platform.TailscaleState{Status: platform.TailscaleStatus{BackendState: "NeedsLogin"}}); o.Status != Warn {
+		t.Errorf("logged out: %+v", o)
+	}
+	if o := run(platform.TailscaleState{Absent: true, Err: errors.New("no socket")}); o.Status != Skip {
+		t.Errorf("absent: %+v", o)
 	}
 }

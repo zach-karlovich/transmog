@@ -16,6 +16,10 @@ package checks
 // unrecognized resolver: a warning, with the range offered in Settings,
 // because operators add egress ranges and AdGuard's upstreams change.
 //
+// Under the none profile (no tunnel) with no AdGuard upstreams configured,
+// the local network's resolver is what is expected: it is reported as a
+// pass, not judged.
+//
 // A pass does NOT prove: that the router reaches Quad9 over encrypted DoT.
 // If AdGuard falls back to plain DNS to 9.9.9.9, whoami still says Quad9
 // while the queries cross the hotel network in cleartext. That is only
@@ -46,6 +50,8 @@ type ResolverIdentity struct {
 	// Local asks the uplink's own DNS server (the hotel's) who resolves
 	// for it, through the local network (router scope). Nil elsewhere.
 	Local func(context.Context) (netip.Addr, error)
+	// Profile is the run's expected egress.
+	Profile config.Profile
 }
 
 // resolverFix offers the /24 of an unrecognized resolver for
@@ -161,11 +167,18 @@ func (c ResolverIdentity) Run(ctx context.Context) Outcome {
 		return Outcome{Status: Pass, Value: value, Expected: expected,
 			Detail: "upstream resolver matches " + match + "; " + limit}
 	}
+	var upstreams []string
 	if c.Upstreams != nil {
-		if op := operatorOf(c.Upstreams(), ip, names); op != "" {
+		upstreams = c.Upstreams()
+		if op := operatorOf(upstreams, ip, names); op != "" {
 			return Outcome{Status: Pass, Value: value, Expected: expected,
 				Detail: "upstream resolver belongs to " + op + ", one of AdGuard's upstreams; " + limit}
 		}
+	}
+	if c.Profile == config.ProfileNone && len(upstreams) == 0 {
+		return Outcome{Status: Pass, Value: value, Expected: "any (no tunnel)",
+			Detail: "no tunnel configured and no encrypted upstream set up, so the local network's resolver answers, as expected; " +
+				"it can see every name looked up"}
 	}
 	if !config.IsPublic(ip) {
 		return Outcome{Status: Fail, Value: value, Expected: expected,

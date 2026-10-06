@@ -35,7 +35,7 @@ func watchLeaks(ctx context.Context, w *checks.LeakWatch, cfg func() *config.Con
 			in := intent.Get()
 			fresh := w.Sample(checks.LeakSample{
 				Flows: flows, LANs: checks.LANInterfaces(n), WAN: checks.WANAddrs(n), Carried: carriedFlows.Has,
-				Direct: !judgeLeaks(in, time.Now()), At: time.Now(),
+				Pause: map[bool]string{false: checks.PauseDirect}[judgeLeaks(in, time.Now())], At: time.Now(),
 			})
 			if len(fresh) > 0 {
 				line := checks.LeakLine(fresh)

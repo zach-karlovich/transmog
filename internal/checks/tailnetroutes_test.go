@@ -19,8 +19,8 @@ func runRoutes(approved, advertised []string, stErr error) Outcome {
 	}
 	return TailnetRoutes{
 		Net: leakNetwork(),
-		Status: func(context.Context) (platform.TailscaleStatus, error) {
-			return platform.TailscaleStatus{BackendState: "Running", PrimaryRoutes: p}, stErr
+		State: func(context.Context) platform.TailscaleState {
+			return platform.TailscaleState{Status: platform.TailscaleStatus{BackendState: "Running", PrimaryRoutes: p}, Err: stErr}
 		},
 		Prefs: func(context.Context) (platform.TailscalePrefs, error) {
 			return platform.TailscalePrefs{AdvertiseRoutes: a}, nil
@@ -41,6 +41,12 @@ func TestTailnetRoutes(t *testing.T) {
 	if o := runRoutes(nil, nil, errors.New("no socket")); o.Status != Warn {
 		t.Fatalf("unreadable: got %+v", o)
 	}
+	absent := TailnetRoutes{Net: leakNetwork(), State: func(context.Context) platform.TailscaleState {
+		return platform.TailscaleState{Absent: true, Err: errors.New("no socket")}
+	}}
+	if o := absent.Run(context.Background()); o.Status != Skip {
+		t.Fatalf("no tailscaled: got %+v", o)
+	}
 }
 
 // A hotel handing out a wide subnet that contains the router's LAN does not
@@ -55,8 +61,8 @@ func TestTailnetRoutesWideHotelSubnet(t *testing.T) {
 			p = append(p, netip.MustParsePrefix(s))
 		}
 		return TailnetRoutes{Net: n,
-			Status: func(context.Context) (platform.TailscaleStatus, error) {
-				return platform.TailscaleStatus{BackendState: "Running", PrimaryRoutes: p}, nil
+			State: func(context.Context) platform.TailscaleState {
+				return platform.TailscaleState{Status: platform.TailscaleStatus{BackendState: "Running", PrimaryRoutes: p}}
 			},
 			Prefs: func(context.Context) (platform.TailscalePrefs, error) { return platform.TailscalePrefs{}, nil },
 		}.Run(context.Background())

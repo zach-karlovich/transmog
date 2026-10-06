@@ -14,7 +14,7 @@ func TestLeakWatch(t *testing.T) {
 	n := leakNetwork()
 	lans, wan := LANInterfaces(n), WANAddrs(n)
 	sample := func(w *LeakWatch, at time.Duration, direct bool, flows ...platform.Flow) []string {
-		return w.Sample(LeakSample{Flows: append([]platform.Flow{tsFlow}, flows...), LANs: lans, WAN: wan, Direct: direct, At: t0.Add(at)})
+		return w.Sample(LeakSample{Flows: append([]platform.Flow{tsFlow}, flows...), LANs: lans, WAN: wan, Pause: map[bool]string{true: PauseDirect}[direct], At: t0.Add(at)})
 	}
 	check := func(w *LeakWatch) Outcome {
 		return LeakWatchCheck{Watch: w, Now: func() time.Time { return t0.Add(time.Hour) }}.Run(context.Background())

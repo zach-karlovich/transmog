@@ -51,10 +51,30 @@ func MaskResult(r *Result) {
 	}
 }
 
+// MaskReport masks everything a report shows that may hold a public
+// address or a place: results, the uplink and config errors. The verdict
+// and posture are computed from the masked results when the report is
+// written (see Report.MarshalJSON), so they come out masked too.
+func MaskReport(r *Report) {
+	for i := range r.Results {
+		MaskResult(&r.Results[i])
+	}
+	MaskUplink(r.Uplink)
+	for i, e := range r.ConfigErrors {
+		r.ConfigErrors[i] = MaskPublicIPs(e)
+	}
+	r.ExpectedSource = MaskPublicIPs(r.ExpectedSource)
+}
+
 // MaskUplink hides the Wi-Fi network name, which says where the router has
-// been, keeping its first letter so a run can still be told apart.
+// been, keeping its first letter so a run can still be told apart. A public
+// gateway address (a modem in bridge mode) is masked like any other.
 func MaskUplink(u *Uplink) {
-	if u == nil || u.SSID == "" {
+	if u == nil {
+		return
+	}
+	u.Gateway = MaskPublicIPs(u.Gateway)
+	if u.SSID == "" {
 		return
 	}
 	r := []rune(strings.TrimSpace(u.SSID))
