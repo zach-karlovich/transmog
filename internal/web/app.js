@@ -171,6 +171,8 @@
   // linked renders a sentence from the server, turning the checks it names
   // (by ID or by plain name) into links to their rows. Checks in ids that
   // it does not name are listed after it, unless shown elsewhere (skip).
+  // The scan is plain code, not a RegExp lookbehind, which Safari before
+  // 16.4 cannot parse.
   function linked(report, text, ids, skip) {
     const out = [];
     const want = (ids || []).filter((id) => resultOf(report, id));
@@ -182,21 +184,26 @@
     words.sort((a, b) => b[0].length - a[0].length);
     const named = new Set();
     if (text && words.length) {
-      const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const re = new RegExp("(?<![\\w-])(" + words.map((w) => esc(w[0])).join("|") + ")(?![\\w-])", "g");
-      let last = 0, m;
-      while ((m = re.exec(text))) {
-        const id = words.find((w) => w[0] === m[1])[1];
-        if (m.index > last) out.push(text.slice(last, m.index));
-        out.push(linkPiece(report, id));
-        named.add(id);
-        last = m.index + m[1].length;
+      let last = 0, i = 0;
+      while (i < text.length) {
+        const w = wordBoundary(text, i - 1) ? words.find(([word]) => text.startsWith(word, i) && wordBoundary(text, i + word.length)) : null;
+        if (!w) { i++; continue; }
+        if (i > last) out.push(text.slice(last, i));
+        out.push(linkPiece(report, w[1]));
+        named.add(w[1]);
+        i = last = i + w[0].length;
       }
       out.push(text.slice(last));
     } else if (text) out.push(text);
     const rest = want.filter((id) => !named.has(id) && !(skip && skip.has(id)));
     if (rest.length) out.push((text ? " " : "") + "Needs a look: ", ...listed(rest.map((id) => linkPiece(report, id))), ".");
     return out;
+  }
+
+  // wordBoundary reports whether text[i] does not continue a check ID or
+  // name: outside the text, or not a letter, digit, underscore or dash.
+  function wordBoundary(text, i) {
+    return i < 0 || i >= text.length || !/[\w-]/.test(text[i]);
   }
 
   // listed separates link pieces with commas.
@@ -304,7 +311,13 @@
     }
     const posture = postureOf(report);
     const onPosture = new Set(posture ? posture.ids || [] : []);
-    return { status: v.status, title: trimDot(v.title), sentence: linked(report, v.sentence || "", v.ids, onPosture), settled: true };
+    let sentence;
+    try {
+      sentence = linked(report, v.sentence || "", v.ids, onPosture);
+    } catch (e) {
+      sentence = v.sentence || ""; // plain text beats a blank headline
+    }
+    return { status: v.status, title: trimDot(v.title), sentence, settled: true };
   }
 
   function waiting(live) {
@@ -324,7 +337,11 @@
       fn.title = "The Eagle has landed. 20 July 1969.";
       title.appendChild(fn);
     }
-    sentence.replaceChildren(...sentenceNodes(h.sentence));
+    try {
+      sentence.replaceChildren(...sentenceNodes(h.sentence));
+    } catch (e) {
+      sentence.textContent = typeof h.sentence === "string" ? h.sentence : "";
+    }
     renderPosture(report, h);
     renderNotes(report);
     renderConfigErrors();
