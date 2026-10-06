@@ -95,7 +95,7 @@ pass needs.
 | **Leak: traffic is leaving outside the tunnel** | Devices' traffic left through the upstream network instead of the tunnel | Check the tunnel. Read about the [kill switch](docs/configuration.md#kill-switch). |
 | **Not protected yet: captive portal** | The network wants you to log in | Open any `http://` page on a device to get the login screen. With a tunnel, turn the exit node off first (side switch toward the dot), then back on. |
 | **No internet on the uplink** | Nothing answers through the network the router joined | Check that network. With a tunnel, turning the exit node off tells a tunnel problem from a network problem. |
-| **Not on the travel router** | (laptop) This laptop's gateway is a different router | Join the travel router's Wi-Fi. |
+| **Not on the travel router** | (laptop) This laptop's gateway is a different router | Join the travel router's Wi-Fi. If the router is not at 192.168.8.1, set `router_lan_ip` in the laptop's config. |
 
 Health problems, such as a home server that is asleep or slow DNS, never change the headline. They
 are listed in their own block, so the headline stays about protection.
