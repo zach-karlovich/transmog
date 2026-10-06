@@ -67,6 +67,9 @@ func TestEveryCheckHasAbout(t *testing.T) {
 		if checks.About[id] == "" {
 			t.Errorf("%s has no entry in checks.About", id)
 		}
+		if checks.Names[id] == "" {
+			t.Errorf("%s has no entry in checks.Names", id)
+		}
 		if _, ok := checks.SectionTitles[c.Info().Category]; !ok {
 			t.Errorf("%s: category %q has no section title", id, c.Info().Category)
 		}

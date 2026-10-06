@@ -13,7 +13,7 @@
   --focus: #1f5fbf;
   --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --cols: 1.2rem 11rem minmax(0, 1fr) 288px;
+  --cols: 1.2rem 12rem minmax(0, 1fr) 288px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -100,6 +100,33 @@ main {
   padding: 2.2rem 1.5rem 4rem;
 }
 
+/* Text for screen readers only: what a status glyph means, a count in words. */
+.vh {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Skip link: off screen until a keyboard reaches it. Not ".skip": rows use that class for their status. */
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -3rem;
+  z-index: 10;
+  padding: 0.3rem 0.8rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+}
+.skip-link:focus { top: 0.6rem; }
+.checks:focus { outline: none; }
+
 /* Small caps labels, one style everywhere. */
 .masthead .name, .group-label, .perf h2, .journal h2, .help summary, .help h3, .vitals dt, .axis {
   font-variant: small-caps;
@@ -141,6 +168,32 @@ main {
 .verdict h1.pending { color: var(--muted); }
 .verdict .footnote { font-size: 0.45em; color: var(--muted); cursor: help; margin-left: 0.1em; }
 .sentence { font-size: 1.15rem; margin: 0 0 0.9rem; max-width: 42em; }
+.sentence:empty { display: none; }
+
+/* Router security: a second, smaller line under the headline. */
+.posture { margin: -0.35rem 0 0.9rem; font-size: 0.98rem; color: var(--muted); max-width: 42em; }
+.posture.warn .posture-title { color: var(--warn); }
+.posture.fail .posture-title { color: var(--fail); }
+.posture a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--faint); }
+.posture a.warn { color: var(--warn); }
+.posture a.fail { color: var(--fail); }
+
+/* Quiet notes: optional setup and a first-run hint. Not problems, so no color. */
+.notes { margin: -0.35rem 0 0.9rem; font-size: 0.92rem; color: var(--muted); max-width: 42em; }
+.notes p { margin: 0 0 0.2rem; }
+.notes a, .banner a { color: inherit; text-underline-offset: 3px; }
+.notes a { text-decoration-color: var(--faint); }
+
+/* Settings problems: the service runs on defaults until they are fixed. */
+.banner {
+  margin: 1.4rem 0 0;
+  padding: 0.35rem 0 0.35rem 0.9rem;
+  border-left: 2px solid var(--warn);
+  color: var(--warn);
+  font-size: 0.92rem;
+}
+.banner p, .banner ul { margin: 0.15rem 0; }
+.banner ul { padding-left: 1.1rem; color: var(--ink); }
 
 /* Vitals: label over value, one row that wraps. */
 .vitals {
@@ -190,6 +243,24 @@ button.link {
   margin-left: 0.6rem;
 }
 button.link:hover:not(:disabled) { background: none; color: var(--ink); }
+/* A row's name is a button with no chrome: the row looks the same, and a
+   keyboard or screen reader gets a real control. */
+button.rowbtn {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  min-height: 0;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+button.rowbtn:hover:not(:disabled) { background: none; color: var(--ink); }
+.row .detail .cid code, .help .cid { font-family: var(--mono); font-size: 0.85em; color: var(--faint); }
+.help dt .cid { display: block; font-size: 0.75em; }
+
 button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -279,8 +350,7 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 .perf .prow .mark { text-align: center; }
 .row.section.warn .count, .row.section.fail .count { color: var(--status); }
 .perf h2.warn, .perf h2.fail { color: var(--status); }
-.health .row .id { cursor: pointer; }
-.health .row .id:hover { text-decoration: underline; text-decoration-color: var(--faint); }
+.health .row .id { padding-left: 0; }
 .perf h2 .mark { display: inline-block; width: 1.2rem; margin-right: 0.8rem; text-align: center; font-variant: normal; }
 .perf h2 .mark:empty { display: none; }
 
@@ -306,13 +376,14 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 }
 .row.section.warn .value { color: var(--warn); }
 .row.section.fail .value { color: var(--fail); }
+.row.section .rowbtn:hover:not(:disabled) { color: inherit; }
 .row.section:hover .name { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 .group:first-of-type .row.section { border-top-color: var(--muted); }
 
 /* A check inside an open section, indented one step. */
 .row.check { border-top-style: dotted; font-size: 0.95rem; }
-.row.check .id { padding-left: 1rem; cursor: pointer; color: var(--muted); }
-.row.check .id:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--faint); }
+.row.check .id { padding-left: 1rem; color: var(--muted); }
+.row.check .rowbtn:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--faint); }
 .row.check.warn .id, .row.check.fail .id { color: var(--ink); }
 .row .detail {
   grid-column: 3 / 5;
@@ -329,7 +400,7 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
   color: var(--faint);
   line-height: 1.45;
 }
-.row .detail dd { margin: 0; color: var(--ink); line-height: 1.45; }
+.row .detail dd { margin: 0; color: var(--ink); line-height: 1.45; overflow-wrap: anywhere; min-width: 0; }
 .row .detail dd p { margin: 0 0 0.2rem; }
 .row .detail dd p:last-child { margin-bottom: 0; }
 .row .detail .expected { color: var(--muted); }

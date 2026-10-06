@@ -10,6 +10,12 @@ package main
 // shop with a captive portal on arrival. Every address is a documentation
 // or tailnet example value.
 //
+// --scenario picks the router behind the page: "home" (the default, a
+// Tailscale exit node at home and everything configured), "direct" (the
+// same router with the side switch toward the dot for the last two hours),
+// or "unconfigured" (fresh out of the box: no config, no Tailscale, a
+// couple of router settings worth a look).
+//
 // The side switch is simulated too: `kill -USR1 <pid>` flips it, and the
 // page moves through what a real flip looks like (switching, then a run
 // under the new setting).
@@ -47,13 +53,26 @@ const (
 	demoSource = "router: exit node " + demoExit + ", switch on"
 	// demoDirectSource is the expectation with the switch toward the dot.
 	demoDirectSource = "router: no exit node set, switch off"
+	// demoBareSource is the expectation of a router with no tunnel at all.
+	demoBareSource = "auto: no tunnel found"
 )
+
+// Scenarios for --scenario.
+const (
+	scenarioHome         = "home"
+	scenarioDirect       = "direct"
+	scenarioUnconfigured = "unconfigured"
+)
+
+// demoDirectFrom is the run from which the direct scenario has the switch
+// toward the dot: the last two hours.
+const demoDirectFrom = 88
 
 // demoConfig is what Settings shows.
 const demoConfig = `{
   "expected_egress": "home",
   "home_ip": "` + demoHome + `",
-  "router_mac": "94:83:c4:01:02:03",
+  "router_mac": "aa:bb:cc:dd:ee:ff",
   "nas": {"host": "` + demoNAS + `", "plex_machine_id": "0123456789abcdef0123456789abcdef01234567"},
   "exit_node": {"host": "` + demoExit + `"},
   "services": [
@@ -73,9 +92,17 @@ func demoMain(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "127.0.0.1:8088", "address to serve on")
+	scenario := fs.String("scenario", scenarioHome, "the router to show: home, direct or unconfigured")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
+	switch *scenario {
+	case scenarioHome, scenarioDirect, scenarioUnconfigured:
+	default:
+		fmt.Fprintf(stderr, "--scenario: want home, direct or unconfigured, not %q\n", *scenario)
+		return exitUsage
+	}
+	sc := *scenario
 	addr, err := net.ResolveTCPAddr("tcp", *listen)
 	if err != nil || addr.IP == nil {
 		fmt.Fprintln(stderr, "--listen: want host:port, like 127.0.0.1:8088")
@@ -95,18 +122,22 @@ func demoMain(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
-	for _, r := range demoHistory(now) {
+	for _, r := range demoHistory(now, sc) {
 		if err := store.Add(r); err != nil {
 			fmt.Fprintln(stderr, err)
 			return exitUsage
 		}
 	}
 	journalPath := filepath.Join(dir, "journal.log")
-	if err := writeDemoJournal(journalPath, now); err != nil {
+	if err := writeDemoJournal(journalPath, now, sc); err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
-	cfg, err := config.Parse([]byte(demoConfig))
+	cfgText := demoConfig
+	if sc == scenarioUnconfigured {
+		cfgText = "{}" // nothing configured: every check runs on defaults
+	}
+	cfg, err := config.Parse([]byte(cfgText))
 	if err != nil {
 		fmt.Fprintln(stderr, "demo config:", err)
 		return exitUsage
@@ -121,8 +152,9 @@ func demoMain(args []string, stdout, stderr io.Writer) int {
 		lastVerdict = latest.Verdict().Title
 	}
 	var direct atomic.Bool // the simulated switch is toward the dot
+	direct.Store(sc == scenarioDirect)
 	runner := serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
-		r := demoLiveRun(ctx, speed, direct.Load(), h)
+		r := demoLiveRun(ctx, speed, direct.Load(), sc == scenarioUnconfigured, h)
 		if v := r.Verdict(); v.Title != lastVerdict {
 			journal.Add("verdict", v.Title)
 			lastVerdict = v.Title
@@ -130,9 +162,19 @@ func demoMain(args []string, stdout, stderr io.Writer) int {
 		return r
 	}, store, hub)
 	runner.SpeedCooldown = 5 * time.Second
-	intent := serve.NewIntentBox(hub)
-	intent.Set(serve.Intent{Profile: "home", Switch: "home"})
-	go demoSwitch(ctx, kickSignal(ctx), &direct, intent, journal, runner)
+	runner.RunCooldown = 5 * time.Second
+	// A router with no tunnel has no exit node setting to read, and no
+	// switch that means anything.
+	var intent *serve.IntentBox
+	if sc != scenarioUnconfigured {
+		intent = serve.NewIntentBox(hub)
+		mode := "home"
+		if direct.Load() {
+			mode = "direct"
+		}
+		intent.Set(serve.Intent{Profile: mode, Switch: mode})
+		go demoSwitch(ctx, kickSignal(ctx), &direct, intent, journal, runner)
+	}
 
 	handler, err := serve.NewHandler(web.FS, runner, store, hub, serve.Site{
 		Version: "demo", Scope: checks.ScopeRouter, Interval: 15 * time.Minute, Journal: journal, Model: "GL-MT3000", Intent: intent,
@@ -158,7 +200,9 @@ func demoMain(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	fmt.Fprintf(stdout, "transmog demo: open http://%s/  (made-up data; nothing is probed; Ctrl-C to stop)\n", *listen)
-	fmt.Fprintf(stdout, "flip the side switch with: kill -USR1 %d\n", os.Getpid())
+	if intent != nil {
+		fmt.Fprintf(stdout, "flip the side switch with: kill -USR1 %d\n", os.Getpid())
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -183,6 +227,7 @@ type demoState struct {
 	direct        bool // switch toward the dot: no exit node, by choice
 	dnsHiccup     bool
 	hassDown      bool      // Home Assistant off: health, not protection
+	bare          bool      // unconfigured: no tunnel, no home server, defaults only
 	speed         []float64 // down, up, idle ms, loaded ms; nil: no speed test
 	flows, pingMS int
 }
@@ -196,10 +241,113 @@ func demoResults(st demoState) []checks.Result {
 			demoHotel+", api.ipify.org: "+demoHotel+", ifconfig.me: "+demoHotel
 	}
 	skipScope := "valid on client only; running as router"
-	r := []checks.Result{
+	var r []checks.Result
+	if st.bare {
+		r = demoBareResults(st, skipScope)
+	} else {
+		r = demoHomeResults(st, skipScope, egress, egressDetail)
+	}
+	set := func(id string, s checks.Status, value, detail string) {
+		for i := range r {
+			if r[i].ID == id {
+				r[i].Status, r[i].Value, r[i].Detail = s, value, detail
+			}
+		}
+	}
+	if st.tunnelDown && !st.bare {
+		set("egress-ipv4", checks.Fail, demoHotel, egressDetail)
+		set("egress-udp", checks.Fail, demoHotel, "UDP is NOT exiting through home")
+		set("fail-closed", checks.Warn, "tunnel down (kill switch off)", "Tailscale is restarting; LAN traffic uses the local network until it is back")
+		set("lan-leak", checks.Fail, fmt.Sprintf("4 of %d flows via WAN", st.flows), "4 LAN flows left through the WAN (apcli0) while the tunnel was down")
+		set("leak-watch", checks.Fail, "6 flows via WAN between runs", "LAN traffic left outside the tunnel since the last run (88 samples)")
+	}
+	if st.direct && !st.bare {
+		direct := "direct egress: traffic is not tunneled; the local network and its ISP see destinations"
+		set("egress-ipv4", checks.Warn, demoHotel, direct)
+		set("egress-udp", checks.Warn, demoHotel, direct)
+		set("fail-closed", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
+		set("lan-leak", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
+		set("leak-watch", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
+	}
+	if st.dnsHiccup {
+		set("dns-sinkhole", checks.Warn, "inconclusive", "router "+demoBerylLANIP+": control domain example.com did not resolve in time")
+		set("dns-reliability", checks.Warn, "burst 40/40, upstream 11/12, p90 112ms",
+			"1 of 12 uncached queries got SERVFAIL x1: the upstream failed and the app gets an immediate error (a second upstream or fallback in AdGuard avoids this)")
+	}
+	if st.hassDown && !st.bare {
+		set("svc-hass", checks.Fail, "timed out", "http://"+demoHass+":8123/manifest.json: no answer within 5s; sent from "+demoBerylLANIP+", as devices on the router's LAN are")
+	}
+	// Health checks, as their Info declares (the demo builds results by hand).
+	for i := range r {
+		switch r[i].ID {
+		case "clock", "dns-sinkhole", "private-relay", "dns-reliability", "dns-adguard", "plex-direct", "nas-ping", "plex-identity", "firmware", "svc-hass":
+			r[i].Impact = checks.Health
+		}
+	}
+	if st.portal {
+		set("captive-portal", checks.Warn, "portal: log in", "a login page answered instead of apple and google")
+		for i := range r {
+			if r[i].Scope != checks.ScopeClient && r[i].ID != "captive-portal" && r[i].Category != "router" {
+				r[i].Status, r[i].Value, r[i].Detail = checks.Skip, "", "paused: the network wants a login first"
+			}
+		}
+	}
+	if st.speed != nil {
+		r = append(r, demoSpeed(st.speed))
+	}
+	return r
+}
+
+// demoNoTunnel is the skip reason of tunnel checks on a router without one.
+const demoNoTunnel = "no tunnel configured"
+
+// demoBareResults is a router fresh out of the box: no config, no
+// Tailscale. The tunnel checks skip; the router's own settings are still
+// checked, and two of them need a look. The public IP is still reported.
+func demoBareResults(st demoState, skipScope string) []checks.Result {
+	noHome := "no home server configured"
+	return []checks.Result{
+		res("captive-portal", "connection", checks.ScopeRouter, checks.Pass, "no portal", "untouched answers from apple and google", 27),
+		res("clock", "connection", checks.ScopeBoth, checks.Pass, "in sync", "median offset 0.3s across 3 operators", 233),
+		res("on-router", "network", checks.ScopeClient, checks.Skip, "", skipScope, 0),
+		res("client-tunnel", "tunnel", checks.ScopeClient, checks.Skip, "", skipScope, 0),
+		res("egress-ipv4", "egress", checks.ScopeBoth, checks.Pass, demoHotel, "public IP "+demoHotel+"; observers: www.cloudflare.com: "+
+			demoHotel+", api.ipify.org: "+demoHotel+", ifconfig.me: "+demoHotel+"; no tunnel configured, so this is the address of the network you are on", 229),
+		res("egress-udp", "egress", checks.ScopeBoth, checks.Pass, demoHotel, "UDP exits at the same address; STUN: 3 servers agree", 85),
+		res("egress-ipv6", "egress", checks.ScopeBoth, checks.Pass, "no IPv6 route", "the routing table has no IPv6 route to the internet, so nothing can leak over IPv6", 0),
+		res("fail-closed", "egress", checks.ScopeRouter, checks.Skip, "", demoNoTunnel, 0),
+		res("lan-leak", "egress", checks.ScopeRouter, checks.Skip, "", demoNoTunnel, 0),
+		res("leak-watch", "egress", checks.ScopeRouter, checks.Skip, "", demoNoTunnel, 0),
+		res("dns-path", "dns", checks.ScopeClient, checks.Skip, "", skipScope, 0),
+		res("dns-resolver", "dns", checks.ScopeBoth, checks.Pass, "74.63.16.21 (resolver.pch.net)", "upstream resolver matches 74.63.16.0/20", 61),
+		res("dns-sinkhole", "dns", checks.ScopeBoth, checks.Warn, "not blocked", "router "+demoBerylLANIP+": control ok; ad domains resolve normally (AdGuard Home is off in the router's admin page)", 48),
+		res("private-relay", "dns", checks.ScopeBoth, checks.Pass, "blocked", "network opts out of iCloud Private Relay, so Apple devices use its DNS", 56),
+		res("dns-reliability", "dns", checks.ScopeBoth, checks.Pass, "burst 40/40, upstream 12/12, p90 88ms",
+			"all 40 queries sent at once answered; 12 uncached names answered by the upstream, p50 37ms p90 88ms", 4380),
+		res("dns-adguard", "dns", checks.ScopeRouter, checks.Skip, "", "AdGuard Home is not running", 2),
+		res("plex-direct", "dns", checks.ScopeBoth, checks.Skip, "", noHome, 0),
+		res("nas-ping", "tailnet", checks.ScopeBoth, checks.Skip, "", noHome, 0),
+		res("plex-identity", "tailnet", checks.ScopeBoth, checks.Skip, "", noHome, 0),
+		res("acl-blocked", "tailnet", checks.ScopeBoth, checks.Skip, "", demoNoTunnel, 0),
+		res("tailnet-routes", "tailnet", checks.ScopeRouter, checks.Skip, "", demoNoTunnel, 0),
+		res("tailscale-key", "tailnet", checks.ScopeRouter, checks.Skip, "", demoNoTunnel, 0),
+		res("wan-exposure", "router", checks.ScopeRouter, checks.Pass, "nothing open", "WAN input policy DROP and no rule opens a service", 9),
+		res("wan-identity", "router", checks.ScopeRouter, checks.Warn, "factory MAC",
+			"the WAN uses the router's factory MAC, so networks can recognize this router on every visit; turn on MAC randomization in the GL admin page (Network, MAC Clone, Random)", 1),
+		res("remote-access", "router", checks.ScopeRouter, checks.Skip, "", "GL cloud settings not found on this firmware", 79),
+		res("wifi-security", "router", checks.ScopeRouter, checks.Warn, "WPS on (wifi5g)",
+			"wifi2g, wifi5g use WPA2 with a strong key; WPS is on for wifi5g, which lets a nearby device join with a button press or PIN; turn WPS off in the GL admin page", 1),
+		res("firmware", "router", checks.ScopeRouter, checks.Pass, "GL-MT3000, fw 4.8.1", "the switch, Tailscale and routing behavior were verified on this model and firmware", 0),
+	}
+}
+
+// demoHomeResults is the configured router: a tunnel home, a NAS with Plex,
+// Home Assistant and its SSH port that must stay blocked.
+func demoHomeResults(st demoState, skipScope, egress, egressDetail string) []checks.Result {
+	return []checks.Result{
 		res("captive-portal", "connection", checks.ScopeRouter, checks.Pass, "no portal", "untouched answers from apple and google", 27),
 		res("clock", "connection", checks.ScopeBoth, checks.Pass, "in sync", "median offset 0.4s across 3 operators", 233),
-		res("on-beryl", "network", checks.ScopeClient, checks.Skip, "", skipScope, 0),
+		res("on-router", "network", checks.ScopeClient, checks.Skip, "", skipScope, 0),
 		res("client-tunnel", "tunnel", checks.ScopeClient, checks.Skip, "", skipScope, 0),
 		res("egress-ipv4", "egress", checks.ScopeBoth, checks.Pass, egress, egressDetail, 229),
 		res("egress-udp", "egress", checks.ScopeBoth, checks.Pass, egress, "UDP exits through home too; STUN: 3 servers agree", 85),
@@ -230,72 +378,28 @@ func demoResults(st demoState) []checks.Result {
 		res("svc-hass", "tailnet", checks.ScopeBoth, checks.Pass, "200", "http://"+demoHass+":8123/manifest.json answered as expected; sent from "+demoBerylLANIP+", as devices on the router's LAN are", 177),
 		res("svc-hass-ssh", "tailnet", checks.ScopeBoth, checks.Pass, "blocked", demoHass+":22 was dropped while "+demoHass+":8123 connected", 3175),
 	}
-	set := func(id string, s checks.Status, value, detail string) {
-		for i := range r {
-			if r[i].ID == id {
-				r[i].Status, r[i].Value, r[i].Detail = s, value, detail
-			}
-		}
+}
+
+// demoSpeed is a speed test result for down, up, idle and loaded latency.
+func demoSpeed(sp []float64) checks.Result {
+	d, u, idle, loaded := sp[0], sp[1], sp[2], sp[3]
+	o := checks.Outcome{}
+	switch {
+	case d >= 50:
+		o.Status, o.Detail = checks.Pass, "4K ok"
+	case d >= 12:
+		o.Status, o.Detail = checks.Warn, "1080p ok, 4K marginal"
+	default:
+		o.Status, o.Detail = checks.Warn, "below 1080p: expect buffering"
 	}
-	if st.tunnelDown {
-		set("egress-ipv4", checks.Fail, demoHotel, egressDetail)
-		set("egress-udp", checks.Fail, demoHotel, "UDP is NOT exiting through home")
-		set("fail-closed", checks.Warn, "tunnel down (kill switch off)", "Tailscale is restarting; LAN traffic uses the local network until it is back")
-		set("lan-leak", checks.Fail, fmt.Sprintf("4 of %d flows via WAN", st.flows), "4 LAN flows left through the WAN (apcli0) while the tunnel was down")
-		set("leak-watch", checks.Fail, "6 flows via WAN between runs", "LAN traffic left outside the tunnel since the last run (88 samples)")
+	if loaded-idle > 100 {
+		o.Status = checks.Warn
+		o.Detail += fmt.Sprintf("; latency rises %.0fms under load (bufferbloat)", loaded-idle)
 	}
-	if st.direct {
-		direct := "direct egress: traffic is not tunneled; the local network and its ISP see destinations"
-		set("egress-ipv4", checks.Warn, demoHotel, direct)
-		set("egress-udp", checks.Warn, demoHotel, direct)
-		set("fail-closed", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
-		set("lan-leak", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
-		set("leak-watch", checks.Skip, "", "direct profile: LAN traffic is meant to leave via the WAN")
-	}
-	if st.dnsHiccup {
-		set("dns-sinkhole", checks.Warn, "inconclusive", "router "+demoBerylLANIP+": control domain example.com did not resolve in time")
-		set("dns-reliability", checks.Warn, "burst 40/40, upstream 11/12, p90 112ms",
-			"1 of 12 uncached queries got SERVFAIL x1: the upstream failed and the app gets an immediate error (a second upstream or fallback in AdGuard avoids this)")
-	}
-	if st.hassDown {
-		set("svc-hass", checks.Fail, "timed out", "http://"+demoHass+":8123/manifest.json: no answer within 5s; sent from "+demoBerylLANIP+", as devices on the router's LAN are")
-	}
-	// Health checks, as their Info declares (the demo builds results by hand).
-	for i := range r {
-		switch r[i].ID {
-		case "clock", "dns-sinkhole", "private-relay", "dns-reliability", "dns-adguard", "plex-direct", "nas-ping", "plex-identity", "firmware", "svc-hass":
-			r[i].Impact = checks.Health
-		}
-	}
-	if st.portal {
-		set("captive-portal", checks.Warn, "portal: log in", "a login page answered instead of apple and google")
-		for i := range r {
-			if r[i].Scope != checks.ScopeClient && r[i].ID != "captive-portal" && r[i].Category != "router" {
-				r[i].Status, r[i].Value, r[i].Detail = checks.Skip, "", "paused: the network wants a login first"
-			}
-		}
-	}
-	if st.speed != nil {
-		d, u, idle, loaded := st.speed[0], st.speed[1], st.speed[2], st.speed[3]
-		o := checks.Outcome{}
-		switch {
-		case d >= 50:
-			o.Status, o.Detail = checks.Pass, "4K ok"
-		case d >= 12:
-			o.Status, o.Detail = checks.Warn, "1080p ok, 4K marginal"
-		default:
-			o.Status, o.Detail = checks.Warn, "below 1080p: expect buffering"
-		}
-		if loaded-idle > 100 {
-			o.Status = checks.Warn
-			o.Detail += fmt.Sprintf("; latency rises %.0fms under load (bufferbloat)", loaded-idle)
-		}
-		r = append(r, checks.Result{ID: "speed", Category: "performance", Scope: checks.ScopeBoth, Status: o.Status,
-			Value:    fmt.Sprintf("%.0f down / %.0f up Mbps, %.0fms idle, +%.0fms loaded", d, u, idle, loaded-idle),
-			Expected: ">= 50 Mbps down for 4K, >= 12 for 1080p", Detail: o.Detail, DurationMS: 11000,
-			Metrics: map[string]float64{"down_mbps": d, "up_mbps": u, "idle_ms": idle, "loaded_ms": loaded}})
-	}
-	return r
+	return checks.Result{ID: "speed", Category: "performance", Scope: checks.ScopeBoth, Status: o.Status,
+		Value:    fmt.Sprintf("%.0f down / %.0f up Mbps, %.0fms idle, +%.0fms loaded", d, u, idle, loaded-idle),
+		Expected: ">= 50 Mbps down for 4K, >= 12 for 1080p", Detail: o.Detail, DurationMS: 11000,
+		Metrics: map[string]float64{"down_mbps": d, "up_mbps": u, "idle_ms": idle, "loaded_ms": loaded}}
 }
 
 func res(id, cat string, scope checks.Scope, s checks.Status, value, detail string, ms int64) checks.Result {
@@ -310,7 +414,10 @@ func demoReport(at time.Time, st demoState) checks.Report {
 	r := checks.Report{Tool: "transmog", Version: "demo", StartedAt: at, Scope: checks.ScopeRouter,
 		ExpectedEgress: "home", ExpectedSource: demoSource, Uplink: &up, Results: demoResults(st),
 		UptimeS: int64(at.Sub(demoBoot).Seconds())}
-	if st.direct {
+	switch {
+	case st.bare:
+		r.ExpectedEgress, r.ExpectedSource = "none", demoBareSource
+	case st.direct:
 		r.ExpectedEgress, r.ExpectedSource = "direct", demoDirectSource
 	}
 	r.Summary = checks.Summary(r.Results)
@@ -323,11 +430,12 @@ func demoReport(at time.Time, st demoState) checks.Report {
 }
 
 // demoHistory is a few older speed tests (they outlive run pruning), then
-// the last day of runs every 15 minutes.
-func demoHistory(now time.Time) []checks.Report {
+// the last day of runs every 15 minutes, as the scenario has them.
+func demoHistory(now time.Time, scenario string) []checks.Report {
 	rng := rand.New(rand.NewPCG(7, 11)) // the same history every time
+	bare := scenario == scenarioUnconfigured
 	var out []checks.Report
-	home := demoState{uplink: demoHomeCable, flows: 22, pingMS: 3}
+	home := demoState{uplink: demoHomeCable, flows: 22, pingMS: 3, bare: bare}
 	for i, sp := range [][]float64{{342, 96, 9, 21}, {355, 97, 9, 19}, {318, 94, 10, 24}} {
 		st := home
 		st.speed = sp
@@ -340,7 +448,7 @@ func demoHistory(now time.Time) []checks.Report {
 		if !at.Before(now.Add(-2 * time.Minute)) {
 			break
 		}
-		st := demoState{uplink: demoHotelWiFi, flows: 20 + rng.IntN(30), pingMS: 28 + rng.IntN(14)}
+		st := demoState{uplink: demoHotelWiFi, flows: 20 + rng.IntN(30), pingMS: 28 + rng.IntN(14), bare: bare}
 		switch {
 		case i >= 58 && i < 63: // router off, in transit
 			continue
@@ -352,6 +460,7 @@ func demoHistory(now time.Time) []checks.Report {
 		st.portal = i == 63
 		st.dnsHiccup = i == 49 || i == 80
 		st.hassDown = i >= 92 // Home Assistant went down in the last hour
+		st.direct = scenario == scenarioDirect && i >= demoDirectFrom
 		switch i {
 		case 4:
 			st.speed = []float64{18, 6, 41, 262}
@@ -377,7 +486,7 @@ func demoStart(now time.Time) time.Time {
 }
 
 // writeDemoJournal backdates the changes the history implies.
-func writeDemoJournal(path string, now time.Time) error {
+func writeDemoJournal(path string, now time.Time, scenario string) error {
 	start := demoStart(now)
 	at := func(run int, sec int) time.Time {
 		return start.Add(time.Duration(run)*15*time.Minute + time.Duration(sec)*time.Second)
@@ -392,6 +501,19 @@ func writeDemoJournal(path string, now time.Time) error {
 		{At: at(63, -20), Kind: "uplink", Text: "uplink Wi-Fi CoffeeShop via 10.20.0.1 (was none)"},
 		{At: at(63, 5), Kind: "verdict", Text: "Not protected yet: captive portal. (captive-portal)"},
 		{At: at(63, 95), Kind: "verdict", Text: "Protected."},
+	}
+	switch scenario {
+	case scenarioDirect:
+		entries = append(entries,
+			serve.Entry{At: at(demoDirectFrom, -60), Kind: "switch", Text: "exit node cleared: direct (switch toward the dot)"},
+			serve.Entry{At: at(demoDirectFrom, 5), Kind: "verdict", Text: "Not protected: direct mode."})
+	case scenarioUnconfigured:
+		// No tunnel: nothing to drop or switch, so only the router and its uplink.
+		entries = []serve.Entry{
+			{At: at(0, -40), Kind: "service", Text: "router started: no tunnel, uplink Wi-Fi Hotel Guest via 10.20.0.1"},
+			{At: at(63, -50), Kind: "service", Text: "router started: no tunnel, uplink none"},
+			{At: at(63, -20), Kind: "uplink", Text: "uplink Wi-Fi CoffeeShop via 10.20.0.1 (was none)"},
+		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].At.Before(entries[j].At) })
 	f, err := os.Create(path)
@@ -411,9 +533,9 @@ func writeDemoJournal(path string, now time.Time) error {
 // demoLiveRun plays a run in about three seconds, each check finishing in
 // proportion to how long it takes on a real router, and a speed test in
 // about eight.
-func demoLiveRun(ctx context.Context, speed, direct bool, h serve.Hooks) checks.Report {
+func demoLiveRun(ctx context.Context, speed, direct, bare bool, h serve.Hooks) checks.Report {
 	now := time.Now().UTC()
-	st := demoState{uplink: demoCafeWiFi, flows: 24 + rand.IntN(20), pingMS: 22 + rand.IntN(10), direct: direct, hassDown: true}
+	st := demoState{uplink: demoCafeWiFi, flows: 24 + rand.IntN(20), pingMS: 22 + rand.IntN(10), direct: direct, hassDown: true, bare: bare}
 	if speed {
 		st.speed = []float64{44 + rand.Float64()*4, 36 + rand.Float64()*2, 26, 62 + rand.Float64()*12}
 	}

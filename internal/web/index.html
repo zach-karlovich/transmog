@@ -16,6 +16,7 @@
 <script src="{{JS}}" defer></script>
 </head>
 <body>
+<a class="skip-link" href="#checks">Skip to the checks</a>
 <main>
   <header class="masthead">
     <nav class="name">transmog
@@ -26,9 +27,12 @@
   </header>
 
   <div id="status-view">
+  <div id="config-errors" class="banner" role="status" hidden></div>
   <section class="verdict" aria-live="polite">
     <h1 id="verdict-title">&nbsp;</h1>
     <p id="verdict-sentence" class="sentence"></p>
+    <p id="posture" class="posture" hidden></p>
+    <div id="notes" class="notes" hidden></div>
     <dl id="vitals" class="vitals"></dl>
   </section>
 
@@ -43,7 +47,7 @@
 
   <p id="viewing" class="viewing" hidden></p>
 
-  <section id="checks" class="checks" aria-label="Checks"></section>
+  <section id="checks" class="checks" aria-label="Checks" tabindex="-1"></section>
 
   <section id="health" class="perf health" hidden>
     <h2 id="health-head"><span id="health-mark" class="mark"></span>Health <span id="health-meta" class="perf-meta"></span></h2>
@@ -63,25 +67,33 @@
   <details class="help" id="help">
     <summary>Help</summary>
     <div class="guide">
-      <p><b>The switch.</b> Away from the dot: protected, traffic exits at home through your exit node.
-        Toward the dot: direct, for getting through a Wi-Fi login page. Flip back when done.</p>
-      <p><b>Captive portal.</b> If the headline says so, flip toward the dot, open any
+      <p><b>The headline.</b> It says whether your traffic is protected, as proven by the last run.
+        The line under it covers the router's own security settings, which matter with or without a
+        tunnel. Click any name to jump to its check.</p>
+      <p><b>The side switch</b> (GL.iNet routers with a Tailscale exit node). Away from the dot:
+        traffic goes home through your exit node. Toward the dot: direct, for getting through a Wi-Fi
+        login page. Flip back when done.</p>
+      <p><b>No tunnel?</b> That is fine. transmog still checks the router's Wi-Fi, firewall, DNS and
+        remote access, and shows your public IP. Setting up a Tailscale exit node at home is optional;
+        once it is in Settings, the tunnel checks run too.</p>
+      <p><b>Wi-Fi login page.</b> If the headline says so, flip toward the dot, open any
         <code>http://</code> page on a device to get the login screen, log in, then flip back.
         Checks resume on their own.</p>
-      <p><b>No internet at all.</b> Flip toward the dot. If pages load, the tunnel (Tailscale or
-        homepi) is the problem; if not, the uplink is. Recent changes shows when the tunnel dropped.</p>
-      <p><b>A check fails.</b> Its row is marked in color with a bar on the left. Click its name in
-        the headline to jump there, or its section, then its name, for what it saw and what a pass
-        needs. The history strip shows whether it is new or recurring.</p>
-      <p><b>Speed.</b> Marked in its own block when the link is too slow for 4K or video would
-        stutter. It never changes the headline, which is about protection only.</p>
-      <p><b>From a laptop.</b> <code>ssh root@192.168.8.1</code>, then <code>logread -e transmog</code>
-        for the service log, or <code>transmog failtest</code> to prove the tunnel fails safely.</p>
+      <p><b>No internet at all.</b> Flip toward the dot. If pages load, the tunnel (Tailscale or the
+        exit node at home) is the problem; if not, the network you are connected to is. Recent changes
+        shows when the tunnel dropped.</p>
+      <p><b>A check needs a look.</b> Its row is marked in color with a bar on the left. Open it for
+        what it found and what a pass needs. The history strip shows whether it is new or recurring.</p>
+      <p><b>Speed and health.</b> Each gets its own block when something is off (a slow link, a home
+        service down). Neither changes the headline, which is about protection only.</p>
+      <p><b>From a laptop.</b> <code>ssh root@<span class="router-addr">192.168.8.1</span></code>, then
+        <code>logread -e transmog</code> for the service log, or <code>transmog failtest</code> to prove
+        the tunnel fails safely.</p>
       <p><b>More.</b> How each check works, setup and the changelog are on
         <a href="https://github.com/zach-karlovich/transmog" target="_blank" rel="noopener">GitHub</a>.</p>
     </div>
     <h3>Commands</h3>
-    <p class="cmd-note">Over <code>ssh root@192.168.8.1</code>, when the page is not enough.</p>
+    <p class="cmd-note">Over <code>ssh root@<span class="router-addr">192.168.8.1</span></code>, when the page is not enough.</p>
     <dl class="cmds">
       <dt><code>transmog run -v</code></dt><dd>Run every check now and print all details.</dd>
       <dt><code>transmog failtest</code></dt><dd>Stop Tailscale for 20 s and report any traffic that leaks. Browse on a device meanwhile.</dd>

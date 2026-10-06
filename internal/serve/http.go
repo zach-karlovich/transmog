@@ -138,6 +138,11 @@ type boot struct {
 	Model   string  `json:"model,omitempty"`
 	// About is one plain sentence per check (checks.About).
 	About map[string]string `json:"about"`
+	// Names is each check's plain name (checks.Names); rows show it first.
+	Names map[string]string `json:"names"`
+	// RouterAddr is the router's LAN address, configured or detected, for
+	// the help text.
+	RouterAddr string `json:"router_addr,omitempty"`
 	// SpeedHistory is the kept speed tests, oldest first.
 	SpeedHistory []SpeedPoint `json:"speed_history"`
 	SpeedMarks   SpeedMarks   `json:"speed_marks"`
@@ -215,7 +220,7 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	b := boot{
 		Version: h.site.Version, Scope: h.site.Scope, IntervalS: int(h.site.Interval.Seconds()),
 		History: h.store.History(), State: h.runner.State(), Viewer: viewerOf(r),
-		Sections: checks.SectionTitles, About: checks.About, Model: h.site.Model,
+		Sections: checks.SectionTitles, About: checks.About, Names: checks.Names, Model: h.site.Model,
 		SpeedHistory: h.store.SpeedHistory(), SpeedMarks: h.site.Speed,
 		Assets: map[string]string{"settings": h.byName["settings.js"].url},
 		Intent: h.site.Intent.Get(),
@@ -223,6 +228,9 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	if h.site.Config.Current != nil {
 		c := h.site.Config.Current()
 		b.SpeedMarks.Min1080pMbps, b.SpeedMarks.Min4KMbps = c.Speed.Min1080pMbps, c.Speed.Min4KMbps
+		if c.RouterAddr.IsValid() {
+			b.RouterAddr = c.RouterAddr.String()
+		}
 	}
 	if h.site.Journal != nil {
 		b.Journal = h.site.Journal.Recent(journalOnPage)
