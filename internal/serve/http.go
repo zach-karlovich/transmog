@@ -38,6 +38,9 @@ type Site struct {
 	Intent *IntentBox
 	// Suggestions are settings the latest run found out of date; nil: none.
 	Suggestions *Suggestions
+	// ConfigErrors are the current config's load problems, shown before
+	// the first run finishes; nil: none known.
+	ConfigErrors func() []string
 }
 
 // SpeedMarks are the lines the speed bars are drawn against.
@@ -150,6 +153,12 @@ type boot struct {
 	Intent *Intent `json:"intent,omitempty"`
 	// Assets are scripts loaded on demand, by name.
 	Assets map[string]string `json:"assets"`
+	// ConfigErrors are why the config file did not load (the service runs
+	// on defaults), known before any run finishes.
+	ConfigErrors []string `json:"config_errors,omitempty"`
+	// Configured: the running config differs from the defaults, so the
+	// page skips its "nothing configured yet" hint.
+	Configured bool `json:"configured"`
 }
 
 // Viewer is the browser's address as this server sees it, so the page can
@@ -231,6 +240,10 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 		if c.RouterAddr.IsValid() {
 			b.RouterAddr = c.RouterAddr.String()
 		}
+		b.Configured = differsFromDefaults(c)
+	}
+	if h.site.ConfigErrors != nil {
+		b.ConfigErrors = h.site.ConfigErrors()
 	}
 	if h.site.Journal != nil {
 		b.Journal = h.site.Journal.Recent(journalOnPage)
@@ -248,6 +261,9 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 		}
 		for i := range b.SpeedHistory {
 			b.SpeedHistory[i].Uplink = maskUplink(b.SpeedHistory[i].Uplink)
+		}
+		for i := range b.ConfigErrors {
+			b.ConfigErrors[i] = checks.MaskPublicIPs(b.ConfigErrors[i])
 		}
 	}
 	// json.Marshal escapes <, > and &, so the data cannot close the script
@@ -328,6 +344,18 @@ func (h *Handler) serveRun(w http.ResponseWriter, r *http.Request) {
 // masking reports whether page.mask_ips is on now. Runs are masked when
 // they are made; masking again on the way out also covers runs kept from
 // before it was turned on (masking is idempotent).
+// differsFromDefaults reports whether c sets anything: its user-written
+// fields (the JSON form) differ from a fresh default config. A config file
+// that does not exist or does not load leaves the defaults in place.
+func differsFromDefaults(c *config.Config) bool {
+	cur, err := json.Marshal(c)
+	if err != nil {
+		return true
+	}
+	def, err := json.Marshal(config.Default())
+	return err != nil || !bytes.Equal(cur, def)
+}
+
 func (h *Handler) masking() bool {
 	return h.site.Config.Current != nil && h.site.Config.Current().Page.MaskIPs
 }

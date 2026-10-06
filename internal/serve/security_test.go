@@ -626,3 +626,73 @@ func TestPeerAddrTrustsRealIPOnlyFromSelf(t *testing.T) {
 		t.Fatalf("garbage X-Real-IP: %s", got)
 	}
 }
+
+// bootOf fetches the page and decodes its inlined boot data.
+func bootOf(t *testing.T, srv *httptest.Server) map[string]any {
+	t.Helper()
+	res, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	page := string(b)
+	const open = `type="application/json">`
+	i := strings.Index(page, open)
+	j := strings.LastIndex(page, "</script>")
+	if i < 0 || j < i {
+		t.Fatalf("no boot data in %s", page)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(page[i+len(open):j]), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// The page reads config_errors and configured from the boot data, before
+// the first run: the errors banner and the "nothing configured" hint.
+func TestBootCarriesConfigState(t *testing.T) {
+	g := newGatedRun()
+	close(g.release)
+	r, store, hub := newTestRunner(t, g)
+	cfg := config.Default()
+	errs := []string{"acl.blocked \"203.0.113.7:22\": only tailnet addresses, tailnet_routes or router_lan_ip may be probed"}
+	newSrv := func() *httptest.Server {
+		h, err := NewHandler(testWeb, r, store, hub, Site{
+			Version: "test", Scope: checks.ScopeRouter,
+			Config:       ConfigSource{Current: func() *config.Config { return cfg }},
+			ConfigErrors: func() []string { return append([]string(nil), errs...) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		return srv
+	}
+
+	b := bootOf(t, newSrv())
+	if b["configured"] != false {
+		t.Errorf("defaults: configured = %v", b["configured"])
+	}
+	if got, _ := b["config_errors"].([]any); len(got) != 1 || got[0] != errs[0] {
+		t.Errorf("config_errors = %v", b["config_errors"])
+	}
+
+	// Masking applies to the errors too; any setting counts as configured.
+	cfg = config.Default()
+	cfg.Page.MaskIPs = true
+	b = bootOf(t, newSrv())
+	if b["configured"] != true {
+		t.Errorf("mask_ips set: configured = %v", b["configured"])
+	}
+	if got, _ := b["config_errors"].([]any); len(got) != 1 || strings.Contains(got[0].(string), "203.0.113") {
+		t.Errorf("config_errors not masked: %v", b["config_errors"])
+	}
+
+	errs = nil
+	if b = bootOf(t, newSrv()); b["config_errors"] != nil {
+		t.Errorf("no errors: %v", b["config_errors"])
+	}
+}

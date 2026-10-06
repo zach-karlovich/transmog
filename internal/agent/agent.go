@@ -78,7 +78,8 @@ func (a *Agent) SetConfigErrors(errs []string) {
 	a.mu.Unlock()
 }
 
-func (a *Agent) configErrors() []string {
+// ConfigErrors returns the errors set by SetConfigErrors.
+func (a *Agent) ConfigErrors() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]string(nil), a.configErrs...)
@@ -165,7 +166,7 @@ func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.Expecte
 	report := checks.Report{
 		Tool: "transmog", Version: a.version, StartedAt: time.Now().UTC(), Scope: a.scope,
 		ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
-		ConfigErrors: a.configErrors(),
+		ConfigErrors: a.ConfigErrors(),
 	}
 	if expect.Profile == config.ProfileUnset {
 		report.ExpectedEgress = "unset"

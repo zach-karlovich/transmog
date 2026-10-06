@@ -190,9 +190,10 @@ func serveMain(args []string, stderr io.Writer) int {
 			},
 			Test: ag.TestServices,
 		},
-		Auth:        adminAuth(scope, journal),
-		Intent:      intent,
-		Suggestions: suggestions,
+		Auth:         adminAuth(scope, journal),
+		Intent:       intent,
+		Suggestions:  suggestions,
+		ConfigErrors: ag.ConfigErrors,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
