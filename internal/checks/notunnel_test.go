@@ -88,12 +88,22 @@ func TestGuessedRouterIsNotProbed(t *testing.T) {
 	}
 }
 
+// With only a guessed router, another DNS server is reported, not judged.
+func TestDNSPathGuessedRouter(t *testing.T) {
+	c := DNSPath{Router: routerIP, Guessed: true, ReadResolvConf: resolvConf("nameserver 192.168.1.2\n")}
+	if o := c.Run(context.Background()); o.Status != Skip || o.Value != "192.168.1.2" {
+		t.Fatalf("got %+v", o)
+	}
+}
+
 func TestWANIdentityAdvice(t *testing.T) {
 	n := leakNetwork()
 	run := func(gl bool) Outcome {
 		return WANIdentity{Net: n, GL: gl,
-			InterfaceMAC: func(string) (net.HardwareAddr, error) { return net.HardwareAddr{0xa8, 0xbb, 0xcc, 0xdd, 0xee, 0xff}, nil },
-			ReadNetwork:  func() ([]platform.UCISection, error) { return nil, fs.ErrNotExist },
+			InterfaceMAC: func(string) (net.HardwareAddr, error) {
+				return net.HardwareAddr{0xa8, 0xbb, 0xcc, 0xdd, 0xee, 0xff}, nil
+			},
+			ReadNetwork: func() ([]platform.UCISection, error) { return nil, fs.ErrNotExist },
 		}.Run(context.Background())
 	}
 	if o := run(true); !strings.Contains(o.Detail, "GL admin panel") {

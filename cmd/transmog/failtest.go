@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zach-karlovich/transmog/internal/agent"
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
@@ -74,7 +75,7 @@ func failtestMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return exitUsage
 	}
 
-	net := snapshotNetwork(cfg, checks.ScopeRouter)
+	net := agent.New(checks.ScopeRouter, version).Network(cfg)
 	lans := checks.LANInterfaces(net)
 	wan := checks.WANAddrs(net)
 	if len(lans) == 0 || len(wan) == 0 {

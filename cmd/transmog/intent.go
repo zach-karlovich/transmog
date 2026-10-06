@@ -36,7 +36,10 @@ func intentOf(r intentReading, movedAt, now time.Time) (serve.Intent, bool) {
 		return serve.Intent{}, false
 	}
 	in := serve.Intent{Profile: string(config.ProfileHome), Switch: r.sw}
-	if !r.exit.Enabled || !r.exit.ExitNode.IsValid() {
+	switch {
+	case !r.exit.Enabled:
+		in.Profile = string(config.ProfileNone) // Tailscale off in GL: no tunnel at all
+	case !r.exit.ExitNode.IsValid():
 		in.Profile = string(config.ProfileDirect)
 	}
 	if in.Switch != "" && in.Switch != in.Profile && !movedAt.IsZero() && now.Sub(movedAt) < switchGrace {
@@ -59,9 +62,10 @@ func readIntent() intentReading {
 	return r
 }
 
-// watchIntent keeps box current until ctx is done. toHome, if set, runs
-// when the profile changes from direct to home.
-func watchIntent(ctx context.Context, box *serve.IntentBox, toHome func()) {
+// watchIntent keeps box current until ctx is done. pathChange is told
+// when the profile changes; toHome, if set, runs when it changes from
+// direct to home.
+func watchIntent(ctx context.Context, box *serve.IntentBox, pathChange func(what string), toHome func()) {
 	var lastSwitch, lastProfile string
 	var movedAt time.Time
 	sample := func() {
@@ -74,7 +78,7 @@ func watchIntent(ctx context.Context, box *serve.IntentBox, toHome func()) {
 		}
 		if in, ok := intentOf(r, movedAt, time.Now()); ok {
 			if lastProfile != "" && lastProfile != in.Profile {
-				notePathChange("the switch to " + in.Profile)
+				pathChange("the switch to " + in.Profile)
 			}
 			if lastProfile == string(config.ProfileDirect) && in.Profile == string(config.ProfileHome) && toHome != nil {
 				toHome()
