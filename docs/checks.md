@@ -99,7 +99,7 @@ These read the router's own configuration. Nothing is sent to the upstream netwo
 | Name | ID | Runs on | Impact | A pass needs | Skips when |
 |---|---|---|---|---|---|
 | Firewall to the WAN | `wan-exposure` | Router | Protection | The firewall config lets no listening service, and no port forward, be reached from the upstream network (it reads the config, not the live rules) | Never |
-| Router identity | `wan-identity` | Router | Protection (warns, never fails) | The uplink's MAC is randomized and the DHCP hostname does not name the router model | Never |
+| Router identity | `wan-identity` | Router | Protection (warns, never fails) | The uplink's MAC is randomized and the DHCP hostname does not name the router model. An uplink whose network section cannot be found (a cellular modem, say) warns "hostname unknown" | Never |
 | Remote access | `remote-access` | Router | Protection | GL's cloud management (GoodCloud) is off and no remote terminal (rtty) runs | Not GL.iNet firmware |
 | Wi-Fi security | `wifi-security` | Router | Protection | Every enabled access point uses WPA2 or WPA3 with a strong key, WPS is off, and a guest network keeps its clients apart. Keys are measured, never shown | The router has no Wi-Fi |
 | Firmware | `firmware` | Router | Health | The model and firmware are ones transmog was verified on (today: GL-MT3000 on firmware 4.8) | Not GL.iNet firmware |

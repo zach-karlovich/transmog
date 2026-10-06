@@ -138,8 +138,10 @@ model names (which it uses to warn when the hostname gives the router away) knew
 models.
 
 **What changed.** The section is found by matching its `device` or `ifname` option against the
-live uplink interface, falling back to a better guess (`wan`, `tethering`, `wwan`) only when no
-section matches. The model list covers the current GL.iNet range and plain "openwrt".
+live uplink interface, then by the name netifd gives a point-to-point uplink (`pppoe-wan` is the
+`wan` section), then by a guess (`wan`, `tethering`, `wwan`) only for wired, USB and Wi-Fi names.
+DHCPv6 sections (`wan6`) never count. A modem, or any uplink no section is bound to, reads
+"hostname unknown" with the reason, instead of a claim about a section it did not read. The model list covers the current GL.iNet range and plain "openwrt".
 Files: `internal/checks/wanidentity.go`, `internal/checks/wanexposure_test.go`.
 
 ## Names that said less than the check does

@@ -182,8 +182,11 @@ func TestUplinkSection(t *testing.T) {
 	if _, ok := uplinkSection(sections[:1], "apclix0"); ok {
 		t.Error("no wwan section, yet found")
 	}
-	if guessSection("wwan0") != "wwan" || guessSection("usb0") != "tethering" {
-		t.Error("guesses")
+	for in, want := range map[string]string{"wwan0": "", "usb0": "tethering", "eth1": "wan", "br-wan": "wan", "wan": "wan",
+		"apclix0": "wwan", "wlan-sta0": "wwan", "pppoe-wan": "", "lan": ""} {
+		if got := guessSection(in); got != want {
+			t.Errorf("guess %s: %q, want %q", in, got, want)
+		}
 	}
 	// A phone over USB: the tethering section's "*" means no name is sent.
 	tethered := leakNetwork()
@@ -204,5 +207,62 @@ func TestUplinkSection(t *testing.T) {
 	}
 	if namesModel("tablet") || namesModel("kitchen") {
 		t.Error("ordinary names flagged")
+	}
+}
+
+// Sections by the L3 device netifd names a point-to-point uplink, never a
+// DHCPv6 section, and no claim at all for an uplink no section is bound to
+// (a modem bound by its USB path).
+func TestUplinkSectionByProto(t *testing.T) {
+	sections := uci(t, "config interface 'wan6'\n\toption device 'eth0'\n\toption proto 'dhcpv6'\n"+
+		"config interface 'wan'\n\toption device 'eth0'\n\toption proto 'pppoe'\n"+
+		"config interface 'cell'\n\toption proto '3g'\n\toption device '/dev/ttyUSB2'\n"+
+		"config interface 'modem_1_1_2'\n\toption proto 'qmi'\n\toption device '/sys/devices/platform/1e1c0000.xhci/usb1/1-1/1-1.2'\n")
+	for _, tt := range []struct {
+		uplink, want string
+		ok           bool
+	}{
+		{"pppoe-wan", "wan", true}, {"eth0", "wan", true}, {"3g-cell", "cell", true},
+		{"pppoe-cell", "", false}, {"wwan0", "", false}, {"pppoe-wan6", "", false},
+	} {
+		s, ok := uplinkSection(sections, tt.uplink)
+		if ok != tt.ok || s.Name != tt.want {
+			t.Errorf("%s: %q %v, want %q %v", tt.uplink, s.Name, ok, tt.want, tt.ok)
+		}
+	}
+	// wan6 alone: its device matches, but a DHCPv6 section is never the
+	// answer, so br-wan's guess finds the IPv4 section.
+	wan := uci(t, "config interface 'wan6'\n\toption device 'br-wan'\n\toption proto 'dhcpv6'\n"+
+		"config interface 'wan'\n\toption device 'eth1'\n\toption proto 'dhcp'\n\toption hostname '*'\n")
+	if s, ok := uplinkSection(wan, "br-wan"); !ok || s.Name != "wan" {
+		t.Errorf("br-wan: %q %v", s.Name, ok)
+	}
+	if _, ok := uplinkSection(wan[:1], "br-wan"); ok {
+		t.Error("only wan6, yet found")
+	}
+
+	run := func(uplink string, secs []platform.UCISection) Outcome {
+		n := leakNetwork()
+		n.Gateway.Interface = uplink
+		return WANIdentity{
+			Net:          n,
+			InterfaceMAC: func(string) (net.HardwareAddr, error) { return net.ParseMAC("ae:12:34:56:78:9a") },
+			ReadNetwork:  func() ([]platform.UCISection, error) { return secs, nil },
+			Hostname:     func() (string, error) { return "GL-MT3000", nil },
+		}.Run(context.Background())
+	}
+	if o := run("pppoe-wan", sections); o.Status != Pass || o.Value != "random MAC, no hostname sent" {
+		t.Errorf("pppoe: %+v", o)
+	}
+	if o := run("wwan0", sections); o.Status != Warn || o.Value != "random MAC, hostname unknown" ||
+		!strings.Contains(o.Detail, "section not found") || strings.Contains(o.Detail, "GL-MT3000") {
+		t.Errorf("modem: %+v", o)
+	}
+	qmi := uci(t, "config interface 'wwan'\n\toption proto 'qmi'\n\toption device 'wwan0'\n")
+	if o := run("wwan0", qmi); o.Status != Warn || !strings.Contains(o.Value, "hostname unknown") || !strings.Contains(o.Detail, "qmi modem") {
+		t.Errorf("qmi: %+v", o)
+	}
+	if o := run("eth0", sections[:1]); o.Status != Warn || !strings.Contains(o.Detail, "section not found") {
+		t.Errorf("wan6 only: %+v", o)
 	}
 }

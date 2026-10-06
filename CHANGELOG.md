@@ -26,8 +26,10 @@ one. Existing configs load unchanged.
   never does (it answers whether or not the tunnel reaches home); a config that has only that
   loads with a note, and the check skips saying why. Each host's known-open port is dialed only
   after the same routing and proof guard as the targets.
-- **`wan-identity` reads the right uplink:** the UCI interface is matched by device, so a tethered
-  phone or USB modem is read from its own section; more GL.iNet model names are recognized.
+- **`wan-identity` reads the right uplink:** the UCI interface is matched by device, or by the
+  name netifd gives a PPPoE or 3G uplink (`pppoe-wan`), so a tethered phone is read from its own
+  section and `wan6` is never mistaken for the uplink. A modem whose section cannot be matched
+  reads "hostname unknown" instead of a guess. More GL.iNet model names are recognized.
 - **Only your own gear is probed:** `acl-blocked` targets exclude devices shared into your
   tailnet, devices of users you shared with, Mullvad exit nodes and any name outside your
   tailnet's MagicDNS domain; a router running as a user's device probes that user's devices and
