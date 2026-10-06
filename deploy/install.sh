@@ -240,7 +240,9 @@ if [ -n "${CONFIG:-}" ]; then
 	seed=$CONFIG
 	seedmode=replace
 	if [ "$configured" = yes ]; then
-		echo "CONFIG=$CONFIG replaces the router's config (the old one is kept as /etc/transmog/config.json.bak)"
+		echo "config: CONFIG=$CONFIG is set, so it REPLACES the router's config (the old one is kept as /etc/transmog/config.json.bak)"
+	else
+		echo "config: CONFIG=$CONFIG is set, so it becomes the router's config"
 	fi
 elif [ "$configured" = no ] && [ "${SEED:-yes}" != no ] && [ -f "$ROOT/config.local.json" ]; then
 	seed=$ROOT/config.local.json

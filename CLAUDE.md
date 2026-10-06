@@ -66,7 +66,8 @@ root. It is gitignored and never committed.
   Never the WAN.
 - Settings saves use challenge-response with the router admin password; the password and its hash
   never cross the network.
-- install.sh never overwrites an existing router config.
+- install.sh never overwrites an existing router config unless CONFIG= is given explicitly, and
+  then it keeps a backup (config.json.bak) and says so. The Makefile never sets CONFIG.
 - No secrets, real IPs, MACs, hostnames or home addresses committed, in code, tests, docs, commit
   messages or screenshots. Site-specific values live in `config.local.json` (gitignored). Use
   documentation values: 203.0.113.x and 198.51.100.x for public addresses, 100.64.0.x for the

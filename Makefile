@@ -53,7 +53,10 @@ build-linux-amd64:
 	@$(MAKE) --no-print-directory build-router ARCHS=amd64
 
 # Install or update on a router: binary, procd service, WAN hotplug, and on
-# GL.iNet the side switch and http://transmog/. Keeps the router's config.
+# GL.iNet the side switch and http://transmog/. Keeps the router's config,
+# unless you pass CONFIG=file yourself (on this command line or in your
+# environment): install.sh then replaces it and keeps a .bak. Nothing in
+# this Makefile sets CONFIG.
 #   make deploy ROUTER=root@192.168.8.1 ARCHS=arm64 INSTALL_FLAGS=--setup
 deploy: build-router
 	sh deploy/install.sh $(INSTALL_FLAGS) $(ROUTER)
