@@ -120,7 +120,7 @@ the tailnet is probed.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `exit_node.host` | tailnet IP | none | The exit node's tailnet address. Must be in 100.64.0.0/10 or Tailscale's IPv6 range. On GL.iNet, the side switch turns this one on; without it, the switch turns on the exit node it last turned off. When the router is set to an exit node this does not name, Settings offers it. |
+| `exit_node.host` | tailnet IP | none | The exit node's tailnet address. Must be in 100.64.0.0/10 or Tailscale's IPv6 range. On GL.iNet, the side switch turns this one on. Without it, "on" keeps an exit node chosen in the GL admin panel since, and otherwise turns on the one it last turned off (saved in `/etc/transmog/switch.last`). When the router is set to an exit node this does not name, Settings offers it. |
 | `exit_node.blocked_ports` | list of int | `[22]` | Ports on the exit node the access rules must drop. |
 | `acl.blocked` | list of `ip:port` | `[]` | Extra targets the router must not reach, such as `100.64.0.40:22` (IPv6 as `[addr]:port`). Tailnet addresses, the router, or addresses inside a `tailnet_routes` subnet that `nas.host` shares. |
 

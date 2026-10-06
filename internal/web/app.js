@@ -1350,7 +1350,9 @@
     const f = $("footer");
     f.replaceChildren(
       el("span", null, "Viewing from " + boot.viewer.addr + " (" + boot.viewer.via + ")"),
-      el("span", null, state.history.length + (state.history.length === 1 ? " run kept" : " runs kept")),
+      // What the page holds, not what the router keeps: the boot data is
+      // capped (500 summaries) and live updates keep a strip's worth.
+      el("span", null, state.history.length > 1 ? "last " + state.history.length + " runs shown" : state.history.length ? "1 run shown" : ""),
       el("span", null, boot.interval_s ? "runs every " + Math.round(boot.interval_s / 60) + " min" : ""),
       repoLink(),
     );
