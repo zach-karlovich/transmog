@@ -20,6 +20,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -110,21 +111,33 @@ func reconcileKillSwitch(enabled bool) (string, error) {
 }
 
 // applyKillSwitch carries out a plan: every addition first, then the
-// removals, so a bridge that must stay closed is never open in between. An
-// addition that fails stops everything, leaving the stale rules in place
-// (closed is the safe side).
+// removals, so a bridge that must stay closed is never open in between.
+// Every addition is tried even when one fails, so one bad bridge does not
+// leave the others open. If any failed, the removals wait for the next try
+// (closed is the safe side; in a plan that adds, they are bridges that went
+// away). A plan that only removes goes on past a failure. A rule that is
+// already there (EEXIST) or already gone (ENOENT) is success: the side
+// switch's `transmog killswitch` may have got there first. The errors are
+// joined.
 func applyKillSwitch(p killSwitchPlan, add, del func(bridge string) error) error {
+	var errs []error
 	for _, b := range p.add {
-		if err := add(b); err != nil {
-			return fmt.Errorf("add kill switch for %s: %w", b, err)
+		if err := add(b); err != nil && !errors.Is(err, os.ErrExist) {
+			errs = append(errs, fmt.Errorf("add kill switch for %s: %w", b, err))
 		}
+	}
+	if len(errs) > 0 {
+		if len(p.remove) > 0 {
+			errs = append(errs, fmt.Errorf("left stale kill switch rules for %s until the next try", strings.Join(p.remove, ", ")))
+		}
+		return errors.Join(errs...)
 	}
 	for _, b := range p.remove {
-		if err := del(b); err != nil {
-			return fmt.Errorf("remove kill switch for %s: %w", b, err)
+		if err := del(b); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("remove kill switch for %s: %w", b, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func changed(p killSwitchPlan) string {
@@ -188,36 +201,92 @@ func killSwitchMain(args []string, stdout, stderr io.Writer) int {
 // serve runs: once at start, then whenever the config file changes (the GL
 // UI, the switch script). onChange runs after a change was applied.
 func watchKillSwitch(ctx context.Context, logger *log.Logger, enabled func() bool, onChange func()) {
-	applied := enabled()
-	apply := func(why string) {
-		applied = enabled()
-		if state, err := reconcileKillSwitch(applied); err != nil {
-			logger.Printf("kill switch (%s): %v", why, err)
-		} else {
-			logger.Printf("kill switch %s (%s)", state, why)
-		}
+	k := &killSwitchWatch{
+		reconcile: reconcileKillSwitch,
+		enabled:   enabled,
+		stamp:     func() string { return stamp(glTailscaleConfig) },
+		onChange:  onChange,
+		logger:    logger,
 	}
-	apply("start")
-	last := stamp(glTailscaleConfig)
-	t := time.NewTicker(5 * time.Second)
+	k.start()
+	t := time.NewTicker(killSwitchEvery)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if enabled() != applied {
-				apply("setting changed in Settings")
-			}
-			if s := stamp(glTailscaleConfig); s != last {
-				last = s
-				apply("exit node setting changed")
-				if onChange != nil {
-					onChange()
-				}
-			}
+			k.step()
 		}
 	}
+}
+
+// killSwitchEvery is how often the watcher looks for a change, and how
+// soon a failed apply is tried again.
+const killSwitchEvery = 5 * time.Second
+
+// killSwitchWatch is watchKillSwitch's state, apart from the ticker so a
+// test can step it.
+type killSwitchWatch struct {
+	reconcile func(enabled bool) (string, error)
+	enabled   func() bool
+	stamp     func() string // the GL config file's version
+	onChange  func()
+	logger    *log.Logger
+
+	applied  bool   // the kill_switch setting last applied
+	last     string // the GL config version last seen
+	retry    string // why the last apply failed and must be tried again, "" if it did not
+	failures int    // failed applies in a row
+	lastErr  string
+}
+
+func (k *killSwitchWatch) start() {
+	k.applied, k.last = k.enabled(), k.stamp()
+	k.apply("start")
+}
+
+// step looks for a change, or a failed apply to try again, and applies.
+func (k *killSwitchWatch) step() {
+	why := k.retry
+	if k.enabled() != k.applied {
+		why = "setting changed in Settings"
+	}
+	changed := false
+	if s := k.stamp(); s != k.last {
+		k.last, changed = s, true
+		why = "exit node setting changed"
+	}
+	if why != "" {
+		k.apply(why)
+	}
+	if changed && k.onChange != nil {
+		k.onChange()
+	}
+}
+
+// apply reconciles once. A failure is retried on the next tick until it
+// succeeds. The log names each new failure, repeats an unchanged one about
+// every five minutes, and says when it recovers, so a lasting failure is
+// visible without flooding the log.
+func (k *killSwitchWatch) apply(why string) {
+	want := k.enabled()
+	state, err := k.reconcile(want)
+	if err != nil {
+		k.retry = why
+		k.failures++
+		if msg := err.Error(); msg != k.lastErr || k.failures%60 == 1 {
+			k.lastErr = msg
+			k.logger.Printf("kill switch (%s): failed, trying again every %s (attempt %d): %v", why, killSwitchEvery, k.failures, err)
+		}
+		return
+	}
+	note := ""
+	if k.failures > 0 {
+		note = fmt.Sprintf(", after %d failed attempts", k.failures)
+	}
+	k.applied, k.retry, k.failures, k.lastErr = want, "", 0, ""
+	k.logger.Printf("kill switch %s (%s%s)", state, why, note)
 }
 
 // describeIntent says what GL's exit node setting now asks for, and where

@@ -114,6 +114,7 @@ On the router:
 | `/etc/transmog/config.json` (flash) | Your settings: home IP, tailnet addresses, Plex machine ID, services. Mode 600, in a directory only root can read. | A few KB | Until you delete it. Uninstalling keeps it. |
 | `/etc/transmog/config.json.bak` (flash) | The previous config, written on each save so you can restore it. | A few KB | Until the next save. |
 | `/etc/transmog/journal.log` (flash) | Recent changes: verdict changes, the tunnel going down and up, uplink changes (including the Wi-Fi network names the router joined), the side switch, admin sign-ins with the browser's LAN address, and connections that left outside the tunnel. | Capped near 32 KB, the last 200 entries | Across reboots, until trimmed or deleted. |
+| `/etc/transmog/switch.last` (flash, GL.iNet) | The tailnet address of the exit node the side switch last turned off, so turning it back on can restore it. Mode 600. | One address | Until a later flip replaces it; uninstalling removes it. |
 | `/tmp/transmog/run-*.json` (RAM) | Full reports of recent runs: every check's result, your public IP, tailnet addresses, the uplink's network name, gateway and signal. | The last 96 runs (`--keep`) | Until reboot. |
 | `/tmp/transmog/speed.json` (RAM) | Speed test results and which network each was measured on. | The last 48 tests | Until reboot. |
 | System log (`logread`) | Start-up and warning lines. | OpenWrt's log buffer | Until reboot. |

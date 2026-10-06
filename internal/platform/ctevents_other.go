@@ -19,6 +19,10 @@ func OpenConntrackEvents() (*ConntrackEvents, error) {
 	return nil, errors.New("conntrack events: only on Linux")
 }
 
+// ConntrackEventsModuleMissing is false off Linux: there is no module to
+// look for.
+func ConntrackEventsModuleMissing() bool { return false }
+
 // Next is never reached off Linux.
 func (c *ConntrackEvents) Next() ([]Flow, error) { return nil, os.ErrClosed }
 

@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,34 +36,114 @@ const bootWindow = 5 * time.Minute
 // the catch-up after a missed one. It pauses unless the profile is home and
 // puts each flow first seen leaving via the WAN in the journal.
 func watchLeaks(ctx context.Context, ag *agent.Agent, w *checks.LeakWatch, cfg func() *config.Config, intent *serve.IntentBox, j *serve.Journal, logger *log.Logger) {
-	judge := func(flows []platform.Flow, event bool) {
-		c := cfg()
-		n := ag.Network(c)
-		s := checks.LeakSample{
-			Flows: flows, LANs: checks.LANInterfaces(n), WAN: checks.WANAddrs(n), Carried: ag.Carried,
-			Pause: leakPause(intent.Get(), time.Now()), At: time.Now(),
-		}
-		var fresh []string
-		if event {
-			fresh = w.Observe(s)
-		} else {
-			fresh = w.Sample(s)
-		}
-		if len(fresh) > 0 {
-			line := checks.LeakLine(fresh)
-			if c.Page.MaskIPs {
-				line = checks.MaskPublicIPs(line)
-			}
-			j.Add("leak", line)
-		}
-	}
-	events := leakEvents(ctx, logger)
 	t := time.NewTicker(watchEvery)
 	defer t.Stop()
-	for {
-		if flows, err := platform.ReadConntrack(); err == nil {
-			judge(flows, false)
+	leakFeed{
+		read:   platform.ReadConntrack,
+		events: leakEvents(ctx, logger),
+		tick:   t.C,
+		sides:  func() leakSides { return sidesOf(ag.Network(cfg())) },
+		judge: func(flows []platform.Flow, sd leakSides, event bool) {
+			now := time.Now()
+			s := checks.LeakSample{
+				Flows: flows, LANs: sd.lans, WAN: sd.wan, Own: sd.own, Carried: ag.Carried,
+				Pause: leakPause(intent.Get(), now), At: now,
+			}
+			var fresh []string
+			if event {
+				fresh = w.Observe(s)
+			} else {
+				fresh = w.Sample(s)
+			}
+			if len(fresh) > 0 {
+				line := checks.LeakLine(fresh)
+				if cfg().Page.MaskIPs {
+					line = checks.MaskPublicIPs(line)
+				}
+				j.Add("leak", line)
+			}
+		},
+		now:    time.Now,
+		logger: logger,
+	}.run(ctx)
+}
+
+// leakSides is what a flow is judged against: the LAN bridges, the WAN
+// addresses and the router's own addresses. Finding them takes a routing
+// table read and an interface list, so they are refreshed with each table
+// read and reused for the events in between.
+type leakSides struct {
+	lans []checks.LANSide
+	wan  []platform.LocalAddr
+	own  []netip.Addr
+}
+
+func sidesOf(n checks.Network) leakSides {
+	return leakSides{lans: checks.LANInterfaces(n), wan: checks.WANAddrs(n), own: checks.OwnAddrs(n)}
+}
+
+// lanSourced reports whether a flow comes from a LAN device: from a LAN
+// bridge's subnet, to somewhere off it, and not from the router itself.
+func (sd leakSides) lanSourced(f platform.Flow) bool {
+	if slices.Contains(sd.own, f.OrigSrc) {
+		return false
+	}
+	in := func(a netip.Addr) bool {
+		for _, l := range sd.lans {
+			if l.Prefix.Contains(a) {
+				return true
+			}
 		}
+		return false
+	}
+	return in(f.OrigSrc) && !in(f.OrigDst)
+}
+
+// eventsQuiet is how long the event feed may stay silent while the table
+// shows new LAN connections before the log says events seem unavailable.
+const eventsQuiet = 5 * time.Minute
+
+// leakFeed drives leak-watch. The table is read once at start and once per
+// tick; events are only judged, with the sides of the last tick, so a busy
+// LAN costs no extra table reads. Its inputs are fields so a test can count
+// them.
+type leakFeed struct {
+	read   func() ([]platform.Flow, error) // the connection table
+	events <-chan []platform.Flow          // new connections; nil when not subscribed
+	tick   <-chan time.Time
+	sides  func() leakSides
+	judge  func(flows []platform.Flow, sd leakSides, event bool)
+	now    func() time.Time
+	logger *log.Logger
+}
+
+func (f leakFeed) run(ctx context.Context) {
+	events := f.events
+	sides := f.sides()
+	var prev map[string]bool // LAN flow keys in the last table read
+	lastEvent := f.now()
+	fresh := 0 // LAN flows new in the table since the last event
+	warned := false
+	table := func() {
+		flows, err := f.read()
+		if err != nil {
+			return
+		}
+		cur := map[string]bool{}
+		for _, fl := range flows {
+			if sides.lanSourced(fl) {
+				k := fl.Key()
+				cur[k] = true
+				if prev != nil && !prev[k] {
+					fresh++
+				}
+			}
+		}
+		prev = cur
+		f.judge(flows, sides, false)
+	}
+	table()
+	for {
 		select {
 		case <-ctx.Done():
 			return
@@ -70,32 +152,50 @@ func watchLeaks(ctx context.Context, ag *agent.Agent, w *checks.LeakWatch, cfg f
 				events = nil // the feed ended: table reads alone from here
 				continue
 			}
-			judge(flows, true)
-			continue
-		case <-t.C:
+			lastEvent, fresh = f.now(), 0
+			f.judge(flows, sides, true)
+		case <-f.tick:
+			sides = f.sides()
+			table()
+			// The subscription succeeds even where the kernel never sends
+			// an event (nf_conntrack_netlink not loaded). New LAN flows in
+			// the table with no event for a while give that away.
+			if events != nil && !warned && fresh > 0 && f.now().Sub(lastEvent) >= eventsQuiet {
+				warned = true
+				f.logger.Printf("leak-watch: no new-connection event in %s while the table showed %d new LAN connections; "+
+					"events seem unavailable (is kmod-nf-conntrack-netlink installed?), so the table read every %s is the whole feed",
+					eventsQuiet, fresh, watchEvery)
+			}
 		}
 	}
 }
 
 // leakEvents subscribes to the kernel's new-connection events and delivers
 // them in batches. Where the subscription is not possible (no
-// CAP_NET_ADMIN, not Linux) it says so once and the channel stays silent:
-// the table reads alone remain, as before. A buffer overrun is logged (the
-// next table read catches up) and the subscription goes on.
+// CAP_NET_ADMIN, not Linux) it says so once and returns nil: the table
+// reads alone remain, as before. A buffer overrun is logged (the next table
+// read catches up), a damaged datagram is logged once and the flows parsed
+// before the damage still count; either way the subscription goes on. Only
+// its end (Close, ctx) or a failing socket ends the feed.
 func leakEvents(ctx context.Context, logger *log.Logger) <-chan []platform.Flow {
-	out := make(chan []platform.Flow, 64)
 	ev, err := platform.OpenConntrackEvents()
 	if err != nil {
 		logger.Printf("leak-watch: reading the connection table every %s only: %v", watchEvery, err)
-		return out
+		return nil
 	}
+	logger.Printf("leak-watch: listening for new connections")
+	if platform.ConntrackEventsModuleMissing() {
+		logger.Printf("leak-watch: the kernel module nf_conntrack_netlink is not loaded, so new-connection events may never arrive "+
+			"(install kmod-nf-conntrack-netlink); until then the table read every %s is the whole feed", watchEvery)
+	}
+	out := make(chan []platform.Flow, 64)
 	go func() {
 		<-ctx.Done()
 		ev.Close()
 	}()
 	go func() {
 		defer close(out)
-		overruns := 0
+		overruns, malformed := 0, 0
 		for {
 			flows, err := ev.Next()
 			switch {
@@ -106,10 +206,15 @@ func leakEvents(ctx context.Context, logger *log.Logger) <-chan []platform.Flow 
 				continue
 			case errors.Is(err, os.ErrClosed), ctx.Err() != nil:
 				return
+			case errors.Is(err, platform.ErrConntrackMalformed):
+				if malformed++; malformed == 1 {
+					logger.Printf("leak-watch: %v; the rest of that datagram is skipped and listening goes on (logged once)", err)
+				}
 			case err != nil:
 				logger.Printf("leak-watch: events stopped, reading the table every %s only: %v", watchEvery, err)
 				return
-			case len(flows) == 0:
+			}
+			if len(flows) == 0 {
 				continue
 			}
 			select {

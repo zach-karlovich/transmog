@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -134,5 +135,33 @@ func TestGradeSpeed(t *testing.T) {
 				t.Fatalf("got %s %q, want %s containing %q", got.Status, got.Detail, tt.want, tt.detail)
 			}
 		})
+	}
+}
+
+// Upload Mbps is the counted bytes over the time to the last counted chunk.
+// Here the first chunk (1 MB) completes in about 100 ms and the next hangs
+// until the box ends: about 80 Mbps. Dividing by the whole box, cut-off
+// chunk included, said about 8.
+func TestSpeedUploadIgnoresTheCutOffChunk(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if calls.Add(1) == 1 {
+			time.Sleep(100 * time.Millisecond)
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	const box = time.Second
+	got := Speed{Client: NewSpeedClient(), BaseURL: srv.URL}.upload(context.Background(), box)
+	wholeBox := mbps(uploadStartChunk, box)
+	if got < 3*wholeBox || got > mbps(uploadStartChunk, 90*time.Millisecond) {
+		t.Fatalf("upload %.1f Mbps; want about 80 (the whole box would give %.1f)", got, wholeBox)
 	}
 }

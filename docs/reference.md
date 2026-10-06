@@ -55,7 +55,7 @@ cannot see the router's exit node setting, so pass `--expect`.
 | `--scope client\|router` | detected | As for `run`. |
 | `--listen addr:port` | the router's LAN and tailnet addresses on the router, `127.0.0.1:8088` elsewhere | Where to serve the page. Repeatable; when given, it replaces the defaults. |
 | `--interval d` | `15m` | Time between scheduled runs, at least `1m`. Raise it if data is metered. |
-| `--keep n` | `96` on the router, `0` elsewhere | Runs kept in history (96 is a day at 15 minutes). `0` keeps every run: on a laptop, `runs/` is your own record and nothing in it is deleted. |
+| `--keep n` | `96` on the router, `0` elsewhere | Runs kept in history (96 is a day at 15 minutes). `0` keeps every run: on a laptop, `runs/` is your own record and nothing in it is deleted. Only the newest 96 stay in memory (older ones are read from disk when opened), and the page loads the newest 500. |
 | `--out dir` | `runs/`, or `/tmp/transmog` on the router | Where reports are kept. |
 | `--journal file` | `/etc/transmog/journal.log` on the router, memory elsewhere | The Recent changes journal. |
 
@@ -95,8 +95,8 @@ anything setup does not manage is kept. The result must load before it replaces 
 ### `transmog killswitch` and `transmog failtest`
 
 `killswitch` makes the router's kill switch rules match `kill_switch` and GL's exit node setting.
-The service does this on its own (at start, and whenever the setting changes), and so does the side
-switch, so you rarely need it by hand. Flag: `--config file`.
+The service does this on its own (at start, and whenever the setting changes, trying again every 5
+seconds after a failure), and so does the side switch, so you rarely need it by hand. Flag: `--config file`.
 
 `failtest` proves what happens when the tunnel drops, with real traffic. It stops Tailscale the way
 GL does on every uplink reconnect, watches the routing and the connection table every second while
@@ -208,8 +208,10 @@ sh install.sh [options] [target]
 - **GL.iNet extras, skipped elsewhere:** the side switch script (`/etc/gl-switch.d/transmog.sh`, when
   the model has a switch and it is not already given another function) and the web server block
   for http://transmog/ (only after `nginx -t` accepts it; otherwise it is removed again). The switch
-  script turns on `exit_node.host` or, when that is not set, the exit node it last turned off
-  (saved in `/etc/transmog/switch.last`); it never clears an exit node it could not bring back.
+  script turns on `exit_node.host`. When that is not set, it keeps an exit node chosen in the GL UI
+  since, or else turns on the one it last turned off (saved in `/etc/transmog/switch.last`). If it
+  cannot save that file and `exit_node.host` is not set, it still turns the exit node off (going
+  direct is what was asked for) and warns in the system log that "on" cannot bring it back.
 - **Config:** a first install copies `config.local.json` when there is one next to the script.
   Otherwise there is none, and transmog runs with defaults.
 - After installing, it restarts the service, waits for the page to listen, and prints its address.

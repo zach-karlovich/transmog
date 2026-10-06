@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
@@ -63,34 +65,117 @@ func TestPlanKillSwitch(t *testing.T) {
 }
 
 // Rules are added before stale ones are removed, so a LAN bridge is never
-// without its rule in between; a failed addition leaves the old rules.
+// without its rule in between. Every addition is tried; a failed one leaves
+// the stale rules for the next try. A remove-only plan goes on past a
+// failure. A rule already there or already gone (the switch script's
+// `transmog killswitch` got there first) is success.
 func TestApplyKillSwitchOrder(t *testing.T) {
+	denied := errors.New("netlink: permission denied")
 	for _, tt := range []struct {
-		name    string
-		plan    killSwitchPlan
-		failAdd string
-		want    string
-		err     bool
+		name        string
+		plan        killSwitchPlan
+		addErr      map[string]error
+		delErr      map[string]error
+		want        string // operations attempted, in order
+		errs        int    // failures named in the error
+		errIncludes string
 	}{
-		{"add then remove", killSwitchPlan{add: []string{"br-guest", "br-lan"}, remove: []string{"br-old"}}, "", "+br-guest +br-lan -br-old", false},
-		{"nothing to do", killSwitchPlan{keep: []string{"br-lan"}}, "", "", false},
-		{"off removes", killSwitchPlan{remove: []string{"br-guest", "br-lan"}}, "", "-br-guest -br-lan", false},
-		{"add fails, nothing removed", killSwitchPlan{add: []string{"br-guest", "br-lan"}, remove: []string{"br-old"}}, "br-guest", "", true},
-		{"second add fails, nothing removed", killSwitchPlan{add: []string{"br-guest", "br-lan"}, remove: []string{"br-old"}}, "br-lan", "+br-guest", true},
+		{"add then remove", killSwitchPlan{add: []string{"br-guest", "br-lan"}, remove: []string{"br-old"}}, nil, nil, "+br-guest +br-lan -br-old", 0, ""},
+		{"nothing to do", killSwitchPlan{keep: []string{"br-lan"}}, nil, nil, "", 0, ""},
+		{"off removes", killSwitchPlan{remove: []string{"br-guest", "br-lan"}}, nil, nil, "-br-guest -br-lan", 0, ""},
+		{"first add fails, the second is still tried, nothing removed",
+			killSwitchPlan{add: []string{"br-guest", "br-lan"}, remove: []string{"br-old"}}, map[string]error{"br-guest": denied}, nil,
+			"+br-guest +br-lan", 1, "br-old until the next try"},
+		{"both adds fail, both named",
+			killSwitchPlan{add: []string{"br-guest", "br-lan"}}, map[string]error{"br-guest": denied, "br-lan": denied}, nil,
+			"+br-guest +br-lan", 2, "br-lan"},
+		{"remove fails, the next is still removed",
+			killSwitchPlan{remove: []string{"br-guest", "br-lan"}}, nil, map[string]error{"br-guest": denied},
+			"-br-guest -br-lan", 1, "remove kill switch for br-guest"},
+		{"already there is success",
+			killSwitchPlan{add: []string{"br-lan"}, remove: []string{"br-old"}}, map[string]error{"br-lan": syscall.EEXIST}, nil,
+			"+br-lan -br-old", 0, ""},
+		{"already gone is success",
+			killSwitchPlan{remove: []string{"br-lan"}}, nil, map[string]error{"br-lan": syscall.ENOENT},
+			"-br-lan", 0, ""},
 	} {
 		var ops []string
-		add := func(b string) error {
-			if b == tt.failAdd {
-				return errors.New("netlink: permission denied")
-			}
-			ops = append(ops, "+"+b)
-			return nil
-		}
-		del := func(b string) error { ops = append(ops, "-"+b); return nil }
+		add := func(b string) error { ops = append(ops, "+"+b); return tt.addErr[b] }
+		del := func(b string) error { ops = append(ops, "-"+b); return tt.delErr[b] }
 		err := applyKillSwitch(tt.plan, add, del)
-		if (err != nil) != tt.err || strings.Join(ops, " ") != tt.want {
-			t.Errorf("%s: ops %q err %v, want %q", tt.name, strings.Join(ops, " "), err, tt.want)
+		if strings.Join(ops, " ") != tt.want {
+			t.Errorf("%s: ops %q, want %q", tt.name, strings.Join(ops, " "), tt.want)
 		}
+		switch {
+		case tt.errs == 0 && err != nil:
+			t.Errorf("%s: unexpected error %v", tt.name, err)
+		case tt.errs > 0 && err == nil:
+			t.Errorf("%s: no error", tt.name)
+		case tt.errs > 0:
+			if n := strings.Count(err.Error(), "permission denied"); n != tt.errs || !strings.Contains(err.Error(), tt.errIncludes) {
+				t.Errorf("%s: error %q, want %d failures naming %q", tt.name, err, tt.errs, tt.errIncludes)
+			}
+		}
+	}
+}
+
+// A failed apply is tried again on the next tick until it succeeds, and
+// the log says so; a tick with nothing to do does nothing.
+func TestKillSwitchWatchRetries(t *testing.T) {
+	var logs bytes.Buffer
+	calls, failing := 0, true
+	enabled, version, changes := true, "v1", 0
+	k := &killSwitchWatch{
+		reconcile: func(bool) (string, error) {
+			calls++
+			if failing {
+				return "", errors.New("add kill switch for br-lan: netlink: permission denied")
+			}
+			return "on for br-lan", nil
+		},
+		enabled:  func() bool { return enabled },
+		stamp:    func() string { return version },
+		onChange: func() { changes++ },
+		logger:   log.New(&logs, "", 0),
+	}
+	k.start()
+	k.step()
+	k.step()
+	if calls != 3 || !strings.Contains(logs.String(), "kill switch (start): failed, trying again") {
+		t.Fatalf("a failed start is retried each tick: %d calls, log %q", calls, logs.String())
+	}
+	if n := strings.Count(logs.String(), "failed"); n != 1 {
+		t.Errorf("an unchanged failure is logged once, not on every tick: %d lines", n)
+	}
+	failing = false
+	k.step()
+	if calls != 4 || !strings.Contains(logs.String(), "kill switch on for br-lan (start, after 3 failed attempts)") {
+		t.Fatalf("the retry that works says so: %d calls, log %q", calls, logs.String())
+	}
+	k.step()
+	if calls != 4 {
+		t.Fatalf("nothing to retry, nothing changed: %d calls", calls)
+	}
+
+	// A change that fails to apply is retried, and onChange runs once for
+	// the change.
+	failing, version = true, "v2"
+	k.step()
+	k.step()
+	failing = false
+	k.step()
+	k.step()
+	if calls != 7 || changes != 1 {
+		t.Fatalf("a failed change: %d calls (want 7), %d onChange (want 1)", calls, changes)
+	}
+	// The kill_switch setting itself, failing and then applied.
+	failing, enabled = true, false
+	k.step()
+	failing = false
+	k.step()
+	k.step()
+	if calls != 9 || k.applied {
+		t.Fatalf("a failed setting change: %d calls (want 9), applied %v", calls, k.applied)
 	}
 }
 
@@ -173,5 +258,23 @@ func TestPickConfigPath(t *testing.T) {
 		if got := pickConfigPath(c.exists); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// --keep 0 keeps every run; a negative --keep is a usage error, and
+// leaving it out picks the default for the scope.
+func TestServeKeepFlag(t *testing.T) {
+	var errOut bytes.Buffer
+	for _, bad := range []string{"-1", "-5"} {
+		errOut.Reset()
+		if _, ok := parseServeFlags([]string{"--keep", bad}, &errOut); ok || !strings.Contains(errOut.String(), "--keep") {
+			t.Errorf("--keep %s accepted: %q", bad, errOut.String())
+		}
+	}
+	if o, ok := parseServeFlags([]string{"--keep", "0"}, &errOut); !ok || o.keep != 0 {
+		t.Errorf("--keep 0: %+v %v", o, ok)
+	}
+	if o, ok := parseServeFlags(nil, &errOut); !ok || o.keep >= 0 {
+		t.Errorf("no --keep should leave the scope default: %+v %v", o, ok)
 	}
 }
