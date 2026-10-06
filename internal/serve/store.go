@@ -82,18 +82,32 @@ const (
 	speedFile = "speed.json"
 )
 
+// memKeep is how many full reports Store holds in memory; older kept runs
+// stay on disk and are read when asked for. bootHistory caps the run
+// summaries in the page's boot data: the page draws a day of runs, and a
+// laptop keeping every run would otherwise send all of them on each load.
+const (
+	memKeep     = 96
+	bootHistory = 500
+)
+
+// stored is one kept run: its summary always, the full report while it is
+// among the newest memKeep.
 type stored struct {
-	report checks.Report
-	path   string
+	sum    Summary
+	path   string         // "" when writing the file failed
+	report *checks.Report // nil once older than memKeep: read from path
 }
 
-// Store keeps the last keep reports in memory and as JSON files in dir. On
-// the router dir is under /tmp, so history survives a service restart but
-// not a reboot, and never wears the flash. keep 0 keeps every run: on a
-// laptop, runs/ is the user's own record and nothing in it is deleted.
+// Store keeps the last keep reports as JSON files in dir, their summaries
+// in memory and the newest memKeep of them in full. On the router dir is
+// under /tmp, so history survives a service restart but not a reboot, and
+// never wears the flash. keep 0 keeps every run: on a laptop, runs/ is the
+// user's own record and nothing in it is deleted.
 type Store struct {
 	dir  string
 	keep int
+	mem  int // full reports held in memory (memKeep)
 
 	mu    sync.RWMutex
 	runs  []stored     // oldest first
@@ -104,35 +118,50 @@ type Store struct {
 // `transmog run`), keeps the newest keep, and deletes the rest; with keep
 // 0 it deletes nothing.
 func OpenStore(dir string, keep int) (*Store, error) {
+	return openStore(dir, keep, memKeep)
+}
+
+func openStore(dir string, keep, mem int) (*Store, error) {
 	if keep < 0 {
 		return nil, fmt.Errorf("keep must be 0 (keep every run) or more, got %d", keep)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
-	s := &Store{dir: dir, keep: keep}
+	s := &Store{dir: dir, keep: keep, mem: max(mem, 1)}
 	paths, err := filepath.Glob(filepath.Join(dir, "run-*.json"))
 	if err != nil {
 		return nil, err
 	}
+	// Only summaries are held while loading, so a directory of thousands
+	// of runs does not all sit in memory at once.
+	var points []SpeedPoint
 	for _, p := range paths {
 		r, err := readReport(p)
 		if err != nil {
 			continue // a foreign or damaged file is not ours to judge; leave it
 		}
-		s.runs = append(s.runs, stored{report: r, path: p})
+		s.runs = append(s.runs, stored{sum: Summarize(r), path: p})
+		if sp, ok := speedPointOf(r); ok {
+			points = append(points, sp)
+		}
 	}
 	sort.SliceStable(s.runs, func(i, j int) bool {
-		return s.runs[i].report.StartedAt.Before(s.runs[j].report.StartedAt)
+		return s.runs[i].sum.StartedAt.Before(s.runs[j].sum.StartedAt)
 	})
-	s.loadSpeed()
+	s.loadSpeed(points)
 	s.prune()
+	for i := max(0, len(s.runs)-s.mem); i < len(s.runs); i++ {
+		if r, err := readReport(s.runs[i].path); err == nil {
+			s.runs[i].report = &r
+		}
+	}
 	return s, nil
 }
 
-// loadSpeed reads speed.json and adds tests from kept runs it lacks (runs
+// loadSpeed reads speed.json and adds tests from runs it lacks (runs
 // written before the file existed, or by `transmog run --speed`).
-func (s *Store) loadSpeed() {
+func (s *Store) loadSpeed(fromRuns []SpeedPoint) {
 	if b, err := os.ReadFile(filepath.Join(s.dir, speedFile)); err == nil {
 		_ = json.Unmarshal(b, &s.speed) // damaged: start over from the runs
 	}
@@ -140,8 +169,8 @@ func (s *Store) loadSpeed() {
 	for _, p := range s.speed {
 		have[p.ID] = true
 	}
-	for _, st := range s.runs {
-		if p, ok := speedPointOf(st.report); ok && !have[p.ID] {
+	for _, p := range fromRuns {
+		if !have[p.ID] {
 			s.speed = append(s.speed, p)
 		}
 	}
@@ -176,8 +205,13 @@ func (s *Store) Add(r checks.Report) error {
 	if err != nil {
 		path = ""
 	}
-	s.runs = append(s.runs, stored{report: r, path: path})
+	s.runs = append(s.runs, stored{sum: Summarize(r), path: path, report: &r})
 	s.prune()
+	// The run that just left the newest mem keeps only its summary; Get
+	// reads it back from its file.
+	if i := len(s.runs) - s.mem - 1; i >= 0 {
+		s.runs[i].report = nil
+	}
 	if p, ok := speedPointOf(r); ok {
 		s.speed = append(s.speed, p)
 		if len(s.speed) > speedKeep {
@@ -213,31 +247,57 @@ func (s *Store) prune() {
 func (s *Store) Latest() (checks.Report, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if len(s.runs) == 0 {
+	if len(s.runs) == 0 || s.runs[len(s.runs)-1].report == nil {
 		return checks.Report{}, false
 	}
-	return s.runs[len(s.runs)-1].report, true
+	return *s.runs[len(s.runs)-1].report, true
 }
 
-// Get returns the report with the given ID.
+// Get returns the report with the given ID, from memory when it is among
+// the newest, else from its file.
 func (s *Store) Get(id string) (checks.Report, bool) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, st := range s.runs {
-		if RunID(st.report) == id {
-			return st.report, true
+	path := ""
+	for i := len(s.runs) - 1; i >= 0; i-- {
+		st := s.runs[i]
+		if st.sum.ID != id {
+			continue
 		}
+		if st.report != nil {
+			s.mu.RUnlock()
+			return *st.report, true
+		}
+		path = st.path
+		break
 	}
-	return checks.Report{}, false
+	s.mu.RUnlock()
+	if path == "" {
+		return checks.Report{}, false
+	}
+	r, err := readReport(path)
+	if err != nil || RunID(r) != id {
+		return checks.Report{}, false
+	}
+	return r, true
 }
 
 // History returns every kept run, oldest first, in summary form.
 func (s *Store) History() []Summary {
+	return s.RecentHistory(0)
+}
+
+// RecentHistory returns the newest n kept runs (all of them for n <= 0),
+// oldest first, in summary form.
+func (s *Store) RecentHistory(n int) []Summary {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]Summary, len(s.runs))
-	for i, st := range s.runs {
-		out[i] = Summarize(st.report)
+	runs := s.runs
+	if n > 0 && len(runs) > n {
+		runs = runs[len(runs)-n:]
+	}
+	out := make([]Summary, len(runs))
+	for i, st := range runs {
+		out[i] = st.sum
 	}
 	return out
 }

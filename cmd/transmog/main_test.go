@@ -260,3 +260,21 @@ func TestPickConfigPath(t *testing.T) {
 		}
 	}
 }
+
+// --keep 0 keeps every run; a negative --keep is a usage error, and
+// leaving it out picks the default for the scope.
+func TestServeKeepFlag(t *testing.T) {
+	var errOut bytes.Buffer
+	for _, bad := range []string{"-1", "-5"} {
+		errOut.Reset()
+		if _, ok := parseServeFlags([]string{"--keep", bad}, &errOut); ok || !strings.Contains(errOut.String(), "--keep") {
+			t.Errorf("--keep %s accepted: %q", bad, errOut.String())
+		}
+	}
+	if o, ok := parseServeFlags([]string{"--keep", "0"}, &errOut); !ok || o.keep != 0 {
+		t.Errorf("--keep 0: %+v %v", o, ok)
+	}
+	if o, ok := parseServeFlags(nil, &errOut); !ok || o.keep >= 0 {
+		t.Errorf("no --keep should leave the scope default: %+v %v", o, ok)
+	}
+}

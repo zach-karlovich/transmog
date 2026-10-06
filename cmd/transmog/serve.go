@@ -76,6 +76,12 @@ func parseServeFlags(args []string, stderr io.Writer) (serveFlags, bool) {
 		fmt.Fprintln(stderr, "--interval: at least 1m")
 		return o, false
 	}
+	keepSet := false
+	fs.Visit(func(f *flag.Flag) { keepSet = keepSet || f.Name == "keep" })
+	if keepSet && o.keep < 0 {
+		fmt.Fprintln(stderr, "--keep: 0 (keep every run) or more")
+		return o, false
+	}
 	if _, err := config.ParseProfile(o.expect); err != nil {
 		fmt.Fprintln(stderr, "--expect:", err)
 		return o, false
@@ -228,7 +234,11 @@ func serveMain(args []string, stderr io.Writer) int {
 		listeners.TLS = &serve.TailnetTLS{Fetch: serve.TailnetCertFetcher(platform.TailscaleSocket)}
 	}
 
-	logger.Printf("transmog %s serving (%s scope, every %s, keeping %d runs)", version, scope, interval, keep)
+	kept := fmt.Sprintf("keeping %d runs", keep)
+	if keep == 0 {
+		kept = "keeping all runs"
+	}
+	logger.Printf("transmog %s serving (%s scope, every %s, %s)", version, scope, interval, kept)
 	if scope == checks.ScopeRouter {
 		// At boot and on WAN up, Tailscale is still coming up: runs wait
 		// for the links to settle (bounded), so they do not report the

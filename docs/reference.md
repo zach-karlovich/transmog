@@ -55,7 +55,7 @@ cannot see the router's exit node setting, so pass `--expect`.
 | `--scope client\|router` | detected | As for `run`. |
 | `--listen addr:port` | the router's LAN and tailnet addresses on the router, `127.0.0.1:8088` elsewhere | Where to serve the page. Repeatable; when given, it replaces the defaults. |
 | `--interval d` | `15m` | Time between scheduled runs, at least `1m`. Raise it if data is metered. |
-| `--keep n` | `96` on the router, `0` elsewhere | Runs kept in history (96 is a day at 15 minutes). `0` keeps every run: on a laptop, `runs/` is your own record and nothing in it is deleted. |
+| `--keep n` | `96` on the router, `0` elsewhere | Runs kept in history (96 is a day at 15 minutes). `0` keeps every run: on a laptop, `runs/` is your own record and nothing in it is deleted. Only the newest 96 stay in memory (older ones are read from disk when opened), and the page loads the newest 500. |
 | `--out dir` | `runs/`, or `/tmp/transmog` on the router | Where reports are kept. |
 | `--journal file` | `/etc/transmog/journal.log` on the router, memory elsewhere | The Recent changes journal. |
 

@@ -228,7 +228,7 @@ func viewerOf(r *http.Request) Viewer {
 func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	b := boot{
 		Version: h.site.Version, Scope: h.site.Scope, IntervalS: int(h.site.Interval.Seconds()),
-		History: h.store.History(), State: h.runner.State(), Viewer: viewerOf(r),
+		History: h.store.RecentHistory(bootHistory), State: h.runner.State(), Viewer: viewerOf(r),
 		Sections: checks.SectionTitles, About: checks.About, Names: checks.Names, Model: h.site.Model,
 		SpeedHistory: h.store.SpeedHistory(), SpeedMarks: h.site.Speed,
 		Assets: map[string]string{"settings": h.byName["settings.js"].url},
