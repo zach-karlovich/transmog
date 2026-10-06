@@ -77,7 +77,7 @@ func (c EgressUDP) Run(ctx context.Context) Outcome {
 	wg.Wait()
 	cons := agree(obs)
 	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint))
-	if out.Status == Pass {
+	if out.Status == Pass && c.Expect.Profile == config.ProfileHome {
 		out.Detail = "UDP exits through home too"
 	}
 	out.Detail = joinDetail(out.Detail, "STUN: "+describeObservations(obs))

@@ -4,7 +4,9 @@ package checks
 //
 // A pass proves: at least two independent operators saw the same public IPv4
 // address, and it matches the expected profile (home = the configured home
-// IP, meaning traffic exits through the exit node).
+// IP, meaning traffic exits through the exit node). Under the none profile
+// (no tunnel) the agreed address is reported as is: there is nothing to
+// compare it with, and knowing it is still useful.
 //
 // A pass does NOT prove: that every protocol takes the same path (only HTTPS
 // over TCP is measured; UDP/QUIC follow the same route at the router because
@@ -26,7 +28,7 @@ import (
 // report never implies we observed the switch position.
 type ExpectedProfile struct {
 	Profile config.Profile
-	Source  string // "config", "flag", "unset" or a "router: ..." description
+	Source  string // "config", "flag", "auto: ...", "router: ..." or "tailscale ..."
 }
 
 func (e ExpectedProfile) String() string {
@@ -35,6 +37,10 @@ func (e ExpectedProfile) String() string {
 	}
 	return fmt.Sprintf("%s (from %s)", e.Profile, e.Source)
 }
+
+// ExpectHomeIPUnset is egress-ipv4's expected value under the home profile
+// without a home_ip: the verdict then says egress is not verified.
+const ExpectHomeIPUnset = "home (home_ip unset)"
 
 // EgressV4 checks the public IPv4 address against the expected profile.
 type EgressV4 struct {
@@ -126,9 +132,13 @@ func judgeEgressV4(cons consensus, profile config.Profile, home netip.Addr) Outc
 		return Outcome{Status: Warn, Value: ip, Expected: expected,
 			Detail: "direct egress: traffic is not tunneled; the local network and its ISP see destinations"}
 
+	case config.ProfileNone:
+		return Outcome{Status: Pass, Value: ip, Expected: expected,
+			Detail: "no tunnel configured: traffic exits at this public address, as independent observers agree"}
+
 	default:
 		return Outcome{Status: Warn, Value: ip, Expected: expected,
-			Detail: "no expected profile: set expected_egress in config or pass --expect home|direct"}
+			Detail: "no expected profile: set expected_egress in config or pass --expect home|direct|none"}
 	}
 }
 
@@ -137,9 +147,11 @@ func expectedV4(profile config.Profile, home netip.Addr) string {
 	case profile == config.ProfileHome && home.IsValid():
 		return "home " + home.String()
 	case profile == config.ProfileHome:
-		return "home (home_ip unset)"
+		return ExpectHomeIPUnset
 	case profile == config.ProfileDirect:
 		return "direct (any public IP)"
+	case profile == config.ProfileNone:
+		return "any public IP (no tunnel)"
 	}
 	return "unset"
 }
@@ -210,6 +222,9 @@ func judgeEgressV6(cons consensus, profile config.Profile, homePrefix netip.Pref
 	case config.ProfileDirect:
 		return Outcome{Status: Warn, Value: ip, Expected: expected,
 			Detail: "direct IPv6 egress: traffic is not tunneled"}
+	case config.ProfileNone:
+		return Outcome{Status: Pass, Value: ip, Expected: expected,
+			Detail: "no tunnel configured: IPv6 exits at this public address, like IPv4"}
 	default:
 		return Outcome{Status: Warn, Value: ip, Expected: expected,
 			Detail: "public IPv6 present and no expected profile set"}
@@ -222,7 +237,7 @@ func expectedV6(profile config.Profile, homePrefix netip.Prefix) string {
 		return "none, or inside " + homePrefix.String()
 	case profile == config.ProfileHome:
 		return "none (home_ipv6_prefix unset)"
-	case profile == config.ProfileDirect:
+	case profile == config.ProfileDirect, profile == config.ProfileNone:
 		return "any"
 	}
 	return "unset"

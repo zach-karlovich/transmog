@@ -64,7 +64,7 @@ func TestExitNodeIntent(t *testing.T) {
 		t.Fatalf("empty exit node: got %+v %v", in, err)
 	}
 
-	garbage, _ := ParseUCI(strings.NewReader("config settings 's'\n\toption exit_node_ip 'exitNode'\n"))
+	garbage, _ := ParseUCI(strings.NewReader("config settings 's'\n\toption exit_node_ip 'exit-node'\n"))
 	if _, err := exitNodeIntent(garbage); err == nil {
 		t.Fatal("a non-IP exit node must be an error")
 	}

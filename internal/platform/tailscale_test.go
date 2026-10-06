@@ -47,7 +47,7 @@ func TestParseTailscaleStatus(t *testing.T) {
 }
 
 func TestParseTailscalePeers(t *testing.T) {
-	doc := `{"Peer":{"k1":{"HostName":"exitNode","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641"},
+	doc := `{"Peer":{"k1":{"HostName":"exit-node","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641"},
 	"k2":{"HostName":"air","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false,"CurAddr":""}}}`
 	ps, err := ParseTailscalePeers(strings.NewReader(doc))
 	if err != nil || len(ps) != 2 || ps[0].HostName != "air" || ps[0].Online || len(ps[0].Addrs) != 2 || !ps[1].Online {

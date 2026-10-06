@@ -28,7 +28,7 @@ type Summary struct {
 	ID             string                   `json:"id"`
 	StartedAt      time.Time                `json:"started_at"`
 	Verdict        checks.Verdict           `json:"verdict"`
-	OffRouter       bool                     `json:"off_router,omitempty"`
+	OffRouter      bool                     `json:"off_router,omitempty"`
 	ExpectedEgress string                   `json:"expected_egress"`
 	Checks         map[string]checks.Status `json:"checks"`
 	Speed          map[string]float64       `json:"speed,omitempty"`

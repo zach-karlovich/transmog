@@ -33,7 +33,7 @@ type PathKind int
 
 const (
 	PathNone        PathKind = iota // no route
-	PathRouter                       // through the router (its LAN, or its own tailnet interface)
+	PathRouter                      // through the router (its LAN, or its own tailnet interface)
 	PathLocalTunnel                 // through a tunnel interface on this machine
 	PathOther                       // through some other network: not ours to probe
 )

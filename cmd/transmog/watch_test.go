@@ -7,7 +7,7 @@ import (
 	"github.com/zach-karlovich/transmog/internal/serve"
 )
 
-// Seen live 2026-09-26: connections opened while GL applied the exit node
+// Seen on a live router: connections opened while GL applied the exit node
 // after a switch to home were judged as leaks. The watcher now waits out
 // the switch.
 func TestJudgeLeaks(t *testing.T) {
