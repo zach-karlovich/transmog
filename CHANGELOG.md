@@ -25,8 +25,10 @@ one. Existing configs load unchanged.
   positive control when there is no `nas.host`.
 - **`wan-identity` reads the right uplink:** the UCI interface is matched by device, so a tethered
   phone or USB modem is read from its own section; more GL.iNet model names are recognized.
-- **Only your own gear is probed:** `acl-blocked` targets exclude devices shared in from other
-  tailnets; a router running as a user's device probes that user's devices and tagged ones.
+- **Only your own gear is probed:** `acl-blocked` targets exclude devices shared into your
+  tailnet, devices of users you shared with, Mullvad exit nodes and any name outside your
+  tailnet's MagicDNS domain; a router running as a user's device probes that user's devices and
+  tagged ones. A device whose ownership tailscaled does not report is left alone.
 - **Reserved addresses cannot join the public IP quorum:** benchmark, documentation and other
   reserved ranges are rejected.
 - **The uplink's gateway is masked** in the journal like the uplink name.

@@ -101,9 +101,12 @@ into your tailnet from someone else's.
 **Why it matters.** The project rule is to probe only your own gear. A device shared in by a friend
 is theirs, not yours, even when the probe is harmless.
 
-**What changed.** Targets are chosen by a new rule, `Ours`: never a node shared in from another
-tailnet; when the router runs as a user's device, that user's other devices plus the tailnet's tagged
-devices; when the router has its own tagged identity, every device in the tailnet. The privacy
+**What changed.** Targets are chosen by a new rule, `Ours`. A device is never a target when
+tailscaled marks it a sharee node (owned by someone you shared with), when another user shared it
+in (`AltSharerUserID`), when it has a location (a Mullvad exit node), or when its MagicDNS name is
+outside the router's own tailnet domain. Of the rest: when the router runs as a user's device, that
+user's other devices plus the tailnet's tagged devices; when the router has its own tagged
+identity, every device in the tailnet. Missing data means not a target. The privacy
 document states the rule. The plan first proposed "peers sharing a tag with the router", which
 would have left an untagged home server out; ownership is the better line.
 Files: `internal/platform/tailscale.go`, `internal/agent/wire.go`, `docs/privacy.md`.

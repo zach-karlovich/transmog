@@ -352,10 +352,10 @@ func aclTargets(cfg *config.Config) []netip.AddrPort {
 // tailnet (SSH port) to what the ACL must block: the router may reach only
 // the NAS and the exit node, so a device added to the tailnet later is
 // covered without a config change. Only our own gear is probed
-// (platform.TailscalePeer.Ours): never a node shared in from another
-// tailnet, and never another member's device when the router is signed in
-// as a user. A timeout means the ACL dropped it; a refusal means the ACL
-// let the packet through.
+// (platform.TailscalePeer.Ours): never a node shared in or out, a Mullvad
+// exit node or a name outside this tailnet, and never another member's
+// device when the router is signed in as a user. A timeout means the ACL
+// dropped it; a refusal means the ACL let the packet through.
 func (w wiring) peerTargets() []netip.AddrPort {
 	if !w.net.OnRouter {
 		return nil

@@ -125,8 +125,10 @@ the tailnet is probed.
 | `acl.blocked` | list of `ip:port` | `[]` | Extra targets the router must not reach, such as `100.64.0.40:22` (IPv6 as `[addr]:port`). Tailnet addresses, the router, or addresses inside a `tailnet_routes` subnet that `nas.host` shares. |
 
 On the router, SSH on up to 12 other online devices of your own tailnet is added automatically, so a
-device joined later is covered without a config change. Devices shared in from another tailnet and,
-when the router is signed in as a user, other members' untagged devices are left alone.
+device joined later is covered without a config change. Only your own devices count: devices
+shared into your tailnet or belonging to someone you shared with, Mullvad exit nodes, names outside
+your tailnet's MagicDNS domain, devices whose owner tailscaled does not report and, when the router
+is signed in as a user, other members' untagged devices are left alone.
 
 ### DNS (`dns`)
 

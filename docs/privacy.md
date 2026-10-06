@@ -66,8 +66,10 @@ This is the only packet transmog sends to the upstream network's own equipment; 
   Then: a ping to the NAS, connection attempts to the ports that must stay blocked (`nas.blocked_ports`,
   `exit_node.blocked_ports`, `acl.blocked`), on the router port 22 of up to 12 other online devices
   of your own tailnet (which must also be blocked), and your own `services`. Only your gear counts:
-  a device another tailnet shared with you is never probed, and a router signed in as a user probes
-  that user's devices and the tailnet's tagged devices, not another member's laptop.
+  a device shared into your tailnet, a device of someone you shared with, a Mullvad exit node, and
+  any device whose MagicDNS name is not in your tailnet's domain are never probed. A router signed
+  in as a user probes that user's devices and the tailnet's tagged devices, not another member's
+  laptop. When tailscaled does not say who owns a device, it is left alone.
 - **With no tunnel configured,** none of the tailnet probes run.
 
 Targets must be tailnet addresses, inside `tailnet_routes`, or the router. transmog refuses a config

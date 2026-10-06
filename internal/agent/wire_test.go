@@ -59,20 +59,27 @@ func TestHomeProofControl(t *testing.T) {
 
 // The router probes SSH on the tailnet's other online devices, but only
 // its own gear: not the NAS or exit node (they have their own targets),
-// not a node shared in from another tailnet, not another member's device.
+// not a node shared in or out, not a Mullvad exit node, not another
+// tailnet's name, not another member's device.
 func TestPeerTargetsAreOurGear(t *testing.T) {
 	nas, exit := netip.MustParseAddr("100.64.0.10"), netip.MustParseAddr("100.64.0.20")
 	cfg := &config.Config{NAS: config.NAS{Addr: nas}, ExitNode: config.ExitNode{Addr: exit}}
+	peer := func(name string, online bool, user int64, addr string) platform.TailscalePeer {
+		return platform.TailscalePeer{HostName: name, DNSName: name + ".tail1234.ts.net", Online: online, UserID: user,
+			Addrs: []netip.Addr{netip.MustParseAddr(addr)}}
+	}
+	sharee, altShared, mullvad, foreign := peer("sharee", true, 1, "100.64.0.34"), peer("alt", true, 1, "100.64.0.36"),
+		peer("us-nyc-wg-301", true, 1, "100.64.0.37"), peer("visitor", true, 1, "100.64.0.38")
+	sharee.ShareeNode, altShared.AltSharerUserID, mullvad.Location = true, 3, true
+	foreign.DNSName = "visitor.tail5678.ts.net"
+	server := peer("server", true, 9, "100.64.0.35")
+	server.Tags = []string{"tag:server"}
 	ts := platform.TailscaleState{
-		Status: platform.TailscaleStatus{UserID: 1},
+		Status: platform.TailscaleStatus{UserID: 1, DNSName: "router.tail1234.ts.net"},
 		Peers: []platform.TailscalePeer{
-			{HostName: "nas", Online: true, UserID: 1, Addrs: []netip.Addr{nas}},
-			{HostName: "exit", Online: true, UserID: 1, Addrs: []netip.Addr{exit}},
-			{HostName: "phone", Online: true, UserID: 1, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.31")}},
-			{HostName: "asleep", Online: false, UserID: 1, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.32")}},
-			{HostName: "friend", Online: true, UserID: 2, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.33")}},
-			{HostName: "shared", Online: true, UserID: 1, Shared: true, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.34")}},
-			{HostName: "server", Online: true, UserID: 9, Tags: []string{"tag:server"}, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.35")}},
+			peer("nas", true, 1, nas.String()), peer("exit", true, 1, exit.String()),
+			peer("phone", true, 1, "100.64.0.31"), peer("asleep", false, 1, "100.64.0.32"),
+			peer("friend", true, 2, "100.64.0.33"), sharee, altShared, mullvad, foreign, server,
 		},
 	}
 	w := wiring{cfg: cfg, ts: ts, net: checks.Network{OnRouter: true}}

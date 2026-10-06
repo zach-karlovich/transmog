@@ -47,17 +47,25 @@ func TestParseTailscaleStatus(t *testing.T) {
 }
 
 func TestParseTailscalePeers(t *testing.T) {
-	doc := `{"Peer":{"k1":{"HostName":"exit-node","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641","UserID":1,"Tags":["tag:server"]},
-	"k2":{"HostName":"air","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false,"CurAddr":"","UserID":2,"ShareeNode":true}}}`
+	doc := `{"Peer":{"k1":{"HostName":"exit-node","DNSName":"exit-node.tail1234.ts.net.","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641","UserID":1,"Tags":["tag:server"]},
+	"k2":{"HostName":"air","DNSName":"air.tail5678.ts.net.","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false,"CurAddr":"","UserID":2,"ShareeNode":true,"AltSharerUserID":3},
+	"k3":{"HostName":"us-nyc-wg-301","DNSName":"us-nyc-wg-301.mullvad.ts.net.","TailscaleIPs":["100.64.0.40"],"Online":true,"ExitNodeOption":true,"UserID":4,"Location":{"Country":"USA","CountryCode":"US","City":"New York","CityCode":"NYC","Priority":100}},
+	"k4":{"HostName":"plain","DNSName":"plain.tail1234.ts.net.","TailscaleIPs":["100.64.0.50"],"Online":true,"UserID":1,"Location":null}}}`
 	ps, err := ParseTailscalePeers(strings.NewReader(doc))
-	if err != nil || len(ps) != 2 || ps[0].HostName != "air" || ps[0].Online || len(ps[0].Addrs) != 2 || !ps[1].Online {
+	if err != nil || len(ps) != 4 || ps[0].HostName != "air" || ps[0].Online || len(ps[0].Addrs) != 2 || !ps[1].Online {
 		t.Fatalf("got %+v %v", ps, err)
 	}
 	if !ps[1].ExitNode || ps[1].CurAddr != netip.MustParseAddrPort("203.0.113.7:41641") || ps[0].CurAddr.IsValid() {
 		t.Errorf("exit node endpoint: %+v", ps)
 	}
-	if ps[1].UserID != 1 || len(ps[1].Tags) != 1 || ps[1].Shared || ps[0].UserID != 2 || !ps[0].Shared {
+	if ps[1].UserID != 1 || len(ps[1].Tags) != 1 || ps[1].ShareeNode || ps[1].AltSharerUserID != 0 || ps[0].UserID != 2 {
 		t.Errorf("owners: %+v", ps)
+	}
+	if !ps[0].ShareeNode || ps[0].AltSharerUserID != 3 || ps[0].DNSName != "air.tail5678.ts.net" || ps[1].DNSName != "exit-node.tail1234.ts.net" {
+		t.Errorf("sharing: %+v", ps)
+	}
+	if !ps[3].Location || ps[1].Location || ps[2].Location {
+		t.Errorf("location: %+v", ps)
 	}
 	s, err := ParseTailscaleStatus(strings.NewReader(`{"BackendState":"Running","Self":{"UserID":7,"Tags":["tag:router"]}}`))
 	if err != nil || s.UserID != 7 || len(s.Tags) != 1 {
@@ -65,27 +73,43 @@ func TestParseTailscalePeers(t *testing.T) {
 	}
 }
 
-// Only this tailnet's own gear is probed: never a node shared in from
-// another tailnet, and from a user's router only that user's devices and
-// the tailnet's tagged devices.
+// Only this tailnet's own gear is probed: never a sharee node, a node
+// shared in by another user, a Mullvad exit node or a name from another
+// tailnet; from a user's router only that user's devices and the tailnet's
+// tagged devices. Anything unknown is not ours.
 func TestPeerOurs(t *testing.T) {
-	user := TailscaleStatus{UserID: 1}
-	tagged := TailscaleStatus{UserID: 9, Tags: []string{"tag:router"}}
-	old := TailscaleStatus{}
+	const dns = "router.tail1234.ts.net"
+	user := TailscaleStatus{UserID: 1, DNSName: dns}
+	tagged := TailscaleStatus{UserID: 9, Tags: []string{"tag:router"}, DNSName: dns}
+	noName := TailscaleStatus{UserID: 9, Tags: []string{"tag:router"}}
+	mine := func(p TailscalePeer) TailscalePeer {
+		if p.DNSName == "" {
+			p.DNSName = "peer.tail1234.ts.net"
+		}
+		return p
+	}
 	cases := []struct {
 		name string
 		self TailscaleStatus
 		peer TailscalePeer
 		want bool
 	}{
-		{"shared in", user, TailscalePeer{UserID: 1, Shared: true}, false},
-		{"shared in, tagged router", tagged, TailscalePeer{Tags: []string{"tag:server"}, Shared: true}, false},
-		{"own device", user, TailscalePeer{UserID: 1}, true},
-		{"another member's device", user, TailscalePeer{UserID: 2}, false},
-		{"tagged server", user, TailscalePeer{UserID: 9, Tags: []string{"tag:server"}}, true},
-		{"tagged router sees every member", tagged, TailscalePeer{UserID: 2}, true},
-		{"old tailscaled without owners", old, TailscalePeer{UserID: 2}, true},
-		{"old tailscaled, peer without owner", user, TailscalePeer{}, true},
+		{"own device", user, mine(TailscalePeer{UserID: 1}), true},
+		{"own device, name in capitals", user, TailscalePeer{UserID: 1, DNSName: "Peer.TAIL1234.ts.net"}, true},
+		{"another member's device", user, mine(TailscalePeer{UserID: 2}), false},
+		{"tagged server", user, mine(TailscalePeer{UserID: 9, Tags: []string{"tag:server"}}), true},
+		{"tagged router sees every member", tagged, mine(TailscalePeer{UserID: 2}), true},
+		{"sharee node", user, mine(TailscalePeer{UserID: 1, ShareeNode: true}), false},
+		{"sharee node, tagged router", tagged, mine(TailscalePeer{UserID: 2, ShareeNode: true}), false},
+		{"shared in by another user", tagged, mine(TailscalePeer{UserID: 2, AltSharerUserID: 3}), false},
+		{"mullvad exit node", tagged, mine(TailscalePeer{UserID: 2, Location: true}), false},
+		{"mullvad name", tagged, TailscalePeer{UserID: 2, DNSName: "us-nyc-wg-301.mullvad.ts.net"}, false},
+		{"foreign tailnet suffix", tagged, TailscalePeer{UserID: 2, DNSName: "laptop.tail5678.ts.net"}, false},
+		{"peer without a name", tagged, TailscalePeer{UserID: 2}, false},
+		{"peer with a single label", tagged, TailscalePeer{UserID: 2, DNSName: "nas"}, false},
+		{"self without a name", noName, mine(TailscalePeer{UserID: 2}), false},
+		{"owner unknown", TailscaleStatus{DNSName: dns}, mine(TailscalePeer{UserID: 2}), false},
+		{"peer owner unknown", user, mine(TailscalePeer{}), false},
 	}
 	for _, c := range cases {
 		if got := c.peer.Ours(c.self); got != c.want {

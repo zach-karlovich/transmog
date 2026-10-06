@@ -311,28 +311,58 @@ type TailscalePeer struct {
 	// traffic to it is relayed (DERP). For the exit node it is where
 	// tunneled traffic leaves for the internet.
 	CurAddr netip.AddrPort
-	// UserID and Tags say whose device it is (see TailscaleStatus). Shared
-	// is set for a node another tailnet shared in: someone else's gear.
+	// UserID and Tags say whose device it is (see TailscaleStatus).
 	UserID int64
 	Tags   []string
-	Shared bool
+	// DNSName is the peer's MagicDNS name without the trailing dot. A node
+	// shared in from another tailnet keeps that tailnet's suffix.
+	DNSName string
+	// ShareeNode is tailscaled's ShareeNode: the node is in the network
+	// map because its owner is a user this tailnet shared a device TO, and
+	// it might connect to us. Someone else's gear.
+	ShareeNode bool
+	// AltSharerUserID is the user who shared this node into the tailnet
+	// when that is not its owner; zero for a node of this tailnet.
+	AltSharerUserID int64
+	// Location is set for nodes with a location, which are Mullvad exit
+	// nodes offered through Tailscale: not ours.
+	Location bool
 }
 
 // Ours reports whether peer p is this tailnet's own gear from the point of
-// view of self: never a node shared in from another tailnet; when self is
-// a user's device, that user's other devices and the tailnet's tagged
-// devices; when self is tagged (the router's own identity), every device
-// in the tailnet.
+// view of self. Missing or unknown data means not ours: fewer probes, never
+// a probe of someone else's device.
+//
+// A peer is never ours when tailscaled marks it a sharee node, when it was
+// shared in by another user (AltSharerUserID), when it has a location (a
+// Mullvad exit node), or when its MagicDNS suffix (the name after the first
+// label) differs from self's or either name is missing. Among the rest:
+// when self is tagged (the router's own identity), every device; when self
+// is a user's device, that user's other devices and the tailnet's tagged
+// devices.
 func (p TailscalePeer) Ours(self TailscaleStatus) bool {
-	switch {
-	case p.Shared:
+	if p.ShareeNode || p.AltSharerUserID != 0 || p.Location {
 		return false
+	}
+	suffix := dnsSuffix(self.DNSName)
+	if suffix == "" || dnsSuffix(p.DNSName) != suffix {
+		return false
+	}
+	switch {
 	case len(self.Tags) > 0 || len(p.Tags) > 0:
 		return true
 	case self.UserID == 0 || p.UserID == 0:
-		return true // an older tailscaled that does not say: as before
+		return false // owner unknown
 	}
 	return p.UserID == self.UserID
+}
+
+// dnsSuffix is a MagicDNS name's tailnet part ("tail1234.ts.net" for
+// "nas.tail1234.ts.net."), lower case; "" when the name has no dot.
+func dnsSuffix(name string) string {
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	_, suffix, _ := strings.Cut(name, ".")
+	return suffix
 }
 
 // ReadTailscalePeers lists the other nodes in the tailnet.
@@ -350,15 +380,18 @@ func ReadTailscalePeers(ctx context.Context, socket string) ([]TailscalePeer, er
 func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {
 	var doc struct {
 		Peer map[string]struct {
-			HostName       string
-			TailscaleIPs   []string
-			Online         bool
-			ExitNodeOption bool
-			ExitNode       bool
-			CurAddr        string
-			UserID         int64
-			Tags           []string
-			ShareeNode     bool
+			HostName        string
+			TailscaleIPs    []string
+			Online          bool
+			ExitNodeOption  bool
+			ExitNode        bool
+			CurAddr         string
+			UserID          int64
+			Tags            []string
+			DNSName         string
+			ShareeNode      bool
+			AltSharerUserID int64
+			Location        json.RawMessage
 		}
 	}
 	if err := json.NewDecoder(r).Decode(&doc); err != nil {
@@ -369,7 +402,9 @@ func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {
 		cur, _ := netip.ParseAddrPort(p.CurAddr)
 		out = append(out, TailscalePeer{HostName: p.HostName, Addrs: parseAddrs(p.TailscaleIPs), Online: p.Online,
 			ExitNodeOption: p.ExitNodeOption, ExitNode: p.ExitNode, CurAddr: cur,
-			UserID: p.UserID, Tags: p.Tags, Shared: p.ShareeNode})
+			UserID: p.UserID, Tags: p.Tags, DNSName: strings.TrimSuffix(p.DNSName, "."),
+			ShareeNode: p.ShareeNode, AltSharerUserID: p.AltSharerUserID,
+			Location: len(p.Location) > 0 && string(p.Location) != "null"})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].HostName < out[j].HostName })
 	return out, nil
