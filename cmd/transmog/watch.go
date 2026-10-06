@@ -183,10 +183,11 @@ func leakEvents(ctx context.Context, logger *log.Logger) <-chan []platform.Flow 
 		logger.Printf("leak-watch: reading the connection table every %s only: %v", watchEvery, err)
 		return nil
 	}
-	logger.Printf("leak-watch: listening for new connections")
 	if platform.ConntrackEventsModuleMissing() {
 		logger.Printf("leak-watch: the kernel module nf_conntrack_netlink is not loaded, so new-connection events may never arrive "+
 			"(install kmod-nf-conntrack-netlink); until then the table read every %s is the whole feed", watchEvery)
+	} else {
+		logger.Printf("leak-watch: listening for new connections")
 	}
 	out := make(chan []platform.Flow, 64)
 	go func() {

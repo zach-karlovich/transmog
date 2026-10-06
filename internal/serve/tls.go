@@ -25,8 +25,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,10 +74,17 @@ type TailnetTLS struct {
 	first   chan struct{} // closed once the first fetch has been tried
 }
 
+// ErrNoTailscale means there is no tailscaled on this system, so there is
+// no tailnet address to serve HTTPS on and nothing worth logging.
+var ErrNoTailscale = errors.New("tailscaled is not installed")
+
 // TailnetCertFetcher reads the node's name from tailscaled and asks it for
 // the certificate.
 func TailnetCertFetcher(socket string) func(ctx context.Context) (string, []byte, error) {
 	return func(ctx context.Context) (string, []byte, error) {
+		if _, err := os.Stat(socket); errors.Is(err, fs.ErrNotExist) {
+			return "", nil, ErrNoTailscale
+		}
 		st, err := platform.ReadTailscaleStatus(ctx, socket)
 		if err != nil {
 			return "", nil, err
@@ -263,7 +272,7 @@ func (t *TailnetTLS) refresh(ctx context.Context) bool {
 			t.drop(now, "the tailnet name is now "+domain+", the certificate is for "+t.domain)
 		}
 		t.dropUnusable(now)
-		if msg := err.Error(); msg != t.lastErr {
+		if msg := err.Error(); msg != t.lastErr && !errors.Is(err, ErrNoTailscale) {
 			if t.cert != nil {
 				log.Printf("transmog: could not renew the certificate for %s, still serving the one held: %v", t.domain, err)
 			} else {

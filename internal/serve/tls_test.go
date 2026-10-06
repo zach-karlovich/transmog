@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -309,5 +310,14 @@ func TestQuietHandshakes(t *testing.T) {
 		"http: TLS handshake error from 100.64.0.9:1234: EOF\n"
 	if buf.String() != want {
 		t.Fatalf("got\n%s\nwant\n%s", buf.String(), want)
+	}
+}
+
+// A router without tailscaled has no tailnet address: the fetcher says so
+// with ErrNoTailscale, which the refresh does not log.
+func TestCertFetcherWithoutTailscale(t *testing.T) {
+	_, _, err := TailnetCertFetcher(filepath.Join(t.TempDir(), "tailscaled.sock"))(context.Background())
+	if !errors.Is(err, ErrNoTailscale) {
+		t.Fatalf("err = %v, want ErrNoTailscale", err)
 	}
 }
