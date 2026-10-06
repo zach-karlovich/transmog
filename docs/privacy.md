@@ -11,8 +11,8 @@ update check and no crash reporting. The public services below see what any web 
 ## When it runs
 
 A *run* is one pass of all the checks. `transmog serve` (the router agent) runs at start, every 15
-minutes, when the uplink or tunnel changes, every 30 seconds while a login page is in the way, and
-when someone presses Run on the page. `transmog run` on a laptop runs once.
+minutes, when the uplink, the tunnel or the exit node setting changes, after a settings save, every
+30 seconds while a login page is in the way, and when someone presses Run checks on the page. `transmog run` on a laptop runs once.
 
 ## Public services, on every run
 
@@ -73,7 +73,7 @@ that points a probe anywhere else.
 | What | Destination | When |
 |---|---|---|
 | Speed test | `https://speed.cloudflare.com` (`speed.url`): downloads and uploads for about 15 seconds, roughly 50 to 150 MB, plus TCP handshakes to measure latency | Only from the speed button on the page or `transmog run --speed`. At most once every 2 minutes. Never on a schedule. |
-| `transmog setup` | The three IPv4 echo services above (only while an exit node is in use, to measure your home IP), and one `/identity` request to port 32400 of each online tailnet device, to find your Plex server | When you run setup (`install.sh` runs it once). |
+| `transmog setup` | The three IPv4 echo services above (only while an exit node is in use, to measure your home IP), and one `/identity` request to port 32400 of each online tailnet device, to find your Plex server | When you run setup (`install.sh --setup` runs it after installing). |
 | `transmog failtest` | Nothing external. It stops Tailscale for up to 2 minutes and watches the router's connection table. | Only when you run it. |
 
 The page footer links to the project's GitHub page. Your browser only goes there if you click it.
@@ -144,7 +144,11 @@ Set `"page": {"mask_ips": true}` when other people use the router's Wi-Fi. Then:
 - the config view is masked the same way unless the admin is signed in.
 
 LAN and tailnet addresses stay visible, since they are what you need to diagnose a problem and are
-not reachable from the internet. Masking applies when a run or journal entry is recorded, and stored
-runs are written masked too. Runs and journal entries recorded before you turned it on keep the full
-values: reboot to clear run history, and delete `/etc/transmog/journal.log` to clear the journal.
-The command line (`transmog run` over SSH) always shows full values.
+not reachable from the internet.
+
+Masking applies when a run or journal entry is recorded, and again whenever the page shows a run,
+so runs stored before you turned it on are masked on the page too. Journal entries recorded before
+then show public addresses masked, but a Wi-Fi network name in them stays as it was recorded. The
+files on the router keep what they recorded: reboot to clear run history, and delete
+`/etc/transmog/journal.log` to clear the journal. The command line (`transmog run` over SSH) always
+shows full values.

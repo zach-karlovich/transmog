@@ -9,7 +9,7 @@ router. Bug reports with router details are as welcome as code.
 Needs Go (the version in `go.mod`) and make. macOS's own GNU make 3.81 works.
 
 ```sh
-make test          # vet (darwin and linux/arm64), style lint, gofmt, go test -race
+make test          # vet (this machine and linux/arm64), style lint, gofmt, go test -race
 make shellcheck    # the shell scripts (skipped, with a note, without shellcheck)
 make build         # bin/transmog for this machine
 make build-router  # dist/transmog-linux-{arm64,armv7,mipsle,mips,amd64}
@@ -55,8 +55,9 @@ These are the ones a change is most likely to touch. [CLAUDE.md](CLAUDE.md) has 
   check warns.
 - **Report, don't block.** Nothing that can cut internet happens silently; the kill switch is opt-in.
 - **The page never listens on the WAN.** It binds the LAN address and the tailnet address only.
-- **Platform reads are native Go** (`internal/platform`), not parsed `ip` or `route` output. Shell out
-  only to optional tools (iperf3, tcpdump), and treat a missing one as a skip.
+- **Platform reads are native Go** (`internal/platform`), not parsed `ip` or `route` output. The
+  binary runs no other programs. If a future check needs an external tool, a missing one is a skip,
+  not a fail.
 - **Portable scripts:** POSIX sh (no bash features, no `sed -i`, no GNU-only flags) and GNU make
   3.81. `CGO_ENABLED=0` everywhere.
 - **No personal data in commits:** use documentation addresses (203.0.113.x, 198.51.100.x,
