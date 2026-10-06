@@ -162,6 +162,7 @@ fi
 # Look at the router: its CPU and whether it already has a config.
 
 probe=$(remote 'sh -s' <<'EOF'
+umask 077
 # The ELF header of the router's own userland: byte 4 is the class (1: 32
 # bit, 2: 64 bit), byte 5 the byte order (1: little endian, 2: big endian).
 # uname -m alone says "mips" for both byte orders.
@@ -263,7 +264,8 @@ result=$(remote "sh -s -- '$rdir' $seedmode" <<'EOF'
 set -eu
 dir=$1
 seedmode=$2
-umask 022
+# Private by default; installed files get their modes explicitly.
+umask 077
 trap 'rm -rf "$dir"' EXIT
 exec 3>&1 1>&2
 
@@ -290,7 +292,8 @@ case $have in
 	;;
 esac
 
-mkdir -p /etc/transmog /etc/hotplug.d/iface
+mkdir -p /etc/transmog
+(umask 022 && mkdir -p /etc/hotplug.d/iface)
 chmod 700 /etc/transmog
 cp "$bin" /usr/bin/transmog.new
 chmod 755 /usr/bin/transmog.new
@@ -334,7 +337,7 @@ files="/usr/bin/transmog /etc/transmog/ /etc/init.d/transmog /etc/hotplug.d/ifac
 # given another function. Selecting it does not run it: the exit node only
 # changes on the next flip.
 if [ -x /etc/rc.button/switch ] && uci -q get switch-button.@main[0] >/dev/null 2>&1; then
-	mkdir -p /etc/gl-switch.d
+	(umask 022 && mkdir -p /etc/gl-switch.d)
 	cp "$dir/transmog.switch" /etc/gl-switch.d/transmog.sh
 	chmod 755 /etc/gl-switch.d/transmog.sh
 	files="$files /etc/gl-switch.d/transmog.sh"
@@ -404,6 +407,7 @@ fi
 if [ -d /etc/nginx/conf.d ] && [ -x /etc/init.d/nginx ] && command -v nginx >/dev/null 2>&1; then
 	t=/etc/nginx/conf.d/transmog.conf
 	sed -e "s|@LAN@|$lan|g" -e "s|@LANNET@|$lannet|g" "$dir/transmog.nginx" >"$t"
+	chmod 644 "$t"
 	if grep -q '@[A-Z]*@' "$t"; then
 		rm -f "$t"
 		echo "note: the web server block has an unknown placeholder; the page stays at http://$lan:8088/"
@@ -437,6 +441,7 @@ if [ "$setup" = yes ]; then
 fi
 
 remote 'sh -s' <<'EOF'
+umask 077
 /etc/init.d/transmog restart 2>/dev/null
 # 8088 is 1F98 in /proc/net/tcp; state 0A is LISTEN.
 i=0
