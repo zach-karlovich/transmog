@@ -57,22 +57,62 @@ func TestHomeProofControl(t *testing.T) {
 	}
 }
 
+// A pinned http service on the router cannot prove home: the router
+// answers whether or not the tunnel is up. It is no anchor and no control,
+// every probe that needs the proof skips with why, and so does acl-blocked.
+func TestRouterAnchorProvesNothing(t *testing.T) {
+	cfg, err := config.Parse([]byte(`{"router_lan_ip": "192.168.8.1",
+		"services": [{"name": "admin", "host": "192.168.8.1", "probe": "http", "port": 80, "contains": "router"}],
+		"acl": {"blocked": ["100.64.0.40:22"]}}`))
+	if err != nil {
+		t.Fatalf("a router anchor is a note, not an error: %v", err)
+	}
+	if _, ok := cfg.ServiceAnchor(); ok {
+		t.Fatal("a service on the router became the anchor")
+	}
+	nas, _ := nasProof(cfg)
+	proof, control, anchor := homeProof(cfg, checks.Network{}, nas)
+	if control.IsValid() || anchor != nil {
+		t.Fatalf("control %v anchor %v", control, anchor)
+	}
+	if err := proof.Verify(context.Background()); err == nil || !strings.Contains(err.Error(), "on the router") {
+		t.Fatalf("proof: %v", err)
+	}
+	for _, c := range (wiring{cfg: cfg}).checks() {
+		if acl, ok := c.(checks.ACLBlocked); ok {
+			got := acl.Run(context.Background())
+			if got.Status != checks.Skip || !strings.Contains(got.Detail, "cannot prove the path reaches home") {
+				t.Fatalf("acl-blocked: %s %q", got.Status, got.Detail)
+			}
+			return
+		}
+	}
+	t.Fatal("no acl-blocked check")
+}
+
 // The router probes SSH on the tailnet's other online devices, but only
 // its own gear: not the NAS or exit node (they have their own targets),
-// not a node shared in from another tailnet, not another member's device.
+// not a node shared in or out, not a Mullvad exit node, not another
+// tailnet's name, not another member's device.
 func TestPeerTargetsAreOurGear(t *testing.T) {
 	nas, exit := netip.MustParseAddr("100.64.0.10"), netip.MustParseAddr("100.64.0.20")
 	cfg := &config.Config{NAS: config.NAS{Addr: nas}, ExitNode: config.ExitNode{Addr: exit}}
+	peer := func(name string, online bool, user int64, addr string) platform.TailscalePeer {
+		return platform.TailscalePeer{HostName: name, DNSName: name + ".tail1234.ts.net", Online: online, UserID: user,
+			Addrs: []netip.Addr{netip.MustParseAddr(addr)}}
+	}
+	sharee, altShared, mullvad, foreign := peer("sharee", true, 1, "100.64.0.34"), peer("alt", true, 1, "100.64.0.36"),
+		peer("us-nyc-wg-301", true, 1, "100.64.0.37"), peer("visitor", true, 1, "100.64.0.38")
+	sharee.ShareeNode, altShared.AltSharerUserID, mullvad.Location = true, 3, true
+	foreign.DNSName = "visitor.tail5678.ts.net"
+	server := peer("server", true, 9, "100.64.0.35")
+	server.Tags = []string{"tag:server"}
 	ts := platform.TailscaleState{
-		Status: platform.TailscaleStatus{UserID: 1},
+		Status: platform.TailscaleStatus{UserID: 1, DNSName: "router.tail1234.ts.net"},
 		Peers: []platform.TailscalePeer{
-			{HostName: "nas", Online: true, UserID: 1, Addrs: []netip.Addr{nas}},
-			{HostName: "exit", Online: true, UserID: 1, Addrs: []netip.Addr{exit}},
-			{HostName: "phone", Online: true, UserID: 1, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.31")}},
-			{HostName: "asleep", Online: false, UserID: 1, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.32")}},
-			{HostName: "friend", Online: true, UserID: 2, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.33")}},
-			{HostName: "shared", Online: true, UserID: 1, Shared: true, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.34")}},
-			{HostName: "server", Online: true, UserID: 9, Tags: []string{"tag:server"}, Addrs: []netip.Addr{netip.MustParseAddr("100.64.0.35")}},
+			peer("nas", true, 1, nas.String()), peer("exit", true, 1, exit.String()),
+			peer("phone", true, 1, "100.64.0.31"), peer("asleep", false, 1, "100.64.0.32"),
+			peer("friend", true, 2, "100.64.0.33"), sharee, altShared, mullvad, foreign, server,
 		},
 	}
 	w := wiring{cfg: cfg, ts: ts, net: checks.Network{OnRouter: true}}
@@ -190,5 +230,34 @@ func TestRouterDetectorRouterOnly(t *testing.T) {
 	}
 	if RouterDetector(checks.ScopeRouter) == nil {
 		t.Fatal("the router must detect its own LAN address")
+	}
+}
+
+// The kill switch vital is read from fail-closed, not copied from the
+// setting: a setting that is on with its rules missing shows "off".
+func TestKillSwitchState(t *testing.T) {
+	fc := func(status checks.Status, value string) []checks.Result {
+		return []checks.Result{{ID: "egress-ipv4", Status: checks.Pass, Value: "fail-closed"}, {ID: "fail-closed", Status: status, Value: value}}
+	}
+	for _, c := range []struct {
+		setting bool
+		results []checks.Result
+		want    string
+	}{
+		{true, fc(checks.Pass, "fail-closed"), "on"},
+		{false, fc(checks.Pass, "fail-closed"), "on"},
+		{true, fc(checks.Warn, "fail-closed, unmodeled mark"), "on"},
+		{true, fc(checks.Warn, "tunnel down, LAN held"), "on"},
+		{false, fc(checks.Pass, "in tunnel"), "off"},
+		{true, fc(checks.Fail, "fail-open"), "off"},
+		{false, fc(checks.Warn, "tunnel down"), "off"},
+		{true, fc(checks.Fail, "leaking now"), "on (setting)"},
+		{false, fc(checks.Warn, "rules unreadable"), "off (setting)"},
+		{true, fc(checks.Skip, "fail-closed"), "on (setting)"},
+		{false, nil, "off (setting)"},
+	} {
+		if got := killSwitchState(c.setting, c.results); got != c.want {
+			t.Errorf("setting %v, %v: got %q, want %q", c.setting, c.results, got, c.want)
+		}
 	}
 }

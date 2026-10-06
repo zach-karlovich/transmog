@@ -282,6 +282,116 @@ func TestResolveMatrix(t *testing.T) {
 	}
 }
 
+// resolveInputs is every router and laptop situation the resolver can
+// meet: GL intent (or none readable), each tailscaled state, the switch,
+// and a tunnel in config or not.
+func resolveInputs() map[string]Inputs {
+	intents := map[string]Inputs{
+		"GL exit node set":          {Intent: platform.ExitNodeIntent{Enabled: true, ExitNode: exitNode}},
+		"GL no exit node":           {Intent: platform.ExitNodeIntent{Enabled: true}},
+		"GL disabled":               {Intent: platform.ExitNodeIntent{ExitNode: exitNode}},
+		"GL disabled, no exit node": {Intent: platform.ExitNodeIntent{}},
+		"no GL":                     {IntentErr: errors.New("not GL firmware")},
+	}
+	states := map[string]platform.TailscaleState{
+		"absent": tsAbsent, "stopped": tsStopped, "logged out": tsLoggedOut, "exit node": tsExit, "no exit node": tsNoExit,
+		"other exit node": {Status: platform.TailscaleStatus{BackendState: "Running", ExitNode: []netip.Addr{otherNode}}},
+		"unreadable":      {Err: errors.New("refused")},
+		"starting":        {Status: platform.TailscaleStatus{BackendState: "Starting", ExitNode: []netip.Addr{exitNode}}},
+		"empty answer":    {},
+	}
+	out := map[string]Inputs{}
+	for iname, intent := range intents {
+		for sname, ts := range states {
+			for _, tunnel := range []bool{true, false} {
+				for _, sw := range []string{"on", "off", "unreadable"} {
+					for _, router := range []bool{true, false} {
+						in := intent
+						in.Router, in.TS, in.TunnelConfigured = router, ts, tunnel
+						switch sw {
+						case "on":
+							in.SwitchOn = true
+						case "unreadable":
+							in.SwitchErr = errors.New("no switch")
+						}
+						if !router {
+							in.IntentErr = errNotRouter
+						}
+						out[fmt.Sprintf("router %v, %s, tailscaled %s, tunnel %v, switch %s", router, iname, sname, tunnel, sw)] = in
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func resolveBases() map[string]checks.ExpectedProfile {
+	return map[string]checks.ExpectedProfile{
+		"flag home": {Profile: config.ProfileHome, Source: "flag"}, "flag direct": {Profile: config.ProfileDirect, Source: "flag"},
+		"flag none":   {Profile: config.ProfileNone, Source: "flag"},
+		"config home": {Profile: config.ProfileHome, Source: "config"}, "config direct": {Profile: config.ProfileDirect, Source: "config"},
+		"config none": {Profile: config.ProfileNone, Source: "config"},
+		"auto":        {Profile: config.ProfileUnset, Source: "auto"},
+	}
+}
+
+// Standalone rule, not a restatement of Resolve: on the router, a tunnel
+// in config means "none" only when the user said none. Whatever GL and
+// tailscaled say, a configured tunnel that is off is unprotected, never
+// "no tunnel".
+func TestResolveConfiguredTunnelIsNeverNone(t *testing.T) {
+	for bn, base := range resolveBases() {
+		if base.Profile == config.ProfileNone {
+			continue
+		}
+		for name, in := range resolveInputs() {
+			if !in.Router || !in.TunnelConfigured {
+				continue
+			}
+			if got := Resolve(base, in); got.Profile == config.ProfileNone {
+				t.Errorf("%s, %s: resolved none (%s)", bn, name, got.Source)
+			}
+		}
+	}
+}
+
+// Standalone rule: direct and none are never "Protected", even when every
+// check passed. The report holds a pass for every check this tool has.
+func TestDirectAndNoneAreNeverProtected(t *testing.T) {
+	var all []checks.Result
+	ids := map[string]bool{checks.SpeedID: true}
+	for _, c := range (wiring{cfg: config.Default()}).checks() {
+		ids[c.Info().ID] = true
+	}
+	for _, c := range preconditions(checks.ScopeRouter) {
+		ids[c.Info().ID] = true
+	}
+	for id := range ids {
+		all = append(all, checks.Result{ID: id, Status: checks.Pass, Value: "ok"})
+	}
+	n := 0
+	for bn, base := range resolveBases() {
+		for name, in := range resolveInputs() {
+			got := Resolve(base, in)
+			if got.Profile != config.ProfileDirect && got.Profile != config.ProfileNone {
+				continue
+			}
+			for _, off := range []bool{false, true} {
+				n++
+				r := checks.Report{Scope: checks.ScopeRouter, ExpectedEgress: string(got.Profile), ExpectedSource: got.Source,
+					OffRouter: off, Results: all}
+				if v := r.Verdict(); v.Title == checks.TitleProtected || strings.HasPrefix(v.Title, "Protected") {
+					t.Errorf("%s, %s, off router %v: %s is %q", bn, name, off, got.Profile, v.Title)
+				}
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("no direct or none profile resolved")
+	}
+}
+
 // observers answers like three public IP observers run by different
 // operators, all seeing *ip.
 func observers(t *testing.T, ip *netip.Addr) []config.Observer {

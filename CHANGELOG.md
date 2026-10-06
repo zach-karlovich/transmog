@@ -17,23 +17,39 @@ one. Existing configs load unchanged.
   never accepted over plain HTTP. The LAN address stays HTTP.
 - **Leaks seen as they happen:** between runs the router judges every new connection from the
   kernel's connection tracking events, with the 10 second table read kept as a catch-up pass.
-- **The speed test needs a sign-in:** it moves 50 to 150 MB over the uplink, so it is no longer
-  open to everyone on the Wi-Fi. Running the checks stays open.
+- **The speed test needs a sign-in on the router:** it moves 50 to 150 MB over the uplink, so it
+  is no longer open to everyone on the Wi-Fi; a router with no admin password asks you to set one.
+  Running the checks stays open, and on a laptop the speed test does too.
 - **Sign-in failures no longer lock everyone out:** one address is locked after five failures as
-  before; other addresses get a one second hold instead of a five minute lockout.
-- **`acl-blocked` runs without Plex:** the first `http` service with a pinned text serves as the
-  positive control when there is no `nas.host`.
-- **`wan-identity` reads the right uplink:** the UCI interface is matched by device, so a tethered
-  phone or USB modem is read from its own section; more GL.iNet model names are recognized.
-- **Only your own gear is probed:** `acl-blocked` targets exclude devices shared in from other
-  tailnets; a router running as a user's device probes that user's devices and tagged ones.
-- **Reserved addresses cannot join the public IP quorum:** benchmark, documentation and other
-  reserved ranges are rejected.
+  before; other addresses on the same path (LAN or tailnet) wait 1 second after a failure, doubling
+  up to 30 seconds while failures continue, instead of a five minute lockout. Failures on the LAN
+  never hold sign-in over the tailnet.
+- **`acl-blocked` runs without Plex:** the first `http` service on a tailnet address with a
+  pinned text serves as the positive control when there is no `nas.host`. A service on the router
+  never does (it answers whether or not the tunnel reaches home); a config that has only that
+  loads with a note, and the check skips saying why. Each host's known-open port is dialed only
+  after the same routing and proof guard as the targets.
+- **`wan-identity` reads the right uplink:** the UCI interface is matched by device, or by the
+  name netifd gives a PPPoE or 3G uplink (`pppoe-wan`), so a tethered phone is read from its own
+  section and `wan6` is never mistaken for the uplink. A modem whose section cannot be matched
+  reads "hostname unknown" instead of a guess. More GL.iNet model names are recognized.
+- **Only your own gear is probed:** `acl-blocked` targets exclude devices shared into your
+  tailnet, devices of users you shared with, Mullvad exit nodes and any name outside your
+  tailnet's MagicDNS domain; a router running as a user's device probes that user's devices and
+  tagged ones. A device whose ownership tailscaled does not report is left alone.
+- **Reserved addresses cannot join the public IP quorum:** benchmark, documentation, IETF
+  protocol and other reserved ranges are rejected, and an IPv4-mapped IPv6 answer is judged as the
+  IPv4 address it carries. A `home_ip` in a documentation range loads with a note that it looks
+  like an example.
+- **Settings notes:** settings that load but cannot do what they look like (an example `home_ip`,
+  a proof service on the router) are shown under the headline and logged, without stopping
+  anything.
 - **The uplink's gateway is masked** in the journal like the uplink name.
 - **`--keep 0` keeps every run,** the default off the router; the router still keeps 96.
 - **The installer notes a missing CA bundle** and names the package.
 - **Page and names:** "Firewall to the WAN" (was "Open ports"), "Public IP and leaks" and "Router
-  security" everywhere, verdict titles without config keys, the kill switch as a vital, speed as
+  security" everywhere, verdict titles without config keys, the kill switch as a vital (under `home` only, read from
+  the routing rules that `fail-closed` checks, or labeled "setting" when it could not tell), speed as
   "43 down · 36 up Mbps" with the reason for its color, health rows no longer painted red inside
   protection sections, column heads on both strips (kept on phones), the speed test's cost in
   words next to the button, and error messages that say what to do next.

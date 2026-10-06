@@ -7,6 +7,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -167,13 +168,10 @@ func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.Expecte
 	report := checks.Report{
 		Tool: "transmog", Version: a.version, StartedAt: time.Now().UTC(), Scope: a.scope,
 		ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
-		ConfigErrors: a.ConfigErrors(), Fixes: intentFixes(cfg, in),
+		ConfigErrors: a.ConfigErrors(), ConfigNotes: cfg.Notes(), Fixes: intentFixes(cfg, in),
 	}
 	if expect.Profile == config.ProfileUnset {
 		report.ExpectedEgress = "unset"
-	}
-	if a.scope == checks.ScopeRouter {
-		report.KillSwitch = map[bool]string{true: "on", false: "off"}[cfg.KillSwitch]
 	}
 
 	network := a.Network(cfg)
@@ -224,10 +222,33 @@ func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.Expecte
 		cancel()
 	}
 
+	if a.scope == checks.ScopeRouter && expect.Profile == config.ProfileHome {
+		report.KillSwitch = killSwitchState(cfg.KillSwitch, report.Results)
+	}
 	report.OffRouter = checks.QualifyOffRouter(network, report.Results)
 	report.Summary = checks.Summary(report.Results)
 	report.DurationMS = time.Since(report.StartedAt).Milliseconds()
 	return report
+}
+
+// killSwitchState is the kill switch vital: what fail-closed found the LAN
+// does when Tailscale's rules drop ("on": held, "off": it leaks), read
+// from the rules, never assumed from the setting. When fail-closed did not
+// get that far (skipped, rules unreadable, leaking now), the setting is
+// shown and labeled as one: "on (setting)" or "off (setting)".
+func killSwitchState(setting bool, results []checks.Result) string {
+	for _, r := range results {
+		if r.ID != "fail-closed" || r.Status == checks.Skip {
+			continue
+		}
+		switch v := r.Value; {
+		case strings.HasPrefix(v, "fail-closed"), strings.HasPrefix(v, "tunnel down, LAN held"):
+			return "on"
+		case strings.HasPrefix(v, "in tunnel"), strings.HasPrefix(v, "fail-open"), strings.HasPrefix(v, "tunnel down"):
+			return "off"
+		}
+	}
+	return map[bool]string{true: "on (setting)", false: "off (setting)"}[setting]
 }
 
 // runPreconditions runs the captive portal probe first: behind a portal, or

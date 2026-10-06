@@ -34,9 +34,10 @@ Open **settings** in the page header. It shows the running config as a form.
   [reference.md](reference.md#the-status-page)), and a session signed in there is never accepted
   over plain HTTP.
 - **Sessions** live in memory only, end after 15 idle minutes (12 hours at most), and work only from
-  the address that signed in. Five wrong passwords from one address lock it out for five minutes,
-  and every wrong password holds sign-in for one second for everyone, so guessing from many
-  addresses is no faster. The page retries by itself when it lands in that second.
+  the address that signed in. Five wrong passwords from one address lock it out for five minutes.
+  After any wrong password, sign-ins on the same path (the LAN, or the tailnet) wait 1 second,
+  doubling with each further failure in the last 5 minutes up to 30 seconds, so guessing from many
+  addresses stays slow; failures on the LAN never hold sign-in over the tailnet.
 - **A save is validated exactly as at startup,** so the page can never write a config the service
   would refuse. The previous file is kept as `config.json.bak`, and **Restore the previous version**
   brings it back. Changes apply at once, without a restart, except `router_lan_ip`.
@@ -95,7 +96,7 @@ Unknown keys are an error, so a typo never silently falls back to a default.
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `expected_egress` | string | `""` (auto) | `home`, `direct`, `none`, or empty/`auto`. See [Traffic mode](#traffic-mode). |
-| `home_ip` | IPv4 | none | Your home's public IPv4 address, as an IP literal. Under `home`, traffic must exit here. |
+| `home_ip` | IPv4 | none | Your home's public IPv4 address, as an IP literal. Under `home`, traffic must exit here. A documentation address (198.51.100.x, 203.0.113.x, as in these docs) loads, with a note that it looks like an example. |
 | `home_ipv6_prefix` | IPv6 prefix | none | Under `home`, public IPv6 outside this prefix fails (a tunnel bypass). Example `2001:db8:1::/48`. |
 | `router_lan_ip` | private IPv4 | detected on the router, 192.168.8.1 on a laptop | The router's LAN address. See [The router's address](#the-routers-address). Takes effect after a restart. |
 | `router_mac` | MAC | none | The router's LAN MAC, such as `aa:bb:cc:dd:ee:ff`. Lets a laptop prove its gateway is this router. |
@@ -112,7 +113,7 @@ the tailnet is probed.
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `nas.host` | IP | none | The server's tailnet address (100.64.0.0/10), or an address inside `tailnet_routes`. |
-| `nas.plex_port` | int | `32400` | Plex's port. Also the positive control for `acl-blocked` (without a NAS, the first `http` service with `contains` is). |
+| `nas.plex_port` | int | `32400` | Plex's port. Also the positive control for `acl-blocked` (without a NAS, the first `http` service on a tailnet address with `contains` is). |
 | `nas.plex_machine_id` | string | none | Plex's `machineIdentifier`, from `http://<server>:32400/identity`. Optional: without it, `plex-identity` reads the ID and Settings offers it, and every probe that needs proof of home skips until it is set. |
 | `nas.blocked_ports` | list of int | `[22, 445, 5000, 5001]` | Ports that listen on the server (SSH, SMB, NAS admin) that your Tailscale access rules must drop. A real listener that times out is strong proof the rules filter. |
 
@@ -120,13 +121,15 @@ the tailnet is probed.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `exit_node.host` | tailnet IP | none | The exit node's tailnet address. Must be in 100.64.0.0/10 or Tailscale's IPv6 range. On GL.iNet, the side switch turns this one on; without it, the switch turns on the exit node it last turned off. When the router is set to an exit node this does not name, Settings offers it. |
+| `exit_node.host` | tailnet IP | none | The exit node's tailnet address. Must be in 100.64.0.0/10 or Tailscale's IPv6 range. On GL.iNet, the side switch turns this one on. Without it, "on" keeps an exit node chosen in the GL admin panel since, and otherwise turns on the one it last turned off (saved in `/etc/transmog/switch.last`). When the router is set to an exit node this does not name, Settings offers it. |
 | `exit_node.blocked_ports` | list of int | `[22]` | Ports on the exit node the access rules must drop. |
 | `acl.blocked` | list of `ip:port` | `[]` | Extra targets the router must not reach, such as `100.64.0.40:22` (IPv6 as `[addr]:port`). Tailnet addresses, the router, or addresses inside a `tailnet_routes` subnet that `nas.host` shares. |
 
 On the router, SSH on up to 12 other online devices of your own tailnet is added automatically, so a
-device joined later is covered without a config change. Devices shared in from another tailnet and,
-when the router is signed in as a user, other members' untagged devices are left alone.
+device joined later is covered without a config change. Only your own devices count: devices
+shared into your tailnet or belonging to someone you shared with, Mullvad exit nodes, names outside
+your tailnet's MagicDNS domain, devices whose owner tailscaled does not report and, when the router
+is signed in as a user, other members' untagged devices are left alone.
 
 ### DNS (`dns`)
 
@@ -213,8 +216,10 @@ Each service becomes a check named `svc-<name>`.
 - A `blocked` probe needs a `tcp` or `http` service on the same host, as its positive control: a
   timeout alone cannot tell "blocked" from "switched off". A port cannot be both open and blocked.
 - **The path must be proven first.** With `nas.host` set, Plex's identity proves it. Without it, one
-  `http` service needs a `contains` text that only your server returns; the first such service is
-  the proof, and the others wait for it.
+  `http` service on a tailnet address needs a `contains` text that only your server returns; the
+  first such service is the proof, and the others wait for it. A service on the router cannot be
+  the proof, since the router answers even when the tunnel is down: such a config loads, with a
+  note saying so, and the tailnet probes skip until something at home can prove the path.
 - A port you list as open is dropped from the default must-be-blocked list (for example SSH on a
   device you do want to reach).
 

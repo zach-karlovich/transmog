@@ -8,8 +8,8 @@ package checks
 // packet reached the host, i.e. the ACL let it through and nothing happened
 // to be listening. That is a warn, not a pass.
 //
-// Positive control: NAS:32400 (or, without Plex, the http service that
-// proves the path reaches home) must connect in the same run. If it does
+// Positive control: NAS:32400 (or, without Plex, the http service on a
+// tailnet address that proves the path reaches home) must connect in the same run. If it does
 // not, the tailnet path itself is broken and every timeout is meaningless,
 // so the whole result is inconclusive.
 //
@@ -58,8 +58,12 @@ type ACLBlocked struct {
 	// (router scope; nil elsewhere).
 	Offline func(context.Context) map[netip.Addr]bool
 	// HostControls maps a host to a port known to be open on it, proving
-	// the host is up when one of its targets times out.
+	// the host is up when one of its targets times out. Each is dialed only
+	// after the same guard as a target.
 	HostControls map[netip.Addr]netip.AddrPort
+	// NoControl, when set, is why there is no Control although the config
+	// names a candidate (one on the router cannot prove home).
+	NoControl string
 }
 
 func (ACLBlocked) Info() Info {
@@ -81,8 +85,11 @@ func (c ACLBlocked) Run(ctx context.Context) Outcome {
 	if len(c.Targets) == 0 {
 		return skipped("no ACL targets configured")
 	}
-	if !c.Control.IsValid() || c.Proof == nil {
-		return skipped("needs nas.host or an http service with a pinned text: a port that must connect is the positive control for the ACL test")
+	if !c.Control.IsValid() {
+		if c.NoControl != "" {
+			return skipped(c.NoControl)
+		}
+		return skipped("needs nas.host or an http service on a tailnet address with a pinned text: a port that must connect is the positive control for the ACL test")
 	}
 
 	gate := admit(ctx, c.Net, c.Proof, c.Control.Addr())
@@ -106,6 +113,9 @@ func (c ACLBlocked) Run(ctx context.Context) Outcome {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for host, ctl := range c.HostControls {
+		if g := admit(ctx, c.Net, c.Proof, host); !g.allowed {
+			continue // the same guard refuses this host's targets below
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

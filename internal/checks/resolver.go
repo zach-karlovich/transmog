@@ -182,7 +182,7 @@ func (c ResolverIdentity) Run(ctx context.Context) Outcome {
 	}
 	if !config.IsPublic(ip) {
 		return Outcome{Status: Fail, Value: value, Expected: expected,
-			Detail: "the resolver has a private address: DNS is answered on the local network, not by your upstream"}
+			Detail: "the resolver has a reserved or non-public address: DNS is answered on the local network, not by your upstream"}
 	}
 	var local string
 	if c.Local != nil {

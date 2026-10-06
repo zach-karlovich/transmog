@@ -29,6 +29,9 @@ type Report struct {
 	// ConfigErrors lists the problems of a config that did not load: the
 	// run used the defaults instead, and the page links to Settings.
 	ConfigErrors []string `json:"config_errors,omitempty"`
+	// ConfigNotes are settings that loaded but cannot do what they look
+	// like they do (config.Config.Notes), such as an example home_ip.
+	ConfigNotes []string `json:"config_notes,omitempty"`
 	// DurationMS is how long the whole run took, speed test included.
 	DurationMS int64 `json:"duration_ms,omitempty"`
 	// Uplink is the network the run went out on, when it could be read.
@@ -41,9 +44,12 @@ type Report struct {
 	// Fixes are settings the run found out of date that belong to no one
 	// check (the router's exit node setting, read before the checks ran).
 	Fixes []Fix `json:"fixes,omitempty"`
-	// KillSwitch is the kill switch setting the run ran under, "on" or
-	// "off" (router scope only): a fact the page shows as a vital, since
-	// it decides what a tunnel drop does to the LAN.
+	// KillSwitch is what a tunnel drop does to the LAN, as fail-closed read
+	// it from the routing rules: "on" (held) or "off" (it leaks), or the
+	// setting labeled as one, "on (setting)" or "off (setting)", when
+	// fail-closed could not tell. Router scope under the home profile
+	// only; the page shows it as a vital. Runs before 2026-10 stored the
+	// setting as "on" or "off" in every mode.
 	KillSwitch string `json:"kill_switch,omitempty"`
 }
 

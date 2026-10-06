@@ -382,13 +382,19 @@
   }
 
   // Quiet notes under the headline: tunnel checks that are not set up yet,
-  // and a first-run hint. Neither is a problem, so neither is colored.
+  // settings that loaded but cannot do what they look like (config_notes),
+  // and a first-run hint. The checks they affect carry any color.
   function renderNotes(report) {
     const box = $("notes");
     box.replaceChildren();
     if (report && report.expected_egress === "none") {
       const p = el("p", null, "Tunnel checks: not configured, and optional. To send traffic home through a Tailscale exit node, set it up in ");
       p.append(settingsLink("Settings", "expected_egress"), document.createTextNode("."));
+      box.appendChild(p);
+    }
+    for (const n of (report && report.config_notes) || []) {
+      const p = el("p", null, "Settings note: " + n + ". ");
+      p.append(settingsLink("Settings"));
       box.appendChild(p);
     }
     const errs = (state.latest && state.latest.config_errors) || boot.config_errors || [];
@@ -518,15 +524,32 @@
       const m = ping.value.match(/^([\d.]+)\s*ms/);
       add("Home", m ? m[1] + " ms" : ping.value, "", ping.status === "pass" ? "" : ping.status);
     }
-    // What a tunnel drop does to the LAN: with the kill switch off, traffic
-    // uses the hotel network until Tailscale is back.
-    if (report.kill_switch) add("Kill switch", report.kill_switch, report.kill_switch === "off" ? "leaks if the tunnel drops" : "");
+    // What a tunnel drop does to the LAN, as fail-closed read it from the
+    // routing rules; "(setting)" when it could not tell. Only under home,
+    // and not once the router has been switched away from home.
+    const ks = report.kill_switch;
+    if (ks && report.expected_egress === "home" && (!want || want.profile === "home")) {
+      const fc = resultOf(report, "fail-closed");
+      const cls = fc && (fc.status === "fail" || fc.status === "warn") ? fc.status : "";
+      const setting = / \(setting\)$/.test(ks);
+      const on = ks.startsWith("on");
+      let note = on ? "" : "leaks if the tunnel drops";
+      if (!on && !setting && fc && fc.status === "fail") note = "set on, rules missing";
+      if (setting) note = "setting" + (note ? ", " + note : ", not verified");
+      add("Kill switch", on ? "on" : "off", note, cls);
+    }
     const sp = state.speed.length ? state.speed[state.speed.length - 1] : null;
     if (sp && sp.metrics && isNum(sp.metrics.down_mbps)) {
       const k4 = SPEED_MARKS.min_4k_mbps || 0, k1080 = SPEED_MARKS.min_1080p_mbps || 0;
-      const down = sp.metrics.down_mbps;
-      const why = down >= k4 || !k4 ? "" : down >= k1080 ? "below 4K" : "below 1080p";
-      add("Speed", fmt(down, 0) + " down · " + fmt(sp.metrics.up_mbps, 0) + " up", "Mbps" + (why ? ", " + why : ""), sp.status === "pass" ? "" : sp.status);
+      const m = sp.metrics, down = m.down_mbps, up = m.up_mbps;
+      // Every cause of the color, not only download: a fast link whose
+      // latency jumps under load stutters as well.
+      const why = [];
+      if (down === 0) why.push("download failed");
+      else if (k4 && down < k4) why.push(down >= k1080 ? "below 4K" : "below 1080p");
+      if (up === 0 && down > 0) why.push("upload failed");
+      if (isNum(m.idle_ms) && isNum(m.loaded_ms) && m.loaded_ms - m.idle_ms > (SPEED_MARKS.stutter_ms || 100)) why.push("stutters under load");
+      add("Speed", fmt(down, 0) + " down · " + fmt(up, 0) + " up", ["Mbps", ...why].join(", "), sp.status === "pass" ? "" : sp.status);
     }
   }
 
@@ -637,8 +660,12 @@
         if (wait > 0) holdRun(wait);
       } else if (res.status === 401 && speed) {
         // The speed test spends the uplink's data, so it asks for the admin.
-        state.message = body.error || "Sign in to run the speed test.";
+        state.message = body.error ? cap(body.error) : "Sign in to run the speed test.";
         state.messageLink = { text: "Sign in", href: "#settings" };
+      } else if (res.status === 403 && speed) {
+        // A router with no admin password has no one to sign in: a setup
+        // step, not an error.
+        state.message = body.error ? cap(body.error) : "Set a router admin password to enable the speed test.";
       } else {
         state.message = body.error || "Request failed (" + res.status + ")";
         state.error = true;
@@ -1327,7 +1354,9 @@
     const f = $("footer");
     f.replaceChildren(
       el("span", null, "Viewing from " + boot.viewer.addr + " (" + boot.viewer.via + ")"),
-      el("span", null, state.history.length + (state.history.length === 1 ? " run kept" : " runs kept")),
+      // What the page holds, not what the router keeps: the boot data is
+      // capped (500 summaries) and live updates keep a strip's worth.
+      el("span", null, state.history.length > 1 ? "last " + state.history.length + " runs shown" : state.history.length ? "1 run shown" : ""),
       el("span", null, boot.interval_s ? "runs every " + Math.round(boot.interval_s / 60) + " min" : ""),
       repoLink(),
     );

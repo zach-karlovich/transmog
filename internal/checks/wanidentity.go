@@ -67,8 +67,12 @@ func (c WANIdentity) Run(context.Context) Outcome {
 		notes = append(notes, uplink+" uses its factory MAC "+mac.String()+", the same on every network; "+fix)
 	}
 
-	sent, section := c.dhcpHostname(uplink)
+	sent, section, known := c.dhcpHostname(uplink)
 	switch {
+	case !known:
+		status = Warn
+		values = append(values, "hostname unknown")
+		notes = append(notes, section)
 	case sent == "":
 		values = append(values, "no hostname sent")
 	case namesModel(sent):
@@ -81,39 +85,57 @@ func (c WANIdentity) Run(context.Context) Outcome {
 	return Outcome{Status: status, Value: strings.Join(values, ", "), Expected: expected, Detail: strings.Join(notes, "; ")}
 }
 
-// dhcpHostname returns what the uplink's DHCP client sends. OpenWrt's
-// netifd (lib/netifd/proto/dhcp.sh, checked on fw 4.8.1) sends the system
-// hostname when the option is missing or empty, and nothing when it is "*"
-// (GL's default).
-func (c WANIdentity) dhcpHostname(uplink string) (sent, section string) {
+// dhcpHostname returns what the uplink's DHCP client sends and the UCI
+// section that decides it. OpenWrt's netifd (lib/netifd/proto/dhcp.sh,
+// checked on fw 4.8.1) sends the system hostname when the option is
+// missing or empty, and nothing when it is "*" (GL's default). known is
+// false when the section cannot be found or read; section then says why,
+// and nothing is claimed about the hostname.
+func (c WANIdentity) dhcpHostname(uplink string) (sent, section string, known bool) {
 	sections, err := c.ReadNetwork()
 	if err != nil {
-		return "", guessSection(uplink)
+		return "", "the network config could not be read (" + err.Error() + "), so the DHCP hostname is unknown", false
 	}
 	s, ok := uplinkSection(sections, uplink)
 	if !ok {
-		return c.systemHostname(), guessSection(uplink)
+		return "", "section not found: no interface in /etc/config/network is bound to " + uplink +
+			" (a modem's section may name a USB path instead), so the DHCP hostname is unknown", false
+	}
+	switch p := s.Get("proto"); p {
+	case "static", "pppoe", "pppoa", "pptp", "l2tp", "3g":
+		// No DHCP client on this section: no hostname to announce.
+		return "", s.Name, true
+	case "qmi", "ncm", "mbim", "modemmanager", "wwan":
+		// The modem's DHCP runs in a sub-interface netifd creates at
+		// runtime, with options this section does not show.
+		return "", "the uplink is a " + p + " modem (section " + s.Name + "), whose DHCP client is set up at runtime, so the DHCP hostname is unknown", false
 	}
 	switch h := s.Get("hostname"); h {
 	case "*":
-		return "", s.Name
+		return "", s.Name, true
 	case "":
-		return c.systemHostname(), s.Name
+		return c.systemHostname(), s.Name, true
 	default:
-		return h, s.Name
+		return h, s.Name, true
 	}
 }
 
 // uplinkSection finds the interface section bound to the uplink's device:
-// by its device or ifname option (wired, tethered and modem uplinks), or
-// failing that by the conventional name for its kind (a Wi-Fi uplink is
-// bound through the wireless config, which names the network, not the
-// device).
+// by its device or ifname option (wired, tethered and modem uplinks); by
+// the L3 device name netifd gives a point-to-point protocol, "<proto>-<section>"
+// (pppoe-wan, 3g-wan); or failing that by the conventional name for its
+// kind (a Wi-Fi uplink is bound through the wireless config, which names
+// the network, not the device). DHCPv6 sections (wan6) are never the
+// answer: their client sends no IPv4 hostname option, and they share the
+// device with the IPv4 section.
 func uplinkSection(sections []platform.UCISection, uplink string) (platform.UCISection, bool) {
+	var ifaces []platform.UCISection
 	for _, s := range sections {
-		if s.Type != "interface" {
-			continue
+		if s.Type == "interface" && s.Get("proto") != "dhcpv6" {
+			ifaces = append(ifaces, s)
 		}
+	}
+	for _, s := range ifaces {
 		for _, key := range []string{"device", "ifname"} {
 			for _, v := range s.Options[key] {
 				for _, name := range strings.Fields(v) {
@@ -124,26 +146,38 @@ func uplinkSection(sections []platform.UCISection, uplink string) (platform.UCIS
 			}
 		}
 	}
-	guess := guessSection(uplink)
-	for _, s := range sections {
-		if s.Type == "interface" && s.Name == guess {
-			return s, true
+	if proto, name, ok := strings.Cut(uplink, "-"); ok {
+		for _, s := range ifaces {
+			if s.Name == name && (s.Get("proto") == proto || s.Get("proto") == "wwan") {
+				return s, true
+			}
+		}
+	}
+	if guess := guessSection(uplink); guess != "" {
+		for _, s := range ifaces {
+			if s.Name == guess {
+				return s, true
+			}
 		}
 	}
 	return platform.UCISection{}, false
 }
 
 // guessSection is the usual section name for an uplink device on GL
-// firmware: wan for a cable, wwan for a Wi-Fi repeater link, tethering for
-// a phone over USB, and wwan for anything else.
+// firmware: wan for a cable (eth*, br-wan), wwan for a Wi-Fi repeater link,
+// tethering for a phone over USB. Anything else, a cellular modem's wwan0
+// among them (GL names modem sections modem_*), is "": unknown, rather
+// than a guess that reads the wrong section.
 func guessSection(uplink string) string {
 	switch {
-	case strings.HasPrefix(uplink, "eth"):
+	case uplink == "wan", uplink == "br-wan", strings.HasPrefix(uplink, "eth"):
 		return "wan"
 	case strings.HasPrefix(uplink, "usb"), strings.HasPrefix(uplink, "rndis"):
 		return "tethering"
+	case strings.HasPrefix(uplink, "apcli"), strings.HasPrefix(uplink, "wlan"), strings.HasPrefix(uplink, "phy"):
+		return "wwan"
 	}
-	return "wwan"
+	return ""
 }
 
 func (c WANIdentity) systemHostname() string {

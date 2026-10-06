@@ -61,13 +61,15 @@ This is the only packet transmog sends to the upstream network's own equipment; 
   obtains it from Let's Encrypt, which publishes that name in the public certificate logs, as it
   does for every `tailscale cert`. Nothing happens unless HTTPS is enabled for your tailnet.
 - **Your tailnet, only after proof.** First, one request to `http://<nas>:32400/identity` (Plex),
-  or to your first `http` service that has a `contains` text. Nothing else on the tailnet is probed
+  or to your first `http` service on a tailnet address that has a `contains` text. Nothing else on the tailnet is probed
   until that answer matches the identity you pinned, which proves the path really reaches your home.
   Then: a ping to the NAS, connection attempts to the ports that must stay blocked (`nas.blocked_ports`,
   `exit_node.blocked_ports`, `acl.blocked`), on the router port 22 of up to 12 other online devices
   of your own tailnet (which must also be blocked), and your own `services`. Only your gear counts:
-  a device another tailnet shared with you is never probed, and a router signed in as a user probes
-  that user's devices and the tailnet's tagged devices, not another member's laptop.
+  a device shared into your tailnet, a device of someone you shared with, a Mullvad exit node, and
+  any device whose MagicDNS name is not in your tailnet's domain are never probed. A router signed
+  in as a user probes that user's devices and the tailnet's tagged devices, not another member's
+  laptop. When tailscaled does not say who owns a device, it is left alone.
 - **With no tunnel configured,** none of the tailnet probes run.
 
 Targets must be tailnet addresses, inside `tailnet_routes`, or the router. transmog refuses a config

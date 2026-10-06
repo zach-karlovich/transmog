@@ -40,8 +40,9 @@ test" button, which moves 50 to 150 MB over the uplink.
 **Why it matters.** On a tethered phone or a metered hotel plan, anyone on the Wi-Fi (or a guest
 you handed the password to) could run the test in a loop.
 
-**What changed.** Running the checks stays open to the LAN. The speed test now needs a signed-in
-admin; the page asks you to sign in when you press the button without a session, and the button
+**What changed.** Running the checks stays open to the LAN. On the router the speed test now needs
+a signed-in admin (a router with no admin password answers "Set a router admin password to enable
+the speed test"; a laptop stays open); the page asks you to sign in when you press the button without a session, and the button
 shows its cost in words next to it instead of in a tooltip (phones have no tooltips).
 Files: `internal/serve/http.go`, `internal/web/app.js`, `internal/web/index.html`.
 
@@ -56,8 +57,9 @@ switch on. A denial of that page at the moment you need it is a real cost, and t
 only to be on the same Wi-Fi.
 
 **What changed.** The per-address lockout stays (five failures in five minutes locks that address
-for five minutes). The global lockout is now a one second hold after any failure, from anyone,
-which keeps guessing slow without shutting you out. The page retries on its own when it meets the
+for five minutes). The global lockout is now a hold per path (LAN or tailnet): 1 second after a
+failure, doubling with each further failure in five minutes up to 30 seconds, which keeps guessing
+slow without shutting you out, and a LAN neighbor can never hold sign-in over the tailnet. The page retries on its own when it meets the
 hold. The router's password hash, read from `/etc/shadow` for each challenge, is also cached for
 30 seconds (and re-read when the file changes), so a flood of challenge requests does not become a
 flood of reads from a root-only file on flash.
@@ -84,12 +86,14 @@ two to agree. The filter for a usable answer rejected private and carrier-grade 
 the other reserved ranges, so a benchmark address (198.18.0.0/15) or a documentation address
 (192.0.2.0/24) returned by a broken or hostile service could count.
 
-**What changed.** `IsPublic` also rejects 0.0.0.0/8, 192.0.2.0/24, 192.88.99.0/24, 198.18.0.0/15,
-240.0.0.0/4 and the IPv6 discard prefix 100::/64, with a table test. Two documentation ranges,
+**What changed.** `IsPublic` also rejects 0.0.0.0/8, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24,
+198.18.0.0/15, 240.0.0.0/4, the IPv6 discard prefix 100::/64 and the IPv6 documentation block
+3fff::/20, and judges an IPv4-mapped address as the IPv4 address it carries, with a table test. Two documentation ranges,
 198.51.100.0/24 and 203.0.113.0/24, are deliberately still treated as public because this project
 uses them as its stand-in public addresses in tests, docs and the demo (see the project rules). On a
 real network those ranges never appear in a real answer, so the choice costs nothing in practice,
-but it is a deviation from the review's first suggestion and is recorded here as one.
+but it is a deviation from the review's first suggestion and is recorded here as one. A `home_ip`
+in one of them loads with a note that it looks like an example address.
 Files: `internal/config/config.go`, `internal/config/config_test.go`.
 
 ## The router probed every device on your tailnet
@@ -101,9 +105,12 @@ into your tailnet from someone else's.
 **Why it matters.** The project rule is to probe only your own gear. A device shared in by a friend
 is theirs, not yours, even when the probe is harmless.
 
-**What changed.** Targets are chosen by a new rule, `Ours`: never a node shared in from another
-tailnet; when the router runs as a user's device, that user's other devices plus the tailnet's tagged
-devices; when the router has its own tagged identity, every device in the tailnet. The privacy
+**What changed.** Targets are chosen by a new rule, `Ours`. A device is never a target when
+tailscaled marks it a sharee node (owned by someone you shared with), when another user shared it
+in (`AltSharerUserID`), when it has a location (a Mullvad exit node), or when its MagicDNS name is
+outside the router's own tailnet domain. Of the rest: when the router runs as a user's device, that
+user's other devices plus the tailnet's tagged devices; when the router has its own tagged
+identity, every device in the tailnet. Missing data means not a target. The privacy
 document states the rule. The plan first proposed "peers sharing a tag with the router", which
 would have left an untagged home server out; ownership is the better line.
 Files: `internal/platform/tailscale.go`, `internal/agent/wire.go`, `docs/privacy.md`.
@@ -118,8 +125,9 @@ control it knew was the Plex port from `nas.host`. Without Plex the check skippe
 without a Plex server still have something at home worth proving reachable, and the config already
 lets them name it.
 
-**What changed.** The first `http` service with a pinned text (`contains`) now serves as the
-control when there is no NAS, the same service that already anchors the "reaches home" proof. The
+**What changed.** The first `http` service on a tailnet address with a pinned text (`contains`)
+now serves as the control when there is no NAS (never one on the router, which answers whether or
+not the tunnel reaches home), the same service that already anchors the "reaches home" proof. The
 skip message names what it needs: `nas.host` or an `http` service with `contains`.
 Files: `internal/checks/acl.go`, `internal/agent/wire.go`, `docs/checks.md`.
 
@@ -132,8 +140,10 @@ model names (which it uses to warn when the hostname gives the router away) knew
 models.
 
 **What changed.** The section is found by matching its `device` or `ifname` option against the
-live uplink interface, falling back to a better guess (`wan`, `tethering`, `wwan`) only when no
-section matches. The model list covers the current GL.iNet range and plain "openwrt".
+live uplink interface, then by the name netifd gives a point-to-point uplink (`pppoe-wan` is the
+`wan` section), then by a guess (`wan`, `tethering`, `wwan`) only for wired, USB and Wi-Fi names.
+DHCPv6 sections (`wan6`) never count. A modem, or any uplink no section is bound to, reads
+"hostname unknown" with the reason, instead of a claim about a section it did not read. The model list covers the current GL.iNet range and plain "openwrt".
 Files: `internal/checks/wanidentity.go`, `internal/checks/wanexposure_test.go`.
 
 ## Names that said less than the check does
@@ -178,8 +188,8 @@ Both had tests for a few cases.
 **What changed.** The resolver has a table test over the full matrix (every base, place, GL intent,
 seven tailscaled states, tunnel configured or not, several hundred combinations) with rule-based
 assertions, so a change that quietly turns a direct run into "none" fails the build. The kill
-switch plan is applied by a pure function that adds rules before removing any, with a test for the
-order and for a failure part way through.
+switch keeps its existing order, adding rules before removing any; applying a plan is now a pure
+function, with a test for that order and for a failure part way through.
 Files: `internal/agent/profile_test.go`, `cmd/transmog/killswitch.go`, `cmd/transmog/main_test.go`.
 
 ## Addition: HTTPS on the tailnet address
@@ -227,8 +237,11 @@ something needs attention and that every number carries a label.
   ink with a small "health" tag, the section keeps its mark and its summary says "(health)", and
   the red row appears once, in Health. Files: `internal/web/app.js`, `internal/web/app.css`.
 - **The kill switch is a vital.** It was buried in a section value that truncated at "in tunnel
-  (kill swi…". The vitals row now shows "Kill switch: off, leaks if the tunnel drops" (or "on"), and
-  the fail-closed value is just "in tunnel"; the explanation stays in its detail. Files:
+  (kill swi…". Under `home`, the vitals row now shows "Kill switch: off, leaks if the tunnel drops"
+  (or "on"), read from what `fail-closed` found in the routing rules, not copied from the setting:
+  a kill switch that is set on with its rules missing shows "off" in red. When `fail-closed` could
+  not tell, the vital shows the setting and says so. The fail-closed value is just "in tunnel"; the
+  explanation stays in its detail. Files:
   `internal/checks/output.go`, `internal/agent/agent.go`, `internal/checks/failclosed.go`.
 - **Numbers with labels.** The speed vital reads "43 down · 36 up Mbps, below 4K" instead of
   "43 / 36 Mbps" in an unexplained color. Section counts carry "6 of 7 passed" for a pointer or a

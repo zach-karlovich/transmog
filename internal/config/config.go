@@ -301,7 +301,7 @@ func Default() *Config {
 // Load reads path, applies defaults and validates. A missing file is not an
 // error: defaults are returned and found is false, so checks that need
 // site-specific values skip with a reason. warnings lists non-fatal issues
-// (e.g. the file is readable by other users).
+// (e.g. the file is readable by other users, or Notes).
 func Load(path string) (cfg *Config, found bool, warnings []string, err error) {
 	raw, err := os.ReadFile(path)
 	switch {
@@ -325,7 +325,7 @@ func Load(path string) (cfg *Config, found bool, warnings []string, err error) {
 		}
 		return cfg, true, warnings, err
 	}
-	return cfg, true, warnings, nil
+	return cfg, true, append(warnings, cfg.Notes()...), nil
 }
 
 // Errors splits an error from Load or Parse into one line per problem,
@@ -614,23 +614,81 @@ func (c *Config) checkServices(fail func(string, ...any)) {
 		}
 	}
 	if len(c.Services) > 0 && c.NAS.Host == "" {
-		if _, ok := c.ServiceAnchor(); !ok {
-			fail("services: with no nas.host, one http service needs a \"contains\" text that only your server " +
-				"returns; it proves the path reaches your network before anything else is probed")
+		if _, ok := c.pinnedService(func(netip.Addr) bool { return true }); !ok {
+			fail("services: with no nas.host, one http service on a tailnet address needs a \"contains\" text that " +
+				"only your server returns; it proves the path reaches your network before anything else is probed")
 		}
 	}
 }
 
 // ServiceAnchor is the http service whose pinned text proves the path
 // reaches home when there is no Plex server to do it: the first http
-// service with contains set.
+// service with contains set whose address can only be reached through the
+// tailnet (provesHome). A service on the router never qualifies: the
+// router answers whether or not the tunnel is up.
 func (c *Config) ServiceAnchor() (Service, bool) {
+	return c.pinnedService(c.provesHome)
+}
+
+// RouterAnchor is the first http service with contains set when no service
+// qualifies as ServiceAnchor: one the user meant as the proof of home that
+// sits on the router (or anywhere else that cannot prove home). ok is
+// false when there is a real anchor or no pinned service at all.
+func (c *Config) RouterAnchor() (Service, bool) {
+	if _, ok := c.ServiceAnchor(); ok {
+		return Service{}, false
+	}
+	return c.pinnedService(func(netip.Addr) bool { return true })
+}
+
+func (c *Config) pinnedService(where func(netip.Addr) bool) (Service, bool) {
 	for _, s := range c.Services {
-		if s.Probe == ProbeHTTP && s.Contains != "" && s.Addr.IsValid() {
+		if s.Probe == ProbeHTTP && s.Contains != "" && s.Addr.IsValid() && where(s.Addr) {
 			return s, true
 		}
 	}
 	return Service{}, false
+}
+
+// provesHome reports whether an answer from a can only have come through
+// the tailnet: a tailnet address, or an address inside the tailnet route
+// that nas.host is in (the rule probeAddr applies to routed targets).
+// Never the router's own address.
+func (c *Config) provesHome(a netip.Addr) bool {
+	switch {
+	case !a.IsValid() || a == c.RouterAddr:
+		return false
+	case IsTailnet(a):
+		return true
+	}
+	route, routed := c.SubnetRoute(a)
+	nasRoute, nasRouted := c.SubnetRoute(c.NAS.Addr)
+	return routed && nasRouted && route == nasRoute
+}
+
+// Notes lists non-fatal problems of a config that loaded: settings that
+// are accepted but cannot do what they look like they do.
+func (c *Config) Notes() []string {
+	var out []string
+	if ExampleAddr(c.HomeAddr) {
+		out = append(out, "home_ip looks like an example address (a documentation range): set your home's real "+
+			"public IP, or egress will never match it")
+	}
+	if s, ok := c.RouterAnchor(); ok && c.NAS.Host == "" {
+		out = append(out, c.AnchorNote(s))
+	}
+	return out
+}
+
+// AnchorNote explains why service s cannot prove the path reaches home.
+func (c *Config) AnchorNote(s Service) string {
+	where := s.Host + " is not a tailnet address"
+	if s.Addr == c.RouterAddr {
+		where = "it is on the router, which answers whether or not the path reaches home"
+	}
+	return fmt.Sprintf("services %q: its pinned text cannot prove the path reaches home, because %s; "+
+		"tailnet probes skip until nas.host is set or an http service on a tailnet address has \"contains\"",
+		s.Name, where)
 }
 
 func validServiceName(n string) bool {
@@ -705,19 +763,41 @@ func tailnetAddr(host string) (netip.Addr, error) {
 }
 
 // notPublic are ranges that pass IsGlobalUnicast but are never routed on
-// the internet: "this network", TEST-NET-1, 6to4 relay anycast, the
-// benchmarking range, class E, and IPv6's discard-only block. An observer
-// answering from one of them is broken or spoofed, and must not join the
-// egress quorum. TEST-NET-2 and TEST-NET-3 (198.51.100.0/24, 203.0.113.0/24)
-// and 2001:db8::/32 stay public on purpose: this project uses them as the
-// stand-ins for real public addresses in tests, docs and the demo.
+// the internet: "this network", IETF protocol assignments, TEST-NET-1, 6to4
+// relay anycast, the benchmarking range, class E, IPv6's discard-only block
+// and its newer documentation block. An observer answering from one of them
+// is broken or spoofed, and must not join the egress quorum. TEST-NET-2 and
+// TEST-NET-3 (198.51.100.0/24, 203.0.113.0/24) and 2001:db8::/32 stay public
+// on purpose: this project uses them as the stand-ins for real public
+// addresses in tests, docs and the demo (see ExampleAddr).
 var notPublic = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("192.88.99.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+// exampleRanges are the documentation ranges IsPublic accepts on purpose.
+var exampleRanges = []netip.Prefix{
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+// ExampleAddr reports whether a is in a documentation range that IsPublic
+// still accepts (see notPublic): fine in a test, a mistake in a real config.
+func ExampleAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range exampleRanges {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsPublic reports whether a is a globally routable unicast address: not
@@ -725,10 +805,10 @@ var notPublic = []netip.Prefix{
 // the reserved ranges in notPublic. Checks use it to reject nonsense
 // answers from public observers.
 func IsPublic(a netip.Addr) bool {
+	a = a.Unmap() // ::ffff:100.64.0.1 is CGNAT, not public
 	if !a.IsGlobalUnicast() || a.IsPrivate() || IsTailnet(a) {
 		return false
 	}
-	a = a.Unmap()
 	for _, p := range notPublic {
 		if p.Contains(a) {
 			return false
