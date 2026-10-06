@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
@@ -164,7 +165,7 @@ func (w wiring) checks() []checks.Check {
 			Targets:      withoutServices(cfg, append(aclTargets(cfg), w.peerTargets()...)),
 			Offline:      w.offlinePeers(),
 			HostControls: hostControls(cfg),
-			NoControl:    noControl(cfg),
+			NoControl:    noControl(cfg, network),
 		},
 		checks.TailscaleKey{State: w.tailscale},
 		checks.TailnetRoutes{
@@ -250,9 +251,24 @@ func homeProof(cfg *config.Config, network checks.Network, nas *checks.NASProof)
 		}
 		return nas, netip.AddrPort{}, nil
 	}
+	if note := ownAnchor(spec, network); note != "" {
+		return unproven(note), netip.AddrPort{}, nil
+	}
 	_, client, _ := serviceSource(cfg, network)
 	anchor = &checks.ServiceProof{Client: client, Spec: spec}
 	return anchor, netip.AddrPortFrom(spec.Addr, uint16(spec.Port)), anchor
+}
+
+// ownAnchor is why an anchor on one of this device's own addresses (the
+// router's tailnet address, say) cannot prove home: it answers whether or
+// not the path gets there. The config cannot know these addresses, so the
+// run checks them. Empty when the anchor is elsewhere.
+func ownAnchor(s config.Service, network checks.Network) string {
+	if !slices.Contains(checks.OwnAddrs(network), s.Addr) {
+		return ""
+	}
+	return fmt.Sprintf("services %q: its pinned text cannot prove the path reaches home, because %s is this device's own address; "+
+		"tailnet probes skip until nas.host is set or an http service on another tailnet device has \"contains\"", s.Name, s.Host)
 }
 
 // unproven is the proof when the only candidate cannot prove home (see
@@ -290,8 +306,14 @@ func serviceChecks(cfg *config.Config, network checks.Network, proof checks.Prov
 
 // noControl is acl-blocked's skip reason when the config's only candidate
 // for a positive control cannot prove home; empty otherwise.
-func noControl(cfg *config.Config) string {
-	if s, ok := cfg.RouterAnchor(); ok && !cfg.NAS.Addr.IsValid() {
+func noControl(cfg *config.Config, network checks.Network) string {
+	if cfg.NAS.Addr.IsValid() {
+		return ""
+	}
+	if s, ok := cfg.ServiceAnchor(); ok {
+		return ownAnchor(s, network)
+	}
+	if s, ok := cfg.RouterAnchor(); ok {
 		return cfg.AnchorNote(s)
 	}
 	return ""

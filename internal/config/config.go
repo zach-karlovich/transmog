@@ -653,7 +653,8 @@ func (c *Config) pinnedService(where func(netip.Addr) bool) (Service, bool) {
 // provesHome reports whether an answer from a can only have come through
 // the tailnet: a tailnet address, or an address inside the tailnet route
 // that nas.host is in (the rule probeAddr applies to routed targets).
-// Never the router's own address.
+// Never router_lan_ip. The router's own tailnet address is known only at
+// run time, so the run refuses an anchor there (agent.homeProof).
 func (c *Config) provesHome(a netip.Addr) bool {
 	switch {
 	case !a.IsValid() || a == c.RouterAddr:

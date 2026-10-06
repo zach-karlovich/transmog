@@ -534,7 +534,9 @@
       const setting = / \(setting\)$/.test(ks);
       const on = ks.startsWith("on");
       let note = on ? "" : "leaks if the tunnel drops";
-      if (!on && !setting && fc && fc.status === "fail") note = "set on, rules missing";
+      // "fail-open" is fail-closed's word for a kill switch that is set but
+      // whose rules are missing; older runs have no such distinction.
+      if (!on && !setting && fc && String(fc.value || "").startsWith("fail-open")) note = "set on, rules missing";
       if (setting) note = "setting" + (note ? ", " + note : ", not verified");
       add("Kill switch", on ? "on" : "off", note, cls);
     }

@@ -416,8 +416,14 @@ func (h *Handler) startRun(w http.ResponseWriter, r *http.Request) {
 	// Elsewhere (a laptop, the demo) there is no admin and it stays open.
 	// Plain runs stay open to the LAN.
 	if req.Speed && h.auth != nil && !h.auth.Session(r) {
-		if ok, _ := h.auth.Available(); !ok {
-			writeJSON(w, http.StatusForbidden, apiError{"Set a router admin password to enable the speed test"})
+		if ok, why := h.auth.Available(); !ok {
+			msg := "Set a router admin password to enable the speed test"
+			if !strings.Contains(why, "has no password set") {
+				// A password exists but cannot be checked here (an
+				// unsupported hash format, an unreadable file).
+				msg = "The speed test needs an admin sign-in, which is not available on this router: " + why
+			}
+			writeJSON(w, http.StatusForbidden, apiError{msg})
 			return
 		}
 		writeJSON(w, http.StatusUnauthorized, apiError{"sign in to run the speed test: it moves 50 to 150 MB through this connection"})

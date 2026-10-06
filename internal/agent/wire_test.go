@@ -90,6 +90,31 @@ func TestRouterAnchorProvesNothing(t *testing.T) {
 	t.Fatal("no acl-blocked check")
 }
 
+// An anchor on the router's own tailnet address answers whether or not the
+// path reaches home, so it proves nothing either; only the run can tell.
+func TestOwnTailnetAnchorProvesNothing(t *testing.T) {
+	cfg, err := config.Parse([]byte(`{"services": [{"name": "self", "host": "100.64.0.9", "probe": "http", "port": 8088, "contains": "transmog"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := checks.Network{Locals: []platform.LocalAddr{{Interface: "tailscale0", Addr: netip.MustParseAddr("100.64.0.9")}}}
+	nas, _ := nasProof(cfg)
+	proof, control, anchor := homeProof(cfg, network, nas)
+	if control.IsValid() || anchor != nil {
+		t.Fatalf("control %v anchor %v", control, anchor)
+	}
+	if err := proof.Verify(context.Background()); err == nil || !strings.Contains(err.Error(), "own address") {
+		t.Fatalf("proof: %v", err)
+	}
+	if note := noControl(cfg, network); !strings.Contains(note, "own address") {
+		t.Fatalf("noControl = %q", note)
+	}
+	// The same service on another tailnet device is a fine anchor.
+	if _, control, _ := homeProof(cfg, checks.Network{}, nas); !control.IsValid() {
+		t.Fatal("an anchor elsewhere on the tailnet lost its control")
+	}
+}
+
 // The router probes SSH on the tailnet's other online devices, but only
 // its own gear: not the NAS or exit node (they have their own targets),
 // not a node shared in or out, not a Mullvad exit node, not another

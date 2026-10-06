@@ -195,8 +195,9 @@ func readReport(path string) (checks.Report, error) {
 	return r, nil
 }
 
-// Add stores a report. It is kept in memory even if writing the file fails,
-// so the page stays current; the error is returned for logging.
+// Add stores a report. While it is among the newest in memory it is kept
+// even if writing the file fails, so the page stays current; the error is
+// returned for logging.
 func (s *Store) Add(r checks.Report) error {
 	path := filepath.Join(s.dir, "run-"+RunID(r)+".json")
 	err := checks.WriteJSON(path, r)
@@ -208,9 +209,15 @@ func (s *Store) Add(r checks.Report) error {
 	s.runs = append(s.runs, stored{sum: Summarize(r), path: path, report: &r})
 	s.prune()
 	// The run that just left the newest mem keeps only its summary; Get
-	// reads it back from its file.
+	// reads it back from its file. One whose file could not be written has
+	// nothing to read back, so it goes entirely rather than linger in the
+	// history as a run that cannot be opened.
 	if i := len(s.runs) - s.mem - 1; i >= 0 {
-		s.runs[i].report = nil
+		if s.runs[i].path == "" {
+			s.runs = append(s.runs[:i], s.runs[i+1:]...)
+		} else {
+			s.runs[i].report = nil
+		}
 	}
 	if p, ok := speedPointOf(r); ok {
 		s.speed = append(s.speed, p)

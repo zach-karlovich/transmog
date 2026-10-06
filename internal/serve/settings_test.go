@@ -163,6 +163,13 @@ func TestSpeedTestNeedsAPasswordOnTheRouter(t *testing.T) {
 	if code, _ := e.post(t, "/api/run", `{"speed": false}`); code != http.StatusAccepted {
 		t.Fatalf("plain run without a password: %d", code)
 	}
+	// A password stored in a format sign-in cannot check is not "no
+	// password": the reply must not tell the user to set one.
+	yescrypt := newSettingsEnvHash(t, "$y$j9T$abcdefghijklmnop$0123456789abcdefghijklmnopqrstuvwxyzABCDE")
+	if code, out := yescrypt.post(t, "/api/run", `{"speed": true}`); code != http.StatusForbidden ||
+		strings.Contains(out["error"].(string), "Set a router admin password") {
+		t.Fatalf("speed with an unsupported hash: %d %v", code, out)
+	}
 	laptop := newSettingsEnv(t, func(s *Site) { s.Auth = nil })
 	if code, out := laptop.post(t, "/api/run", `{"speed": true}`); code != http.StatusAccepted {
 		t.Fatalf("speed without Auth: %d %v", code, out)

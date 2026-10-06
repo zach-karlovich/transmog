@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -106,5 +107,36 @@ func TestBootHistoryIsCapped(t *testing.T) {
 	}
 	if n := len(store.History()); n != total {
 		t.Errorf("full history: %d", n)
+	}
+}
+
+// A run whose file could not be written is dropped once it leaves memory,
+// so the history never lists a run that cannot be opened.
+func TestUnwrittenRunLeavesWithItsReport(t *testing.T) {
+	dir := t.TempDir()
+	s, err := openStore(dir, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	lost := report(t0, checks.Pass, checks.Pass)
+	if err := s.Add(lost); err == nil {
+		t.Skip("the directory is still writable (running as root?)")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(report(t0.Add(time.Minute), checks.Pass, checks.Pass)); err != nil {
+		t.Fatal(err)
+	}
+	for _, sum := range s.History() {
+		if sum.ID == RunID(lost) {
+			t.Fatal("the unwritten run is still listed after leaving memory")
+		}
+	}
+	if _, ok := s.Get(RunID(lost)); ok {
+		t.Fatal("the unwritten run can still be fetched")
 	}
 }
