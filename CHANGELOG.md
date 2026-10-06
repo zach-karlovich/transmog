@@ -5,6 +5,33 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
+## v0.2.0 (unreleased: prepared 2026-10-05, dated when tagged)
+
+The first public release. transmog now installs on any OpenWrt router, not only the GL.iNet Beryl
+AX, and is useful without a tunnel or a config.
+
+**Moving over:** existing configs load unchanged, and an update never touches the router's config.
+The check `on-beryl` is now `on-router` (and the report key `off_beryl` is `off_router`); stored
+runs with the old names still load. `make deploy-beryl` and friends are now `make deploy`,
+`make uninstall` and `make build-router` (the old names still work).
+
+- **Works without a tunnel:** with no Tailscale exit node and no config, transmog checks the
+  router's own security and privacy settings and reports the public IP traffic leaves from. The
+  tunnel checks skip, saying what they need, until a tunnel is configured.
+- **No config needed:** the router's LAN address is found automatically, and a missing or broken
+  config no longer stops the service: it runs with defaults and the page says what to fix.
+- **Install on any OpenWrt router:** `sh install.sh` opens one ssh connection (one password
+  prompt), picks the binary for the router's CPU (arm64, armv7, mipsle, mips or amd64), and adds
+  the GL.iNet extras (side switch, http://transmog/) only on GL firmware. It no longer prompts
+  during install (`--setup` runs the guided setup) and no longer needs a recent scp.
+- **One release archive** holds every router binary and the installer, with SHA256SUMS.
+- **Security fixes** in the page's web server block and the installer's handling of temporary
+  files. See SECURITY.md for how to report a problem.
+- **For contributors:** CI on Linux and macOS, CONTRIBUTING.md, a style lint in `make test`, and
+  `tools/openwrt-vm.sh`, a throwaway stock OpenWrt router under qemu for testing installs.
+
+Also in this release, from before the public preparation:
+
 - **The headline never claims more than a run proved:** "Not protected: direct mode" whenever the
   side switch is toward the dot (or no exit node is set), however clean the run; before this, a direct
   run read "Protected, with warnings". The page follows GL's exit node setting and the switch live,

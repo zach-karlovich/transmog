@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # macOS runs the Makefile under its own GNU make 3.81; Linux runs the
+    # router builds and shellcheck too.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: make test (vet, lint, gofmt, go test -race)
+        run: make test
+      - name: Router builds (arm64, armv7, mipsle, mips, amd64)
+        if: runner.os == 'Linux'
+        run: make build-router
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq shellcheck; }
+          shellcheck --shell=sh deploy/*.sh deploy/transmog.init deploy/transmog.hotplug deploy/transmog.switch tools/*.sh
+
+  gitleaks:
+    # Secret scan of the tree and the whole history, with the repository's
+    # rules. Skipped while there is no .gitleaks.toml.
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks
+        run: |
+          if [ ! -f .gitleaks.toml ]; then
+            echo "no .gitleaks.toml; secret scan skipped"
+            exit 0
+          fi
+          base=https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION
+          tarball=gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$tarball"
+          curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          sha256sum --ignore-missing -c "gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          tar -xzf "$tarball" gitleaks
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/gitleaks" dir . --config .gitleaks.toml --redact --no-banner
+          "$RUNNER_TEMP/gitleaks" git . --config .gitleaks.toml --redact --no-banner

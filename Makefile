@@ -10,44 +10,89 @@ GOFLAGS_BUILD := -trimpath -mod=readonly
 LDFLAGS       := -s -w -X main.version=$(VERSION)
 GOBUILD       := CGO_ENABLED=0 go build $(GOFLAGS_BUILD) -ldflags "$(LDFLAGS)"
 
-BERYL ?= root@192.168.8.1
+# The router to install on (any ssh destination), and the router CPUs to
+# build for. install.sh picks the binary that matches the router.
+#   arm64   GL.iNet MT3000, MT6000 and other recent routers
+#   armv7   32-bit ARM (ipq40xx, mvebu)
+#   mipsle  MediaTek ramips (MT7621, MT7628)
+#   mips    Atheros/Qualcomm ath79
+#   amd64   x86 routers and the OpenWrt test VM
+ROUTER       ?= root@192.168.8.1
+ifdef BERYL
+ROUTER := $(BERYL)
+endif
+ROUTER_ARCHS := arm64 armv7 mipsle mips amd64
+ARCHS        ?= $(ROUTER_ARCHS)
+OUT          ?= dist
+INSTALL_FLAGS ?=
 
-.PHONY: build build-linux-amd64 build-beryl deploy-beryl uninstall-beryl release demo demo-gif test vet clean
+# A binary over this size gets a warning: router flash is small.
+MAX_BYTES := 10485760
+
+.PHONY: build build-router build-linux-amd64 deploy uninstall release demo demo-gif \
+	test vet lint shellcheck clean build-beryl deploy-beryl uninstall-beryl
 
 build:
 	$(GOBUILD) -o bin/$(BINARY) $(PKG)
 
+# Router binaries in $(OUT)/transmog-linux-<arch>. One arch: ARCHS=arm64.
+build-router:
+	@mkdir -p $(OUT)
+	@for a in $(ARCHS); do \
+		case $$a in \
+		arm64 | amd64) goenv="GOARCH=$$a" ;; \
+		armv7) goenv="GOARCH=arm GOARM=7" ;; \
+		mipsle | mips) goenv="GOARCH=$$a GOMIPS=softfloat" ;; \
+		*) echo "build-router: unknown arch $$a (known: $(ROUTER_ARCHS))"; exit 1 ;; \
+		esac; \
+		echo "linux/$$a: $$goenv"; \
+		env GOOS=linux $$goenv $(GOBUILD) -o $(OUT)/$(BINARY)-linux-$$a $(PKG) || exit 1; \
+	done
+
 build-linux-amd64:
-	GOOS=linux GOARCH=amd64 $(GOBUILD) -o dist/$(BINARY)-linux-amd64 $(PKG)
+	@$(MAKE) --no-print-directory build-router ARCHS=amd64
 
-# GL.iNet Beryl AX (GL-MT3000): linux/arm64.
-build-beryl:
-	GOOS=linux GOARCH=arm64 $(GOBUILD) -o dist/$(BINARY)-linux-arm64 $(PKG)
-
-# Install or update on the Beryl: binary, config, procd service, WAN hotplug.
-deploy-beryl: build-beryl
-	BERYL=$(BERYL) sh deploy/install.sh
+# Install or update on a router: binary, procd service, WAN hotplug, and on
+# GL.iNet the side switch and http://transmog/. Keeps the router's config.
+#   make deploy ROUTER=root@192.168.8.1 ARCHS=arm64 INSTALL_FLAGS=--setup
+deploy: build-router
+	sh deploy/install.sh $(INSTALL_FLAGS) $(ROUTER)
 
 # Remove it from the router (keeps /etc/transmog: config and journal).
-uninstall-beryl:
-	sh deploy/install.sh --uninstall $(BERYL)
+uninstall:
+	sh deploy/install.sh --uninstall $(ROUTER)
 
-# Release archives for GL.iNet arm64 routers (and amd64 for testing), each
-# with the binary, install.sh at the top, the deploy scripts, the example
-# config and the docs; plus SHA256SUMS. Install from an unpacked archive:
-#   sh install.sh root@192.168.8.1
-release: test
-	rm -rf dist/release && mkdir -p dist/release
-	for arch in arm64 amd64; do \
-		name=$(BINARY)-$(VERSION)-linux-$$arch; dir=dist/release/$$name; \
-		mkdir -p $$dir/deploy && \
-		GOOS=linux GOARCH=$$arch $(GOBUILD) -o $$dir/$(BINARY) $(PKG) && \
-		cp deploy/install.sh $$dir/ && \
-		cp deploy/transmog.init deploy/transmog.hotplug deploy/transmog.switch deploy/transmog.nginx $$dir/deploy/ && \
-		cp -R docs $$dir/ && cp config.local.json.example README.md CHANGELOG.md LICENSE $$dir/ && \
-		COPYFILE_DISABLE=1 tar -C dist/release -czf dist/release/$$name.tar.gz $$name && \
-		rm -rf $$dir || exit 1; \
-	done
+# Old names, from when only the Beryl AX was supported.
+build-beryl:
+	@$(MAKE) --no-print-directory build-router ARCHS=arm64
+deploy-beryl: deploy
+uninstall-beryl: uninstall
+
+# One archive for every router, so the install is the same everywhere. Its
+# name has no version, so the latest release always has the same URL:
+#   curl -fsSL https://github.com/<owner>/transmog/releases/latest/download/transmog.tar.gz | tar xz
+#   sh transmog/install.sh
+# It holds install.sh at the top, bin/transmog-linux-<arch> for each router
+# CPU (install.sh copies only the one the router needs), the deploy scripts,
+# the example config, the docs and a VERSION file. Plus SHA256SUMS.
+release: test shellcheck
+	rm -rf dist/release
+	@noxattrs=; if tar --no-xattrs -cf - Makefile >/dev/null 2>&1; then noxattrs=--no-xattrs; fi; \
+	name=$(BINARY); dir=dist/release/$$name; \
+	mkdir -p $$dir/bin $$dir/deploy && \
+	echo $(VERSION) >$$dir/VERSION && \
+	$(MAKE) --no-print-directory build-router ARCHS="$(ROUTER_ARCHS)" OUT=$$dir/bin && \
+	cp deploy/install.sh $$dir/ && \
+	cp deploy/transmog.init deploy/transmog.hotplug deploy/transmog.switch deploy/transmog.nginx $$dir/deploy/ && \
+	cp -R docs $$dir/ && cp config.local.json.example README.md CHANGELOG.md LICENSE $$dir/ && \
+	echo "binaries:" && \
+	for f in $$dir/bin/*; do \
+		size=`wc -c <$$f | tr -d ' '`; \
+		echo "  `basename $$f`  $$((size / 1024)) KB"; \
+		if [ $$size -gt $(MAX_BYTES) ]; then echo "  warning: `basename $$f` is over 10 MB; router flash is small"; fi; \
+	done && \
+	COPYFILE_DISABLE=1 tar $$noxattrs -C dist/release -czf dist/release/$$name.tar.gz $$name && \
+	rm -rf $$dir
 	cd dist/release && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } >SHA256SUMS
 	@ls -l dist/release
 
@@ -59,7 +104,40 @@ vet:
 	go vet ./...
 	GOOS=linux GOARCH=arm64 go vet ./...
 
-test: vet
+# Style rules from CONTRIBUTING.md, checked byte by byte so BSD and GNU grep
+# agree: no em dash (U+2014) or emoji anywhere in the sources, docs and
+# scripts, and no en dash (U+2013) in prose. The en dash is the page's "no
+# value" and skip mark, allowed at the start of a string: quoted alone, or
+# followed by a space.
+LINT_FIND = find . \( -path ./.git -o -path ./.claude -o -path ./dist -o -path ./bin -o -path ./runs -o -name node_modules \) -prune -o -type f
+lint:
+	@em=`printf '\342\200\224'`; en=`printf '\342\200\223'`; \
+	emoji=`printf '\360\237'`; vs16=`printf '\357\270\217'`; \
+	check=`printf '\342\234\205'`; cross=`printf '\342\235\214'`; sparkles=`printf '\342\234\250'`; \
+	files=`$(LINT_FIND) \( -name '*.md' -o -name '*.go' -o -name '*.sh' -o -name '*.yml' -o -name '*.mjs' -o -name Makefile \
+		-o -path './internal/web/*' -o -path './deploy/*' -o -path './.github/*' \) \
+		! -name '*.png' ! -name '*.gif' ! -name '*.ico' -print`; \
+	prose=`$(LINT_FIND) \( -name '*.md' -o -name '*.go' -o -path './internal/web/*.js' \) -print`; \
+	bad=0; \
+	if LC_ALL=C grep -nF -e "$$em" -e "$$emoji" -e "$$vs16" -e "$$check" -e "$$cross" -e "$$sparkles" $$files; then \
+		echo "lint: em dash (U+2014) or emoji above; use a colon, comma, parentheses or a new sentence"; bad=1; \
+	fi; \
+	hits=`LC_ALL=C grep -nF -e "$$en" $$prose | LC_ALL=C sed -e "s/\"$$en\"//g" -e "s/\"$$en //g" | LC_ALL=C grep -F -e "$$en"`; \
+	if [ -n "$$hits" ]; then \
+		echo "$$hits"; echo "lint: en dash (U+2013) above; it is only allowed as the \"no value\" mark at the start of a string"; bad=1; \
+	fi; \
+	exit $$bad
+
+# Shell scripts are POSIX sh. Skipped, with a note, without shellcheck.
+SHELL_SCRIPTS = deploy/install.sh deploy/transmog.init deploy/transmog.hotplug deploy/transmog.switch tools/openwrt-vm.sh
+shellcheck:
+	@if command -v shellcheck >/dev/null 2>&1; then \
+		shellcheck --shell=sh $(SHELL_SCRIPTS) && echo "shellcheck: clean"; \
+	else \
+		echo "shellcheck: not installed, skipped (brew install shellcheck, or apt install shellcheck)"; \
+	fi
+
+test: vet lint
 	@unformatted=`gofmt -l .`; if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
 	go test -race -count=1 -mod=readonly ./...
 
