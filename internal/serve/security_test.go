@@ -52,8 +52,8 @@ func TestCheckBindNeverServesTheUplink(t *testing.T) {
 		{"127.0.0.1:8088", true, true},
 		{"192.168.8.1:8088", true, true},
 		{"100.64.0.7:8088", true, true},          // tailscale0
-		{"100.64.0.77:8088", true, false},       // CGNAT address on the uplink
-		{"100.64.0.77:8088", false, false},      // refused off the router too: not a Tailscale interface
+		{"100.64.0.77:8088", true, false},        // CGNAT address on the uplink
+		{"100.64.0.77:8088", false, false},       // refused off the router too: not a Tailscale interface
 		{"10.20.0.5:8088", true, false},          // the upstream network, private but the WAN
 		{"0.0.0.0:8088", true, false},            // wildcard
 		{"192.168.8.99:8088", true, false},       // not on any interface (retried later)
