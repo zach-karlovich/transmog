@@ -3,7 +3,6 @@ package checks
 import (
 	"fmt"
 	"net/netip"
-	"strings"
 
 	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
@@ -54,19 +53,6 @@ type Path struct {
 // mullvadRange is where the Mullvad app assigns WireGuard tunnel addresses.
 var mullvadRange = netip.MustParsePrefix("10.64.0.0/10")
 
-// tunnelPrefixes are interface names used by VPN and overlay tunnels on
-// macOS and Linux.
-var tunnelPrefixes = []string{"utun", "tun", "wg", "tailscale", "ipsec", "ppp", "gpd", "zt"}
-
-func isTunnelInterface(name string) bool {
-	for _, p := range tunnelPrefixes {
-		if strings.HasPrefix(name, p) {
-			return true
-		}
-	}
-	return false
-}
-
 // PathTo asks the routing table which source address and interface would be
 // used to reach dst. No packets are sent.
 func (n Network) PathTo(dst netip.Addr) Path {
@@ -79,15 +65,15 @@ func (n Network) PathTo(dst netip.Addr) Path {
 	switch {
 	case dst == n.RouterAddr && n.OnRouterLAN():
 		p.Kind = PathRouter // the router itself, directly on our LAN
-	case p.OnLink && !isTunnelInterface(p.Interface):
+	case p.OnLink && !platform.IsTunnelInterface(p.Interface):
 		p.Kind = PathOther
 	case n.OnRouter && config.IsTailnet(src):
 		p.Kind = PathRouter // the router's own tailscale0 is the path we want to test
 	case config.IsTailnet(src):
 		p.Kind, p.Tunnel = PathLocalTunnel, "Tailscale"
-	case mullvadRange.Contains(src) && isTunnelInterface(p.Interface):
+	case mullvadRange.Contains(src) && platform.IsTunnelInterface(p.Interface):
 		p.Kind, p.Tunnel = PathLocalTunnel, "Mullvad (likely)"
-	case isTunnelInterface(p.Interface):
+	case platform.IsTunnelInterface(p.Interface):
 		p.Kind, p.Tunnel = PathLocalTunnel, "VPN"
 	case n.OnRouterLAN() && p.Interface == n.Gateway.Interface:
 		p.Kind = PathRouter

@@ -44,6 +44,15 @@ type TailscaleStatus struct {
 // Running reports whether tailscaled is connected to the tailnet.
 func (s TailscaleStatus) Running() bool { return s.BackendState == "Running" }
 
+// State is the backend state in lower case for messages ("running",
+// "needslogin"), or "unknown" when tailscaled did not say.
+func (s TailscaleStatus) State() string {
+	if s.BackendState == "" {
+		return "unknown"
+	}
+	return strings.ToLower(s.BackendState)
+}
+
 // ReadTailscaleStatus asks tailscaled over its unix socket. It speaks HTTP
 // natively; nothing is executed. An error means tailscaled is absent or
 // not answering.

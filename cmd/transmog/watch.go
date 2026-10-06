@@ -167,7 +167,7 @@ func sampleLinks(ctx context.Context, mask func() bool) linkState {
 	case ts.Err != nil:
 		s.tunnel = "down: tailscaled not answering"
 	case !st.Running():
-		s.tunnel = "down: tailscale " + strings.ToLower(orUnknown(st.BackendState))
+		s.tunnel = "down: tailscale " + st.State()
 	case len(st.ExitNode) == 0:
 		s.tunnel = "down: tailscale has no exit node"
 	case !st.ExitNodeOnline:
@@ -223,13 +223,6 @@ func watchLinks(ctx context.Context, j *serve.Journal, mask func() bool, onTunne
 		}
 		cur, pending = s, linkState{}
 	}
-}
-
-func orUnknown(s string) string {
-	if s == "" {
-		return "unknown"
-	}
-	return s
 }
 
 // uplinkName is the uplink as the journal names it: the Wi-Fi network when

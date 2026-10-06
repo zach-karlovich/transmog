@@ -179,7 +179,7 @@ func RouteLAN(pol platform.Policy, lans []LANSide) LANRouting {
 			}
 			v := pol.Resolve(platform.Packet{IIF: lan.Interface, Mark: mark, Src: lan.Host, Dst: publicV4Probe})
 			switch dev := v.Dev(); {
-			case isTunnelInterface(dev):
+			case platform.IsTunnelInterface(dev):
 				out.Tunnel = append(out.Tunnel, label+" "+v.String())
 			case dev != "" && mark != 0 && mark != glLANMark:
 				out.Unmodeled = append(out.Unmodeled, label+" "+v.String())

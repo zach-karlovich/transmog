@@ -10,7 +10,6 @@ package agent
 import (
 	"fmt"
 	"net/netip"
-	"strings"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
@@ -105,7 +104,7 @@ func tailscaleState(ts platform.TailscaleState) string {
 	case ts.Err != nil:
 		return "tailscale unreadable"
 	}
-	return "tailscale " + strings.ToLower(orUnknown(ts.Status.BackendState))
+	return "tailscale " + ts.Status.State()
 }
 
 // routerProfile takes the expectation from GL's setting. A mismatch with
@@ -137,20 +136,13 @@ func routerProfile(base checks.ExpectedProfile, in Inputs) checks.ExpectedProfil
 	case in.TS.Err != nil:
 		src += "; " + tailscaleState(in.TS)
 	case !st.Running():
-		src += "; tailscale " + strings.ToLower(orUnknown(st.BackendState))
+		src += "; tailscale " + st.State()
 	case len(st.ExitNode) == 0:
 		src += "; tailscaled is not using it"
 	case st.ExitNode[0] != in.Intent.ExitNode:
 		src += "; tailscaled uses " + st.ExitNode[0].String()
 	}
 	return checks.ExpectedProfile{Profile: config.ProfileHome, Source: src}
-}
-
-func orUnknown(s string) string {
-	if s == "" {
-		return "unknown"
-	}
-	return s
 }
 
 // readInputs reads the router's intent and switch (router only) around a

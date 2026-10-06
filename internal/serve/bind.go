@@ -41,7 +41,7 @@ func ReadNetState() (NetState, error) {
 	}
 	st := NetState{Locals: locals}
 	add := func(dev string) {
-		if dev != "" && !isTunnelIface(dev) && !slices.Contains(st.Uplinks, dev) {
+		if dev != "" && !platform.IsTailscaleInterface(dev) && !slices.Contains(st.Uplinks, dev) {
 			st.Uplinks = append(st.Uplinks, dev)
 		}
 	}
@@ -56,12 +56,6 @@ func ReadNetState() (NetState, error) {
 		}
 	}
 	return st, nil
-}
-
-// isTunnelIface reports whether name is a Tailscale interface: tailscale0
-// on Linux, utunN for the macOS app.
-func isTunnelIface(name string) bool {
-	return strings.HasPrefix(name, "tailscale") || strings.HasPrefix(name, "utun")
 }
 
 // errNotLocal means the address is not on any interface yet (br-lan still
@@ -87,7 +81,7 @@ func checkBind(ap netip.AddrPort, st NetState, router bool) error {
 		return fmt.Errorf("%s: %w", ap, errNotLocal)
 	case router && slices.Contains(st.Uplinks, ifc):
 		return fmt.Errorf("%s is on %s, the uplink; refusing to serve on the WAN side", ap, ifc)
-	case config.TailnetV4.Contains(a) && !isTunnelIface(ifc):
+	case config.TailnetV4.Contains(a) && !platform.IsTailscaleInterface(ifc):
 		return fmt.Errorf("%s is on %s, not a Tailscale interface: a 100.64.0.0/10 address there comes from the upstream network (carrier-grade NAT); refusing to serve on it", ap, ifc)
 	}
 	return nil
@@ -136,7 +130,7 @@ func tailnetCandidates(reported []netip.Addr, locals []platform.LocalAddr) []net
 	var out []netip.Addr
 	for _, l := range locals {
 		a := l.Addr.Unmap()
-		if !a.Is4() || !config.TailnetV4.Contains(a) || !isTunnelIface(l.Interface) {
+		if !a.Is4() || !config.TailnetV4.Contains(a) || !platform.IsTailscaleInterface(l.Interface) {
 			continue
 		}
 		if len(reported) > 0 && !slices.Contains(reported, a) {
