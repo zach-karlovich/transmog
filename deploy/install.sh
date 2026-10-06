@@ -446,7 +446,8 @@ if [ "$setup" = yes ]; then
 	remote_tty /usr/bin/transmog setup || echo "install: setup did not finish; run it later with: ssh $DEST transmog setup" >&2
 fi
 
-remote 'sh -s' <<'EOF'
+up=yes
+remote 'sh -s' <<'EOF' || up=no
 umask 077
 /etc/init.d/transmog restart 2>/dev/null
 # 8088 is 1F98 in /proc/net/tcp; state 0A is LISTEN.
@@ -454,8 +455,8 @@ i=0
 until awk '$2 ~ /:1F98$/ && $4 == "0A" {f = 1} END {exit !f}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; do
 	i=$((i + 1))
 	if [ "$i" -ge 15 ]; then
-		echo "warning: nothing listening on :8088 after 15 s; see: logread -e transmog"
-		exit 0
+		echo "warning: nothing listening on :8088 after 15 s"
+		exit 3
 	fi
 	sleep 1
 done
@@ -465,6 +466,11 @@ EOF
 # Ask for the page by name, as a browser on the LAN would: a 200 alone could
 # be GL's admin panel answering instead. Skipped without curl or off the LAN.
 url=http://$lan:8088/
+if [ "$up" = no ]; then
+	echo "The page did not come up. See why with: ssh $DEST logread -e transmog"
+	echo "Once it is up: $url"
+	name=down
+fi
 case $name in
 nginx)
 	page=$(curl -s --max-time 5 --resolve "transmog:80:$lan" http://transmog/ 2>/dev/null | grep -o '<title>[^<]*' | head -n 1 || true)
@@ -474,6 +480,7 @@ nginx)
 	esac
 	;;
 hosts) echo "open $url (or http://transmog:8088/)" ;;
+down) ;;
 *) echo "open $url" ;;
 esac
 if [ "$configured" = no ] && [ "$seedmode" = none ] && [ "$setup" = no ]; then
