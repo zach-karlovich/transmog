@@ -588,10 +588,15 @@
     }
     const proof = hex(hmacSha256(utf8(hash), utf8(ch.data.nonce)));
     let r = await api("POST", "/api/auth/login", { nonce: ch.data.nonce, proof });
-    if (r.status === 429 && r.retry > 0 && r.retry <= 5) {
-      // Someone's sign-in just failed and every attempt waits a second;
-      // the nonce is still good, so try once more.
+    if (r.status === 429 && r.retry > 0 && r.retry <= 30) {
+      // A sign-in failed recently (perhaps someone else's), so attempts
+      // wait a little; the nonce is still good, so try once more, and only
+      // once.
+      S.message = "Waiting " + r.retry + " s before trying again.";
+      render();
       await new Promise((res) => setTimeout(res, r.retry * 1000 + 50));
+      S.message = "Checking…";
+      render();
       r = await api("POST", "/api/auth/login", { nonce: ch.data.nonce, proof });
     }
     if (!r.ok) return fail(r.data.error || "Sign-in failed.");

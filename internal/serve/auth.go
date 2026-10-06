@@ -21,11 +21,17 @@ package serve
 // Sessions are random tokens held in memory only (a restart signs everyone
 // out), sent as an HttpOnly, SameSite=Strict cookie, and valid only from the
 // address that signed in: a cookie copied off the wire is no use elsewhere.
-// Nonces are tied to the address that asked for them. Too many failures
-// lock sign-in for that address for a while. Across all addresses, a failed
-// attempt holds every further attempt for a second: a LAN client can claim
-// many addresses, and the throttle caps guessing at one per second without
-// letting one device lock the admin out, which a shared lockout would.
+// Nonces are tied to the address that asked for them.
+//
+// Guessing is slowed in two ways. Too many failures lock sign-in for that
+// address for a while. And each path (the LAN, the tailnet) has a hold:
+// after a failure on a path, every attempt on that path waits, 1 s after
+// one recent failure, doubling with each further failure in the last 5
+// minutes, up to 30 s. A LAN client can claim many addresses, so the hold
+// is shared by everyone on the path, which caps guessing there at about 10
+// tries in 5 minutes without letting one device lock the admin out. The
+// paths are kept apart so a device on the Wi-Fi can never hold sign-in
+// over the tailnet, which is where the page suggests signing in.
 
 import (
 	"bufio"
@@ -37,10 +43,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zach-karlovich/transmog/internal/config"
 )
 
 const (
@@ -51,17 +60,42 @@ const (
 	maxFailures   = 5 // per address, within failWindow
 	failWindow    = 5 * time.Minute
 	lockFor       = 5 * time.Minute
-	failThrottle  = time.Second // after any failure, no attempt from anyone
-	maxNoncesPer  = 8           // open challenges per address
-	maxNoncesAll  = 256         // open challenges in all
-	maxClients    = 1024        // addresses with recent failures kept in memory
+	holdFirst     = time.Second      // the path's hold after one recent failure
+	holdMax       = 30 * time.Second // the longest hold, reached after 6 recent failures
+	maxNoncesPer  = 8                // open challenges per address
+	maxNoncesAll  = 256              // open challenges per path
+	maxClients    = 1024             // addresses with recent failures kept in memory
 	hashCacheTTL  = 30 * time.Second
 )
+
+// signPath is the way a sign-in reached the router. Each has its own hold
+// and its own pool of open challenges, so the LAN cannot crowd out the
+// tailnet.
+type signPath int
+
+const (
+	pathLAN signPath = iota
+	pathTailnet
+	numPaths
+)
+
+// pathOf sorts a client by its source address. The source, not the
+// listener, decides: Linux delivers a packet for the router's tailnet
+// address that arrives on br-lan too, so a LAN device can reach the
+// tailnet listener, but it cannot complete a connection from a tailnet
+// source address: the router routes its answer to Tailscale, not back to
+// the LAN, and tailscaled drops such a source arriving off tailscale0.
+func pathOf(addr string) signPath {
+	if a, err := netip.ParseAddr(addr); err == nil && config.IsTailnet(a.Unmap()) {
+		return pathTailnet
+	}
+	return pathLAN
+}
 
 // Errors a sign-in can end with.
 var (
 	ErrLocked    = errors.New("too many failed sign-ins; try again in a few minutes")
-	ErrThrottled = errors.New("a sign-in just failed; try again in a second")
+	ErrThrottled = errors.New("sign-in is held after a failed attempt")
 	ErrBadLogin  = errors.New("wrong password")
 	ErrNoAuth    = errors.New("sign-in is not available here")
 	errBadNonce  = errors.New("the sign-in challenge expired; try again")
@@ -80,7 +114,9 @@ type Auth struct {
 	nonces   map[string]nonce    // nonce -> issue
 	sessions map[string]*session // token -> session
 	clients  map[string]*client  // address -> recent failures
-	lastFail time.Time           // the most recent failed attempt, any address
+	// holds are the recent failures on each path, from any address. They
+	// are never evicted, so cycling addresses does not reset them.
+	holds [numPaths][]time.Time
 
 	hashMu sync.Mutex
 	hash   hashCache
@@ -98,8 +134,24 @@ type hashCache struct {
 }
 
 type nonce struct {
-	expires time.Time
-	addr    string
+	issued, expires time.Time
+	addr            string
+}
+
+// HoldError is ErrThrottled with how long the path is held for.
+type HoldError struct{ Wait time.Duration }
+
+func (e HoldError) Error() string {
+	return fmt.Sprintf("a sign-in failed recently; try again in %d s", retrySeconds(e.Wait))
+}
+
+func (e HoldError) Is(target error) bool { return target == ErrThrottled }
+
+// retrySeconds rounds a wait up to whole seconds, at least one, for
+// Retry-After.
+func retrySeconds(d time.Duration) int {
+	s := int((d + time.Second - 1) / time.Second)
+	return max(s, 1)
 }
 
 type session struct {
@@ -206,6 +258,10 @@ func (a *Auth) Available() (bool, string) {
 }
 
 // Challenge returns the salt spec and a fresh one-time nonce for addr.
+// One address may hold maxNoncesPer open challenges. When a path's pool is
+// full, the oldest challenge of whichever address holds the most is
+// dropped to make room: a newcomer is never refused because others asked
+// first.
 func (a *Auth) Challenge(addr string) (spec, nonceHex string, err error) {
 	h, err := a.storedHash()
 	if err != nil {
@@ -220,22 +276,65 @@ func (a *Auth) Challenge(addr string) (spec, nonceHex string, err error) {
 		a.nonces = map[string]nonce{}
 	}
 	now := a.now()
-	mine := 0
+	p := pathOf(addr)
+	mine, pool := 0, 0
 	for n, x := range a.nonces {
 		switch {
 		case now.After(x.expires):
 			delete(a.nonces, n)
+		case pathOf(x.addr) != p:
 		case x.addr == addr:
 			mine++
+			pool++
+		default:
+			pool++
 		}
 	}
 	// Nobody legitimate needs this many open.
-	if mine >= maxNoncesPer || len(a.nonces) >= maxNoncesAll {
+	if mine >= maxNoncesPer {
 		return "", "", ErrLocked
 	}
+	if pool >= maxNoncesAll {
+		a.evictBusiest(p)
+	}
 	nonceHex = randomHex(16)
-	a.nonces[nonceHex] = nonce{expires: now.Add(nonceTTL), addr: addr}
+	a.nonces[nonceHex] = nonce{issued: now, expires: now.Add(nonceTTL), addr: addr}
 	return saltSpec(h), nonceHex, nil
+}
+
+// evictBusiest drops the oldest open challenge of the address on path p
+// that holds the most (the one with the oldest challenge among equals).
+// Callers hold mu.
+func (a *Auth) evictBusiest(p signPath) {
+	type holder struct {
+		count  int
+		oldest string // nonce
+	}
+	by := map[string]*holder{}
+	for n, x := range a.nonces {
+		if pathOf(x.addr) != p {
+			continue
+		}
+		h := by[x.addr]
+		if h == nil {
+			h = &holder{}
+			by[x.addr] = h
+		}
+		h.count++
+		if h.oldest == "" || x.issued.Before(a.nonces[h.oldest].issued) {
+			h.oldest = n
+		}
+	}
+	var victim *holder
+	for _, h := range by {
+		if victim == nil || h.count > victim.count ||
+			(h.count == victim.count && a.nonces[h.oldest].issued.Before(a.nonces[victim.oldest].issued)) {
+			victim = h
+		}
+	}
+	if victim != nil {
+		delete(a.nonces, victim.oldest)
+	}
 }
 
 // Login checks proof = hex(HMAC-SHA256(key: crypt hash, msg: nonce)) and
@@ -256,10 +355,11 @@ func (a *Auth) Login(nonceHex, proof, addr string, secure bool) (string, error) 
 	if a.locked(addr) {
 		return "", ErrLocked
 	}
-	// Held, not spent: the admin's own retry a second later still has
-	// its nonce.
-	if !a.lastFail.IsZero() && a.now().Sub(a.lastFail) < failThrottle {
-		return "", ErrThrottled
+	// Held, not spent: the admin's own retry after the wait still has its
+	// nonce.
+	p := pathOf(addr)
+	if wait := a.holdLeft(p); wait > 0 {
+		return "", HoldError{Wait: wait}
 	}
 	n, ok := a.nonces[nonceHex]
 	delete(a.nonces, nonceHex)
@@ -269,7 +369,7 @@ func (a *Auth) Login(nonceHex, proof, addr string, secure bool) (string, error) 
 	case decErr != nil || len(got) != sha256.Size:
 		return "", errBadFormat
 	case subtle.ConstantTimeCompare(got, want.Sum(nil)) != 1:
-		a.fail(addr)
+		a.fail(addr, p)
 		return "", ErrBadLogin
 	}
 	// The admin is in: earlier failures from here were typos.
@@ -284,12 +384,18 @@ func (a *Auth) Login(nonceHex, proof, addr string, secure bool) (string, error) 
 	return token, nil
 }
 
-// fail records a failed attempt: it holds everyone for failThrottle and
+// fail records a failed attempt: it holds the path (see holdLeft) and
 // locks addr after maxFailures. Callers hold mu.
-func (a *Auth) fail(addr string) {
+func (a *Auth) fail(addr string, p signPath) {
 	now := a.now()
 	a.event("failed admin sign-in from " + addr)
-	a.lastFail = now
+	// Only the count up to the cap matters; older entries beyond it would
+	// not lengthen the hold.
+	h := append(recentOnly(a.holds[p], now), now)
+	if len(h) > holdSteps {
+		h = append(h[:0], h[len(h)-holdSteps:]...)
+	}
+	a.holds[p] = h
 
 	if a.clients == nil {
 		a.clients = map[string]*client{}
@@ -303,8 +409,8 @@ func (a *Auth) fail(addr string) {
 	if c == nil {
 		if len(a.clients) >= maxClients {
 			// Failures from this many addresses at once are an attack the
-			// throttle already slows; keep memory bounded by forgetting
-			// the address that failed longest ago.
+			// path's hold already slows (it is not evicted); keep memory
+			// bounded by forgetting the address that failed longest ago.
 			a.evictQuietest()
 		}
 		c = &client{}
@@ -316,6 +422,27 @@ func (a *Auth) fail(addr string) {
 		c.failures = nil
 		a.event(fmt.Sprintf("admin sign-in locked for %s for %v after %d failures", addr, lockFor, maxFailures))
 	}
+}
+
+// holdSteps is how many recent failures it takes to reach holdMax:
+// holdFirst doubled holdSteps-1 times is past it.
+const holdSteps = 6
+
+// holdLeft is how long attempts on path p must still wait: holdFirst after
+// the last failure on the path, doubled for each other failure there in
+// the last failWindow, at most holdMax. Callers hold mu.
+func (a *Auth) holdLeft(p signPath) time.Duration {
+	now := a.now()
+	h := recentOnly(a.holds[p], now)
+	a.holds[p] = h
+	if len(h) == 0 {
+		return 0
+	}
+	hold := min(holdFirst<<(len(h)-1), holdMax)
+	if left := h[len(h)-1].Add(hold).Sub(now); left > 0 {
+		return left
+	}
+	return 0
 }
 
 // recentOnly keeps the times within failWindow of now.
@@ -392,7 +519,9 @@ func (a *Auth) Session(r *http.Request) bool {
 	return true
 }
 
-// Logout ends the session r carries, when r comes from its address.
+// Logout ends the session r carries, when r comes from its address and,
+// for a session issued over TLS, over TLS: the same rules as Session, so a
+// cookie replayed on plain HTTP cannot sign the admin out either.
 func (a *Auth) Logout(r *http.Request) {
 	if a == nil {
 		return
@@ -404,7 +533,7 @@ func (a *Auth) Logout(r *http.Request) {
 	addr := peerAddr(r)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if s, ok := a.sessions[c.Value]; ok && s.addr == addr {
+	if s, ok := a.sessions[c.Value]; ok && s.addr == addr && (!s.secure || r.TLS != nil) {
 		delete(a.sessions, c.Value)
 	}
 }

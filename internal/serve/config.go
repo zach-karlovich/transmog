@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -298,9 +299,12 @@ func (h *Handler) serveLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, err := h.auth.Login(req.Nonce, req.Proof, clientAddr(r), r.TLS != nil)
+	var hold HoldError
 	switch {
-	case errors.Is(err, ErrThrottled):
-		w.Header().Set("Retry-After", "1")
+	case errors.As(err, &hold):
+		// The nonce is still good: the page waits this long and sends the
+		// same answer once more.
+		w.Header().Set("Retry-After", strconv.Itoa(retrySeconds(hold.Wait)))
 		writeJSON(w, http.StatusTooManyRequests, apiError{err.Error()})
 	case errors.Is(err, ErrLocked):
 		writeJSON(w, http.StatusTooManyRequests, apiError{err.Error()})
