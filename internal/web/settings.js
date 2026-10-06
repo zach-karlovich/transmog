@@ -317,7 +317,7 @@
       f("nas.host", "Tailnet IP", "text", { placeholder: "100.x.y.z", hint: "Leave empty without Plex; then pin a text on one of your services instead." }),
       f("nas.plex_port", "Plex port", "int"),
       f("nas.plex_machine_id", "Machine ID", "text", { hint: "From http://<server>:32400/identity. Proves the path reaches home before anything else is probed." }),
-      f("nas.blocked_ports", "Must be blocked", "ints", { hint: "Ports that listen on the server but the tailnet ACL must drop." }),
+      f("nas.blocked_ports", "Must be blocked", "ints", { hint: "Ports that listen on the server but your Tailscale access rules must drop." }),
     ] },
     { title: "Exit node", fields: [
       f("exit_node.host", "Tailnet IP", "text", { placeholder: "100.x.y.z" }),
@@ -326,7 +326,7 @@
     { title: "Your services", services: true },
     { title: "Tailnet", fields: [
       f("tailnet_routes", "Subnet routes", "list", { placeholder: "192.168.50.0/24", hint: "Networks a tailnet node advertises, exactly as the admin console shows them." }),
-      f("acl.blocked", "Also blocked", "list", { placeholder: "100.x.y.z:22", hint: "Extra ip:port targets the ACL must drop." }),
+      f("acl.blocked", "Also blocked", "list", { placeholder: "100.x.y.z:22", hint: "Extra ip:port targets your Tailscale access rules must drop." }),
     ] },
     { title: "DNS", fields: [
       f("dns.ad_domains", "Ad domains", "list", { hint: "Must be blocked by the router's DNS." }),
@@ -539,21 +539,30 @@
     form.append(pw, go, cancel);
     form.addEventListener("submit", (ev) => { ev.preventDefault(); signIn(pw.value); });
     bar.append(form, el("p", "calvinball", "Settings have rules. This is not Calvinball."),
-      el("p", "who", "This page is plain HTTP. The password never leaves this device: it answers a one-time challenge. " +
-        "The rest of the session is not encrypted, which is fine on your own Wi-Fi or over Tailscale; " +
-        "avoid signing in while people you do not trust share the router's Wi-Fi."));
+      el("p", "who", "The password never leaves this device: it answers a one-time challenge."));
+    if (viewerVia() === "LAN") {
+      bar.append(el("p", "who", "This page is plain HTTP, so the rest of the session is not encrypted on the router's Wi-Fi. " +
+        "That is fine on a network you trust; elsewhere, sign in over the tailnet."));
+    }
     if (weakHash()) bar.append(weakNote());
     return bar;
   }
 
+  // How this page is viewed ("LAN", "tailnet", ...), from the page's boot data.
+  function viewerVia() {
+    try {
+      const b = JSON.parse(document.getElementById("boot").textContent);
+      return (b.viewer && b.viewer.via) || "";
+    } catch (e) { return ""; }
+  }
+
   // The router keeps its admin password as md5-crypt ($1$): the server
   // flags it (edit.weak_hash), and so does the salt of a challenge.
-  const weakHash = () => !!(S.view && S.view.edit && (S.view.edit.weak_hash || S.view.edit.hash === "md5crypt")) || S.weakSalt;
+  const weakHash = () => !!(S.view && S.view.edit && S.view.edit.weak_hash) || S.weakSalt;
   function weakNote() {
     return el("p", "hint warn weak-hash",
-      "The router stores its admin password as an MD5 hash, an older format that is quick to guess against. " +
-      "Someone who records a sign-in on this network could try passwords offline, so a long admin password " +
-      "(four or more random words) matters here.");
+      "Your router stores this password in an older format (md5-crypt). Sign in over the tailnet or a " +
+      "trusted network, and consider setting a new, long password in the router's admin page.");
   }
 
   async function signIn(password) {
@@ -617,7 +626,7 @@
     cell.appendChild(input);
     if (fd.unit) cell.appendChild(el("span", "unit", fd.unit));
     const empty = value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length);
-    if (empty && !editing() && fd.type !== "bool") cell.appendChild(el("span", "none", "none"));
+    if (empty && !editing() && fd.type !== "bool" && fd.type !== "select") cell.appendChild(el("span", "none", "none"));
     const def = get(S.view.defaults, fd.key);
     if (!empty && def !== undefined && def !== null && !(def === "" || (Array.isArray(def) && !def.length) || def === false) && same(value, def)) {
       cell.appendChild(el("span", "tag", "default"));

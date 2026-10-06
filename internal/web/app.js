@@ -370,11 +370,12 @@
     const box = $("notes");
     box.replaceChildren();
     if (report && report.expected_egress === "none") {
-      const p = el("p", null, "Tunnel checks: not configured. Optional: send traffic home through a Tailscale exit node. ");
+      const p = el("p", null, "Tunnel checks: not configured, and optional. To send traffic home through a Tailscale exit node, set it up in ");
       p.append(settingsLink("Settings", "expected_egress"), document.createTextNode("."));
       box.appendChild(p);
     }
-    if (!state.selected && report && state.configured === false) {
+    const errs = (state.latest && state.latest.config_errors) || boot.config_errors || [];
+    if (!state.selected && report && state.configured === false && !errs.length) {
       const p = el("p", null, "Nothing configured yet. Every check below still ran; configure the rest in ");
       p.append(settingsLink("Settings"), document.createTextNode("."));
       box.appendChild(p);
@@ -506,8 +507,8 @@
 
   function renderControls() {
     const live = running();
-    $("run").disabled = !!live;
-    $("speed").disabled = !!live;
+    $("run").disabled = !!live || held();
+    $("speed").disabled = !!live || held();
     const status = $("status");
     status.className = "status" + (state.error ? " error" : "");
     const bar = $("progress");
@@ -571,6 +572,15 @@
     }
   }
 
+  // After a 429, the run buttons rest until the cooldown is over.
+  let holdUntil = 0;
+  function holdRun(secs) {
+    holdUntil = Date.now() + secs * 1000;
+    setTimeout(() => { if (Date.now() >= holdUntil) { state.message = ""; renderControls(); } }, secs * 1000 + 50);
+  }
+  const held = () => Date.now() < holdUntil;
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
   async function start(speed) {
     state.message = "";
     state.error = false;
@@ -588,9 +598,10 @@
         state.selected = null;
       } else if (res.status === 429) {
         // A cooldown between runs: not an error, just a wait.
-        const wait = parseInt(res.headers.get("Retry-After") || body.retry_after_s || "", 10);
-        state.message = body.error || "A run just finished.";
+        const wait = parseInt(body.retry_s || res.headers.get("Retry-After") || "", 10);
+        state.message = body.error ? cap(body.error) : "The checks just ran.";
         if (wait > 0 && !/\d+ ?s\b/.test(state.message)) state.message = trimDot(state.message) + ". Try again in " + wait + " s.";
+        if (wait > 0) holdRun(wait);
       } else {
         state.message = body.error || "Request failed (" + res.status + ")";
         state.error = true;
@@ -735,11 +746,13 @@
     const btn = rowButton(toggle, open);
     btn.dataset.focus = "group:" + g.title;
     btn.title = (open ? "Fold " : "Show every check in ") + g.title;
-    const count = pending ? (g.rows.length - pending) + "/" + g.rows.length : passed + "/" + counted.length;
+    // Nothing counted (every check skipped): no "0/0".
+    const count = pending ? (g.rows.length - pending) + "/" + g.rows.length : counted.length ? passed + "/" + counted.length : "";
     const countEl = el("span", "count", count);
     countEl.setAttribute("aria-hidden", "true");
-    btn.append(el("span", "name", g.title), countEl,
-      el("span", "vh", pending ? ", " + (g.rows.length - pending) + " of " + g.rows.length + " done" : ", " + passed + " of " + counted.length + " passed"));
+    const spoken = pending ? (g.rows.length - pending) + " of " + g.rows.length + " done"
+      : counted.length ? passed + " of " + counted.length + " passed" : "skipped";
+    btn.append(el("span", "name", g.title), countEl, el("span", "vh", ", " + spoken));
     const name = el("span", "id");
     name.appendChild(btn);
     let summary;

@@ -113,8 +113,8 @@ main {
   border: 0;
 }
 
-/* Skip link: off screen until a keyboard reaches it. */
-.skip {
+/* Skip link: off screen until a keyboard reaches it. Not ".skip": rows use that class for their status. */
+.skip-link {
   position: absolute;
   left: 1rem;
   top: -3rem;
@@ -124,7 +124,7 @@ main {
   color: var(--ink);
   border: 1px solid var(--ink);
 }
-.skip:focus { top: 0.6rem; }
+.skip-link:focus { top: 0.6rem; }
 .checks:focus { outline: none; }
 
 /* Small caps labels, one style everywhere. */
@@ -259,7 +259,7 @@ button.rowbtn {
 }
 button.rowbtn:hover:not(:disabled) { background: none; color: var(--ink); }
 .row .detail .cid code, .help .cid { font-family: var(--mono); font-size: 0.85em; color: var(--faint); }
-.help dt .cid { margin-left: 0.3rem; font-size: 0.75em; }
+.help dt .cid { display: block; font-size: 0.75em; }
 
 button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus-visible {
   outline: 2px solid var(--focus);
@@ -400,7 +400,7 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
   color: var(--faint);
   line-height: 1.45;
 }
-.row .detail dd { margin: 0; color: var(--ink); line-height: 1.45; }
+.row .detail dd { margin: 0; color: var(--ink); line-height: 1.45; overflow-wrap: anywhere; min-width: 0; }
 .row .detail dd p { margin: 0 0 0.2rem; }
 .row .detail dd p:last-child { margin-bottom: 0; }
 .row .detail .expected { color: var(--muted); }
