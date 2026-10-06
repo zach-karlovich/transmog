@@ -4,13 +4,16 @@
 # GL's button handler (/etc/rc.button/switch) runs it with "on" when the side
 # switch moves away from the dot and "off" when it moves back.
 #
-#   on   exit node = exit_node.host from /etc/transmog/config.json (home),
-#        or, when that is not set, the exit node "off" saved
+#   on   exit node = exit_node.host from /etc/transmog/config.json (home);
+#        when that is not set, an exit node already chosen (in the GL UI
+#        since the switch went off) stays, else the one "off" saved
 #   off  no exit node (direct: hotel captive portals, or when home is down);
 #        the exit node in use is saved first so "on" can restore it
 #
-# Without exit_node.host and without a saved exit node, "on" changes
-# nothing: the script never clears an exit node it cannot restore.
+# Without exit_node.host, an exit node in use or a saved one, "on" changes
+# nothing. If "off" cannot save the exit node and exit_node.host is not set,
+# it warns in the system log that "on" will not be able to bring it back,
+# and still clears it: going direct is what was asked for.
 #
 # It changes the setting the same way the GL UI does, so the UI, the switch
 # and transmog always agree, and GL reapplies it on every WAN change. Then it
@@ -59,8 +62,12 @@ case "$1" in
 on)
 	want=$(jsonfilter -i "$CONF" -e '@.exit_node.host' 2>/dev/null)
 	from="exit_node.host in $CONF"
-	if [ -z "$want" ] && [ -r "$LAST" ]; then
-		want=$(head -c 64 "$LAST" | tr -d '[:space:]')
+	if [ -z "$want" ] && [ -n "$have" ]; then
+		# Someone picked an exit node while the switch was off: keep it.
+		want=$have
+		from="the exit node already set"
+	elif [ -z "$want" ] && [ -r "$LAST" ]; then
+		IFS= read -r want <"$LAST" || :
 		from="the exit node saved in $LAST"
 	fi
 	[ -n "$want" ] || { log on "no exit_node.host in $CONF and no saved exit node, nothing changed"; exit 1; }
@@ -76,8 +83,13 @@ off)
 	# Remember the exit node so "on" can bring it back when exit_node.host
 	# is not set. Written only when there is one, so a double flip does
 	# not save an empty value over a good one.
-	if [ -n "$have" ]; then
-		(umask 077 && printf '%s\n' "$have" >"$LAST.tmp") && mv "$LAST.tmp" "$LAST"
+	if [ -n "$have" ] && ! { (umask 077 && printf '%s\n' "$have" >"$LAST.tmp") && mv "$LAST.tmp" "$LAST"; }; then
+		rm -f "$LAST.tmp"
+		if [ -z "$(jsonfilter -i "$CONF" -e '@.exit_node.host' 2>/dev/null)" ]; then
+			logger -p user.warn -t transmog "switch off: could not save exit node $have to $LAST and exit_node.host is not set in $CONF; clearing it anyway, but \"on\" will not be able to bring it back (set exit_node.host, or choose the exit node in the GL UI)"
+		else
+			log off "could not save exit node $have to $LAST; \"on\" will use exit_node.host"
+		fi
 	fi
 	;;
 *)

@@ -201,8 +201,10 @@ sh install.sh [options] [target]
 - **GL.iNet extras, skipped elsewhere:** the side switch script (`/etc/gl-switch.d/transmog.sh`, when
   the model has a switch and it is not already given another function) and the web server block
   for http://transmog/ (only after `nginx -t` accepts it; otherwise it is removed again). The switch
-  script turns on `exit_node.host` or, when that is not set, the exit node it last turned off
-  (saved in `/etc/transmog/switch.last`); it never clears an exit node it could not bring back.
+  script turns on `exit_node.host`. When that is not set, it keeps an exit node chosen in the GL UI
+  since, or else turns on the one it last turned off (saved in `/etc/transmog/switch.last`). If it
+  cannot save that file and `exit_node.host` is not set, it still turns the exit node off (going
+  direct is what was asked for) and warns in the system log that "on" cannot bring it back.
 - **Config:** a first install copies `config.local.json` when there is one next to the script.
   Otherwise there is none, and transmog runs with defaults.
 - After installing, it restarts the service, waits for the page to listen, and prints its address.
