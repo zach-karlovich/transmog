@@ -228,7 +228,9 @@ func (a *Auth) Login(nonceHex, proof, addr string) (string, error) {
 		a.fail(addr)
 		return "", ErrBadLogin
 	}
+	// The admin is in: earlier failures were typos, here or elsewhere.
 	delete(a.clients, addr)
+	a.failures = nil
 	if a.sessions == nil {
 		a.sessions = map[string]*session{}
 	}
@@ -265,6 +267,7 @@ func (a *Auth) fail(addr string) {
 		if len(a.clients) >= maxClients {
 			// Failures from this many addresses at once are an attack.
 			a.lockedUntil = now.Add(lockFor)
+			a.event(fmt.Sprintf("admin sign-in locked for everyone for %v after failures from %d addresses", lockFor, maxClients))
 			return
 		}
 		c = &client{}

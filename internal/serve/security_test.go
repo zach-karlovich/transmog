@@ -696,3 +696,71 @@ func TestBootCarriesConfigState(t *testing.T) {
 		t.Errorf("no errors: %v", b["config_errors"])
 	}
 }
+
+// events collects an Auth's OnEvent lines, which arrive asynchronously.
+type events struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (e *events) add(s string) { e.mu.Lock(); e.list = append(e.list, s); e.mu.Unlock() }
+
+// wait returns once a line containing want arrived, or fails.
+func (e *events) wait(t *testing.T, want string) {
+	t.Helper()
+	for range 200 {
+		e.mu.Lock()
+		for _, s := range e.list {
+			if strings.Contains(s, want) {
+				e.mu.Unlock()
+				return
+			}
+		}
+		e.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("no event with %q in %q", want, e.list)
+}
+
+// A successful sign-in clears the global tally too: the admin's own typos
+// from a phone and a laptop do not add up to a lockout for everyone.
+func TestSignInResetsTheGlobalTally(t *testing.T) {
+	a := newTestAuth(t, testHash)
+	now := t0
+	a.Now = func() time.Time { return now }
+	for i := range maxFailuresAll - 1 {
+		if _, err := signInAs(t, a, "wrong", fmt.Sprintf("192.168.8.%d", 10+i)); !errors.Is(err, ErrBadLogin) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	if _, err := signInAs(t, a, testHash, "192.168.8.23"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signInAs(t, a, "wrong", "192.168.8.200"); !errors.Is(err, ErrBadLogin) {
+		t.Fatalf("one more typo: %v", err)
+	}
+	if _, err := signInAs(t, a, testHash, "192.168.8.201"); err != nil {
+		t.Fatalf("locked for everyone after a successful sign-in: %v", err)
+	}
+}
+
+// Failures from too many addresses to track lock sign-in for everyone,
+// and say so in the journal like every other lockout.
+func TestLockoutWhenAddressesOverflow(t *testing.T) {
+	a := newTestAuth(t, testHash)
+	ev := &events{}
+	a.OnEvent = ev.add
+	now := t0
+	a.Now = func() time.Time { return now }
+	a.clients = map[string]*client{}
+	for i := range maxClients {
+		a.clients[fmt.Sprintf("10.20.%d.%d", i/250, i%250+1)] = &client{failures: []time.Time{now}}
+	}
+	if _, err := signInAs(t, a, "wrong", "192.168.8.66"); !errors.Is(err, ErrBadLogin) {
+		t.Fatalf("wrong password: %v", err)
+	}
+	if _, err := signInAs(t, a, testHash, "192.168.8.23"); !errors.Is(err, ErrLocked) {
+		t.Fatalf("not locked for everyone: %v", err)
+	}
+	ev.wait(t, "locked for everyone")
+}
