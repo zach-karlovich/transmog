@@ -23,7 +23,8 @@
 #
 # Config: an install never needs one. Without a config transmog runs with
 # defaults, and the checks that need settings say so on the page. A first
-# install copies config.local.json when there is one next to this script.
+# install copies config.local.json when there is one next to this script
+# (SEED=no skips that).
 #
 # The binary is picked from the router's CPU (uname -m and the ELF header of
 # /bin/busybox): arm64, armv7, mipsle, mips or amd64. A release holds them
@@ -241,7 +242,7 @@ if [ -n "${CONFIG:-}" ]; then
 	if [ "$configured" = yes ]; then
 		echo "CONFIG=$CONFIG replaces the router's config (the old one is kept as /etc/transmog/config.json.bak)"
 	fi
-elif [ "$configured" = no ] && [ -f "$ROOT/config.local.json" ]; then
+elif [ "$configured" = no ] && [ "${SEED:-yes}" != no ] && [ -f "$ROOT/config.local.json" ]; then
 	seed=$ROOT/config.local.json
 	seedmode=first
 fi

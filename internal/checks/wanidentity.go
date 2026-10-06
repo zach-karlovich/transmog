@@ -68,7 +68,7 @@ func (c WANIdentity) Run(context.Context) Outcome {
 	case namesModel(sent):
 		status = Warn
 		values = append(values, "announces "+sent)
-		notes = append(notes, "DHCP tells every network this is \""+sent+"\"; to send none: uci set network."+section+".hostname='*' && uci commit network, then reconnect")
+		notes = append(notes, "DHCP tells every network this is \""+sent+"\"; to send no name: uci set network."+section+".hostname='*' && uci commit network, then reconnect")
 	default:
 		values = append(values, "hostname "+sent)
 	}

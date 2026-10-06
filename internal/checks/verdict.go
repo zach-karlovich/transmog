@@ -209,7 +209,12 @@ func (r Report) sentence(v Verdict) string {
 		}
 		return s
 	case TitleNoTunnel:
+		// The posture line under the headline names the issues.
 		s = "No tunnel is set up, so the local network and its provider can see where traffic goes."
+		if len(v.Health) > 0 {
+			s = joinSentence(s, "Also needs a look, not a protection problem: "+strings.Join(v.Health, ", ")+".")
+		}
+		return s
 	case TitleNoProfile:
 		s = "transmog cannot tell whether traffic should exit at home or directly: set expected_egress in Settings, or pass --expect."
 	case TitleNoHomeIP:

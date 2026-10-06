@@ -74,11 +74,11 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: transmog run [--config file] [--expect home|direct|none|auto] [--scope client|router] [--speed] [-v] [--json] [--out dir]")
-	fmt.Fprintln(w, "       transmog serve [--config file] [--listen addr:port]... [--interval 15m] [--keep 96] [--out dir]")
+	fmt.Fprintln(w, "       transmog serve [--config file] [--expect home|direct|none|auto] [--scope client|router] [--listen addr:port]... [--interval 15m] [--keep 96] [--out dir] [--journal file]")
 	fmt.Fprintln(w, "       transmog killswitch   (router: match the LAN kill switch to GL's exit node)")
 	fmt.Fprintln(w, "       transmog setup [--yes]   (router: create or update the config)")
 	fmt.Fprintln(w, "       transmog failtest [--seconds 20] [--yes]   (router: stop Tailscale, watch for leaks)")
-	fmt.Fprintln(w, "       transmog demo [--listen 127.0.0.1:8088]   (the status page with made-up data)")
+	fmt.Fprintln(w, "       transmog demo [--listen 127.0.0.1:8088] [--scenario home|direct|unconfigured]   (the status page with made-up data)")
 	fmt.Fprintln(w, "       transmog version")
 }
 

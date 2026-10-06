@@ -1269,7 +1269,7 @@
     const f = $("footer");
     f.replaceChildren(
       el("span", null, "Viewing from " + boot.viewer.addr + " (" + boot.viewer.via + ")"),
-      el("span", null, state.history.length + " runs kept"),
+      el("span", null, state.history.length + (state.history.length === 1 ? " run kept" : " runs kept")),
       el("span", null, boot.interval_s ? "runs every " + Math.round(boot.interval_s / 60) + " min" : ""),
       repoLink(),
     );

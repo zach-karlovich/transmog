@@ -124,7 +124,7 @@ func settledKicks(ctx context.Context, in <-chan struct{}) <-chan struct{} {
 
 // linkState is one sample: human-readable, compared as strings.
 type linkState struct {
-	tunnel string // "up via 100.64.0.20", "off (no exit node set)", "none (no tunnel)", "down: ..."
+	tunnel string // "up via 100.64.0.20", "off (no exit node set)", "not set up", "down: ..."
 	uplink string // "Wi-Fi CoffeeShop via 10.20.0.1", "eth1 via 172.20.10.1", or "none"
 }
 
@@ -141,7 +141,7 @@ func sampleLinks(ctx context.Context, mask func() bool) linkState {
 	intent, intentErr := platform.ReadExitNodeIntent()
 	switch {
 	case intentErr == nil && !intent.Enabled:
-		s.tunnel = "none (tailscale disabled)"
+		s.tunnel = "not set up (Tailscale disabled)"
 		return s
 	case intentErr == nil && !intent.ExitNode.IsValid():
 		s.tunnel = "off (no exit node set)"
@@ -155,7 +155,7 @@ func sampleLinks(ctx context.Context, mask func() bool) linkState {
 		// report as down.
 		switch {
 		case ts.Absent:
-			s.tunnel = "none (no tunnel)"
+			s.tunnel = "not set up"
 			return s
 		case ts.Running() && len(st.ExitNode) == 0:
 			s.tunnel = "off (no exit node in use)"

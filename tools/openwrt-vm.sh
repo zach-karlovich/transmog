@@ -7,6 +7,7 @@
 #   tools/openwrt-vm.sh start      boot the VM (fetches first if needed)
 #   tools/openwrt-vm.sh install    run deploy/install.sh against the VM
 #                                  (extra arguments go to install.sh)
+#                                  (it never copies config.local.json; VM_SEED=yes does)
 #   tools/openwrt-vm.sh page       fetch the status page through the forward
 #   tools/openwrt-vm.sh ssh [cmd]  ssh in as root
 #   tools/openwrt-vm.sh status     is it running, and where
@@ -234,7 +235,9 @@ ssh)
 install)
 	running || die "not running; start it first"
 	write_ssh_config
-	SSH_OPTS="-F $DIR/ssh_config" sh "${VM_INSTALL:-$repo/deploy/install.sh}" "$@" transmog-vm
+	# A test router starts unconfigured: never seed it with this checkout's
+	# config.local.json (your real values). VM_SEED=yes opts back in.
+	SEED=${VM_SEED:-no} SSH_OPTS="-F $DIR/ssh_config" sh "${VM_INSTALL:-$repo/deploy/install.sh}" "$@" transmog-vm
 	;;
 page) page ;;
 status)

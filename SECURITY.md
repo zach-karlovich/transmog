@@ -40,8 +40,9 @@ ships a strict Content Security Policy and loads nothing from anywhere else.
 
 **Reading is open, changing is not.** Anyone who can reach the page can read
 the reports, history and settings. With `page.mask_ips` on, public addresses
-and the Wi-Fi network name are masked for everyone who is not signed in,
-including runs stored before masking was turned on. Changing settings
+and the Wi-Fi network name are masked on the status page and in the run
+history for everyone, signed in or not, including runs stored before masking
+was turned on. Only the Settings view shows full values, after sign-in. Changing settings
 requires the router's admin password.
 
 **The password never crosses the network.** Sign-in is a challenge-response
