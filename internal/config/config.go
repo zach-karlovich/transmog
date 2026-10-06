@@ -670,6 +670,10 @@ func (c *Config) provesHome(a netip.Addr) bool {
 // are accepted but cannot do what they look like they do.
 func (c *Config) Notes() []string {
 	var out []string
+	if ExampleAddr(c.HomeAddr) {
+		out = append(out, "home_ip looks like an example address (a documentation range): set your home's real "+
+			"public IP, or egress will never match it")
+	}
 	if s, ok := c.RouterAnchor(); ok && c.NAS.Host == "" {
 		out = append(out, c.AnchorNote(s))
 	}
@@ -759,19 +763,41 @@ func tailnetAddr(host string) (netip.Addr, error) {
 }
 
 // notPublic are ranges that pass IsGlobalUnicast but are never routed on
-// the internet: "this network", TEST-NET-1, 6to4 relay anycast, the
-// benchmarking range, class E, and IPv6's discard-only block. An observer
-// answering from one of them is broken or spoofed, and must not join the
-// egress quorum. TEST-NET-2 and TEST-NET-3 (198.51.100.0/24, 203.0.113.0/24)
-// and 2001:db8::/32 stay public on purpose: this project uses them as the
-// stand-ins for real public addresses in tests, docs and the demo.
+// the internet: "this network", IETF protocol assignments, TEST-NET-1, 6to4
+// relay anycast, the benchmarking range, class E, IPv6's discard-only block
+// and its newer documentation block. An observer answering from one of them
+// is broken or spoofed, and must not join the egress quorum. TEST-NET-2 and
+// TEST-NET-3 (198.51.100.0/24, 203.0.113.0/24) and 2001:db8::/32 stay public
+// on purpose: this project uses them as the stand-ins for real public
+// addresses in tests, docs and the demo (see ExampleAddr).
 var notPublic = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("192.88.99.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+// exampleRanges are the documentation ranges IsPublic accepts on purpose.
+var exampleRanges = []netip.Prefix{
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+// ExampleAddr reports whether a is in a documentation range that IsPublic
+// still accepts (see notPublic): fine in a test, a mistake in a real config.
+func ExampleAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range exampleRanges {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsPublic reports whether a is a globally routable unicast address: not
@@ -779,10 +805,10 @@ var notPublic = []netip.Prefix{
 // the reserved ranges in notPublic. Checks use it to reject nonsense
 // answers from public observers.
 func IsPublic(a netip.Addr) bool {
+	a = a.Unmap() // ::ffff:100.64.0.1 is CGNAT, not public
 	if !a.IsGlobalUnicast() || a.IsPrivate() || IsTailnet(a) {
 		return false
 	}
-	a = a.Unmap()
 	for _, p := range notPublic {
 		if p.Contains(a) {
 			return false

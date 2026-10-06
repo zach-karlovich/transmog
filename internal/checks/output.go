@@ -29,6 +29,9 @@ type Report struct {
 	// ConfigErrors lists the problems of a config that did not load: the
 	// run used the defaults instead, and the page links to Settings.
 	ConfigErrors []string `json:"config_errors,omitempty"`
+	// ConfigNotes are settings that loaded but cannot do what they look
+	// like they do (config.Config.Notes), such as an example home_ip.
+	ConfigNotes []string `json:"config_notes,omitempty"`
 	// DurationMS is how long the whole run took, speed test included.
 	DurationMS int64 `json:"duration_ms,omitempty"`
 	// Uplink is the network the run went out on, when it could be read.

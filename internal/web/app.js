@@ -382,13 +382,19 @@
   }
 
   // Quiet notes under the headline: tunnel checks that are not set up yet,
-  // and a first-run hint. Neither is a problem, so neither is colored.
+  // settings that loaded but cannot do what they look like (config_notes),
+  // and a first-run hint. The checks they affect carry any color.
   function renderNotes(report) {
     const box = $("notes");
     box.replaceChildren();
     if (report && report.expected_egress === "none") {
       const p = el("p", null, "Tunnel checks: not configured, and optional. To send traffic home through a Tailscale exit node, set it up in ");
       p.append(settingsLink("Settings", "expected_egress"), document.createTextNode("."));
+      box.appendChild(p);
+    }
+    for (const n of (report && report.config_notes) || []) {
+      const p = el("p", null, "Settings note: " + n + ". ");
+      p.append(settingsLink("Settings"));
       box.appendChild(p);
     }
     const errs = (state.latest && state.latest.config_errors) || boot.config_errors || [];

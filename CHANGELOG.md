@@ -32,8 +32,13 @@ one. Existing configs load unchanged.
   tailnet, devices of users you shared with, Mullvad exit nodes and any name outside your
   tailnet's MagicDNS domain; a router running as a user's device probes that user's devices and
   tagged ones. A device whose ownership tailscaled does not report is left alone.
-- **Reserved addresses cannot join the public IP quorum:** benchmark, documentation and other
-  reserved ranges are rejected.
+- **Reserved addresses cannot join the public IP quorum:** benchmark, documentation, IETF
+  protocol and other reserved ranges are rejected, and an IPv4-mapped IPv6 answer is judged as the
+  IPv4 address it carries. A `home_ip` in a documentation range loads with a note that it looks
+  like an example.
+- **Settings notes:** settings that load but cannot do what they look like (an example `home_ip`,
+  a proof service on the router) are shown under the headline and logged, without stopping
+  anything.
 - **The uplink's gateway is masked** in the journal like the uplink name.
 - **`--keep 0` keeps every run,** the default off the router; the router still keeps 96.
 - **The installer notes a missing CA bundle** and names the package.

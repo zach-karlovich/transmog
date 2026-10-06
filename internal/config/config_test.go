@@ -304,9 +304,31 @@ func TestIsPublic(t *testing.T) {
 		// Reserved, never routed: a quorum must not count them.
 		"0.1.2.3": false, "192.0.2.5": false, "192.88.99.1": false, "198.18.0.1": false, "198.19.255.254": false,
 		"240.0.0.1": false, "255.255.255.254": false, "100::1": false, "::ffff:192.0.2.5": false,
+		"192.0.0.9": false, "3fff::1": false, "3fff:0fff::1": false, "3fff:1000::1": true,
+		// Mapped addresses are judged as the IPv4 address they carry.
+		"::ffff:100.64.0.1": false, "::ffff:10.1.2.3": false, "::ffff:127.0.0.1": false, "::ffff:8.8.8.8": true,
 	} {
 		if got := IsPublic(mustAddr(t, s)); got != want {
 			t.Errorf("IsPublic(%s) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+// A documentation home_ip loads (the project's own examples use them) but
+// carries a note: a real egress never matches it.
+func TestHomeIPExampleNote(t *testing.T) {
+	_, _, warnings, err := Load(writeConfig(t, `{"home_ip": "203.0.113.7"}`))
+	if err != nil || len(warnings) != 1 || !strings.Contains(warnings[0], "home_ip looks like an example address") {
+		t.Fatalf("%v %q", err, warnings)
+	}
+	if _, _, warnings, _ := Load(writeConfig(t, `{"home_ip": "8.8.8.8"}`)); len(warnings) != 0 {
+		t.Fatalf("a real address: %q", warnings)
+	}
+	for s, want := range map[string]bool{"198.51.100.1": true, "203.0.113.255": true, "2001:db8::1": true,
+		"::ffff:203.0.113.7": true, "8.8.8.8": false, "": false} {
+		a, _ := netip.ParseAddr(s)
+		if got := ExampleAddr(a); got != want {
+			t.Errorf("ExampleAddr(%q) = %v", s, got)
 		}
 	}
 }

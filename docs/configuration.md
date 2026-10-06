@@ -95,7 +95,7 @@ Unknown keys are an error, so a typo never silently falls back to a default.
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `expected_egress` | string | `""` (auto) | `home`, `direct`, `none`, or empty/`auto`. See [Traffic mode](#traffic-mode). |
-| `home_ip` | IPv4 | none | Your home's public IPv4 address, as an IP literal. Under `home`, traffic must exit here. |
+| `home_ip` | IPv4 | none | Your home's public IPv4 address, as an IP literal. Under `home`, traffic must exit here. A documentation address (198.51.100.x, 203.0.113.x, as in these docs) loads, with a note that it looks like an example. |
 | `home_ipv6_prefix` | IPv6 prefix | none | Under `home`, public IPv6 outside this prefix fails (a tunnel bypass). Example `2001:db8:1::/48`. |
 | `router_lan_ip` | private IPv4 | detected on the router, 192.168.8.1 on a laptop | The router's LAN address. See [The router's address](#the-routers-address). Takes effect after a restart. |
 | `router_mac` | MAC | none | The router's LAN MAC, such as `aa:bb:cc:dd:ee:ff`. Lets a laptop prove its gateway is this router. |

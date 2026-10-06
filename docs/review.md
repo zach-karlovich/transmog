@@ -84,12 +84,14 @@ two to agree. The filter for a usable answer rejected private and carrier-grade 
 the other reserved ranges, so a benchmark address (198.18.0.0/15) or a documentation address
 (192.0.2.0/24) returned by a broken or hostile service could count.
 
-**What changed.** `IsPublic` also rejects 0.0.0.0/8, 192.0.2.0/24, 192.88.99.0/24, 198.18.0.0/15,
-240.0.0.0/4 and the IPv6 discard prefix 100::/64, with a table test. Two documentation ranges,
+**What changed.** `IsPublic` also rejects 0.0.0.0/8, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24,
+198.18.0.0/15, 240.0.0.0/4, the IPv6 discard prefix 100::/64 and the IPv6 documentation block
+3fff::/20, and judges an IPv4-mapped address as the IPv4 address it carries, with a table test. Two documentation ranges,
 198.51.100.0/24 and 203.0.113.0/24, are deliberately still treated as public because this project
 uses them as its stand-in public addresses in tests, docs and the demo (see the project rules). On a
 real network those ranges never appear in a real answer, so the choice costs nothing in practice,
-but it is a deviation from the review's first suggestion and is recorded here as one.
+but it is a deviation from the review's first suggestion and is recorded here as one. A `home_ip`
+in one of them loads with a note that it looks like an example address.
 Files: `internal/config/config.go`, `internal/config/config_test.go`.
 
 ## The router probed every device on your tailnet

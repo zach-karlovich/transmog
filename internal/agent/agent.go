@@ -167,7 +167,7 @@ func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.Expecte
 	report := checks.Report{
 		Tool: "transmog", Version: a.version, StartedAt: time.Now().UTC(), Scope: a.scope,
 		ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
-		ConfigErrors: a.ConfigErrors(), Fixes: intentFixes(cfg, in),
+		ConfigErrors: a.ConfigErrors(), ConfigNotes: cfg.Notes(), Fixes: intentFixes(cfg, in),
 	}
 	if expect.Profile == config.ProfileUnset {
 		report.ExpectedEgress = "unset"
