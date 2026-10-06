@@ -128,11 +128,14 @@ func TestListenersFollowTheCheck(t *testing.T) {
 		Hosts:  hosts,
 		Port:   ap.Port(),
 		Fixed:  []netip.AddrPort{ap},
-		Check: func(netip.AddrPort) error {
+		Check: func(aps []netip.AddrPort) []error {
+			errs := make([]error, len(aps))
 			if refuse.Load() {
-				return errors.New("on the uplink")
+				for i := range errs {
+					errs[i] = errors.New("on the uplink")
+				}
 			}
-			return nil
+			return errs
 		},
 		every: 20 * time.Millisecond,
 	}
@@ -763,4 +766,31 @@ func TestLockoutWhenAddressesOverflow(t *testing.T) {
 		t.Fatalf("not locked for everyone: %v", err)
 	}
 	ev.wait(t, "locked for everyone")
+}
+
+// A recheck reads the interface table once for all served addresses, not
+// once per address.
+func TestBindCheckReadsStateOnce(t *testing.T) {
+	reads := 0
+	st := NetState{Locals: []platform.LocalAddr{
+		{Interface: "br-lan", Addr: netip.MustParseAddr("192.168.8.1")},
+		{Interface: "tailscale0", Addr: netip.MustParseAddr("100.64.0.7")},
+		{Interface: "apclix0", Addr: netip.MustParseAddr("10.20.0.5")},
+	}, Uplinks: []string{"apclix0"}}
+	check := bindCheck(true, func() (NetState, error) { reads++; return st, nil })
+	errs := check([]netip.AddrPort{
+		netip.MustParseAddrPort("192.168.8.1:8088"),
+		netip.MustParseAddrPort("100.64.0.7:8088"),
+		netip.MustParseAddrPort("10.20.0.5:8088"),
+		netip.MustParseAddrPort("127.0.0.1:8088"),
+	})
+	if reads != 1 {
+		t.Fatalf("read the interface table %d times", reads)
+	}
+	if errs[0] != nil || errs[1] != nil || errs[2] == nil || errs[3] != nil {
+		t.Fatalf("got %v", errs)
+	}
+	if check([]netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:8088")}); reads != 1 {
+		t.Fatal("loopback alone needs no interface table")
+	}
 }

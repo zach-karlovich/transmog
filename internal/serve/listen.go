@@ -50,10 +50,12 @@ type Listeners struct {
 	Hosts    *HostSet
 	Port     uint16
 	Discover Discover // optional
-	// Check vets an address against the live interface table before every
-	// bind and, while it is served, every retry interval: an address that
-	// fails it is closed. nil allows whatever ValidListenAddr allows.
-	Check func(netip.AddrPort) error
+	// Check vets addresses against the live interface table before every
+	// bind and, while they are served, every retry interval: an address
+	// that fails it is closed. It returns one error (or nil) per address,
+	// and reads the table once per call. nil allows whatever
+	// ValidListenAddr allows.
+	Check func([]netip.AddrPort) []error
 	// Fixed are the addresses served from the start.
 	Fixed []netip.AddrPort
 
@@ -70,7 +72,7 @@ type Listeners struct {
 // only while it is not on an uplink. Elsewhere: loopback. listen, when not
 // empty, replaces the defaults (the same checks still apply).
 func NewListeners(srv *http.Server, hosts *HostSet, port uint16, router bool, lan netip.Addr, listen []netip.AddrPort) *Listeners {
-	l := &Listeners{Server: srv, Hosts: hosts, Port: port, Check: bindCheck(router), Fixed: listen}
+	l := &Listeners{Server: srv, Hosts: hosts, Port: port, Check: bindCheck(router, ReadNetState), Fixed: listen}
 	if len(l.Fixed) == 0 {
 		if router {
 			l.Fixed = []netip.AddrPort{netip.AddrPortFrom(lan, port)}
@@ -134,16 +136,20 @@ func (l *Listeners) discover(ctx context.Context) {
 func (l *Listeners) recheck(ctx context.Context) {
 	for sleepCtx(ctx, l.every) {
 		l.mu.Lock()
-		live := make(map[netip.AddrPort]net.Listener, len(l.live))
+		aps := make([]netip.AddrPort, 0, len(l.live))
+		lns := make([]net.Listener, 0, len(l.live))
 		for ap, ln := range l.live {
-			live[ap] = ln
+			aps, lns = append(aps, ap), append(lns, ln)
 		}
 		l.mu.Unlock()
-		for ap, ln := range live {
-			if err := l.Check(ap); err != nil && !errors.Is(err, errNotLocal) {
-				log.Printf("transmog: stopped serving %s: %v", ap, err)
-				l.Hosts.Remove(ap.String())
-				_ = ln.Close()
+		if len(aps) == 0 {
+			continue
+		}
+		for i, err := range l.Check(aps) { // one read of the interface table per tick
+			if err != nil && !errors.Is(err, errNotLocal) {
+				log.Printf("transmog: stopped serving %s: %v", aps[i], err)
+				l.Hosts.Remove(aps[i].String())
+				_ = lns[i].Close()
 			}
 		}
 	}
@@ -155,7 +161,7 @@ func (l *Listeners) vet(ap netip.AddrPort) error {
 		return err
 	}
 	if l.Check != nil {
-		return l.Check(ap)
+		return l.Check([]netip.AddrPort{ap})[0]
 	}
 	return nil
 }

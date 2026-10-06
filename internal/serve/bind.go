@@ -87,17 +87,31 @@ func checkBind(ap netip.AddrPort, st NetState, router bool) error {
 	return nil
 }
 
-// bindCheck returns the live check for the given scope.
-func bindCheck(router bool) func(netip.AddrPort) error {
-	return func(ap netip.AddrPort) error {
-		if ap.Addr().Unmap().IsLoopback() {
-			return ValidListenAddr(ap)
+// bindCheck returns the live check for the given scope: it reads the
+// network state (read, ReadNetState in production) once per call, however
+// many addresses it vets, and only when one is not loopback.
+func bindCheck(router bool, read func() (NetState, error)) func([]netip.AddrPort) []error {
+	return func(aps []netip.AddrPort) []error {
+		errs := make([]error, len(aps))
+		var st NetState
+		var stErr error
+		haveState := false
+		for i, ap := range aps {
+			if ap.Addr().Unmap().IsLoopback() {
+				errs[i] = ValidListenAddr(ap)
+				continue
+			}
+			if !haveState {
+				st, stErr = read()
+				haveState = true
+			}
+			if stErr != nil {
+				errs[i] = fmt.Errorf("%s: cannot read interfaces: %w", ap, stErr)
+				continue
+			}
+			errs[i] = checkBind(ap, st, router)
 		}
-		st, err := ReadNetState()
-		if err != nil {
-			return fmt.Errorf("%s: cannot read interfaces: %w", ap, err)
-		}
-		return checkBind(ap, st, router)
+		return errs
 	}
 }
 

@@ -115,11 +115,12 @@ func (r Report) problems() (failed, warned []string) {
 func (r Report) verdict() Verdict {
 	failed, warned := r.problems()
 	profile := config.Profile(r.ExpectedEgress)
+	portal := r.portal()
 	switch {
 	case r.status("lan-leak") == Fail:
 		return Verdict{Status: Fail, Title: TitleLeak, IDs: failed}
-	case r.portal() != "":
-		return Verdict{Status: Warn, Title: r.portal(), IDs: append(failed, "captive-portal")}
+	case portal != "":
+		return Verdict{Status: Warn, Title: portal, IDs: append(failed, "captive-portal")}
 	case profile == config.ProfileNone:
 		// Nothing to protect: the status is the security settings' own.
 		v := Verdict{Status: Pass, Title: TitleNoTunnel, IDs: append(failed, warned...)}
