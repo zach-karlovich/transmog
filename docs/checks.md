@@ -1,39 +1,142 @@
 # Checks
 
-Checks marked (router) or (laptop) only run there; the rest run in both places.
+Every check transmog runs, grouped as the status page groups them. Each row on the page shows the
+plain name; the ID is in its detail and in the terminal output.
 
-| Check | A pass means |
-|---|---|
-| `captive-portal` | (router) No login page in the way. Behind one, checks that need the internet pause. |
-| `clock` | The clock agrees with two HTTPS servers within a minute. |
-| `on-beryl` | (laptop) The laptop's gateway is the travel router. |
-| `client-tunnel` | (laptop) The laptop's own VPN or Tailscale is not carrying the traffic. |
-| `egress-ipv4` | Two of three IP echo services see the expected public IP. |
-| `egress-udp` | Two of three STUN servers see UDP leave from it too (QUIC, video calls). |
-| `egress-ipv6` | No IPv6 route, or IPv6 exits inside the home prefix. |
-| `fail-closed` | (router) LAN traffic is in the tunnel. Explains what happens if it drops. |
-| `lan-leak` | (router) No live LAN connection leaves through the local network. |
-| `dns-path` | (laptop) The laptop's DNS server is the router. |
-| `dns-resolver` | The far-end resolver is one you expect (default Quad9). |
-| `dns-sinkhole` | Ad domains are blocked, and a normal domain resolves. |
-| `private-relay` | iCloud Private Relay is off, so Apple devices use the router's DNS. |
-| `plex-direct` | `plex.direct` names resolve, so Plex connects directly. |
-| `nas-ping` | The NAS answers (the method used, ICMP or TCP, is shown). |
-| `plex-identity` | Plex answers with the pinned identity. |
-| `acl-blocked` | Other services at home, and every other tailnet device, are blocked. |
-| `svc-<name>` | Your own services answer, or stay blocked, as configured. |
-| `tailnet-routes` | (router) The local network's subnet is not approved in your tailnet. |
-| `wan-exposure` | (router) Nothing on the router is open to the local network. |
-| `wan-identity` | (router) The router uses a random MAC and does not announce its model. |
-| `remote-access` | (router) GL's cloud management and remote terminal are off. |
-| `firmware` | (router) The model and firmware are ones transmog was verified on. |
-| `speed` | Fast enough for 4K. Runs only when asked. |
+**Where it runs.** *Router* checks run only in `transmog serve` or `transmog run` on the router.
+*Laptop* checks run only on a device on the router's LAN. *Both* run in either place. A check that
+does not apply where transmog runs is left out of the summary.
+
+**Impact.** A *protection* problem means the network may not be private or secure, and it decides
+the headline. A *health* problem (a server asleep, slow DNS) is listed in its own block and never
+changes the headline. A few checks can find both kinds; the table says which.
+
+**Results.** Pass, warn, fail or skip. A skip always says why. Behind a captive portal, or with no
+internet on the uplink, every check that needs the internet skips at once instead of timing out.
+
+**Rechecks.** A network probe that fails is tried again 10 seconds later. If the second try passes,
+the result is a warning marked "recovered", so a passing hiccup stays visible in the history
+without being called a failure.
+
+## Internet connection
+
+| Name | ID | Runs on | Impact | A pass needs | Skips when |
+|---|---|---|---|---|---|
+| Wi-Fi login page | `captive-portal` | Router | Protection | Apple's and Google's connectivity checks both answer untouched over the upstream network | Never |
+| Clock | `clock` | Both | Health | The clock agrees within a minute with the `Date` header of two IP echo services, fetched over verified HTTPS | No internet |
+
+A wrong clock breaks encrypted DNS and Tailscale, which looks like a network problem. That is why
+it is checked at all.
+
+## This device
+
+These run only on a laptop (or any client on the LAN), and describe that device.
+
+| Name | ID | Runs on | Impact | A pass needs | Skips when |
+|---|---|---|---|---|---|
+| Connected to the router | `on-router` | Laptop | Protection | The default gateway has `router_lan_ip` and the MAC in `router_mac` | `router_lan_ip` is not set (the gateway is only a guess). Without `router_mac` it warns: every GL.iNet router uses 192.168.8.1 |
+| VPN on this device | `client-tunnel` | Laptop | Protection | Public IPv4, public IPv6 and the home server are all routed outside any VPN or Tailscale on this device | Never. A tunnel on the laptop is a warning: results then describe the laptop, not the router |
+| DNS goes to the router | `dns-path` | Laptop | Protection | Every nameserver in `/etc/resolv.conf` is the router | It points elsewhere and `router_lan_ip` is not set, so there is nothing to compare with |
+
+## Where traffic exits
+
+| Name | ID | Runs on | Impact | A pass needs | Skips when |
+|---|---|---|---|---|---|
+| Public IP | `egress-ipv4` | Both | Protection | Two independent operators report the same public IPv4 address, and it matches the traffic mode: `home_ip` for home; any address with no tunnel | No internet |
+| Public IP for UDP | `egress-udp` | Both | Protection | The same, over UDP, from STUN servers (QUIC and video calls use UDP) | No internet |
+| IPv6 | `egress-ipv6` | Both | Protection | No IPv6 route at all, or IPv6 exits inside `home_ipv6_prefix`, or IPv6 goes into the tunnel and is dropped there | No internet |
+| If the tunnel drops | `fail-closed` | Router | Protection | LAN traffic is routed into the tunnel now. With the kill switch on, it would also be dropped if Tailscale's rules disappeared | No tunnel, direct mode, or no traffic mode |
+| Leaks right now | `lan-leak` | Router | Protection | For a few seconds, no active LAN connection leaves through the upstream network, and the router's own tunnel traffic is seen (the positive control) | No tunnel, direct mode, no traffic mode, or no LAN device was active |
+| Leaks between runs | `leak-watch` | Router | Protection | The same watch, every 10 seconds between runs, saw no leak since the last run | No tunnel, `transmog run` (only `serve` watches), the service just started, or the router was in direct mode |
+
+Under direct mode, the egress checks warn by design, and the headline already says so. With no
+tunnel, they pass and report the address, since there is nothing to compare it with.
+
+`fail-closed` reads the router's routing rules and models what happens without Tailscale; nothing
+is changed. `transmog failtest` proves the same thing with real traffic (see
+[reference.md](reference.md#commands)).
+
+## DNS
+
+| Name | ID | Runs on | Impact | A pass needs | Skips when |
+|---|---|---|---|---|---|
+| DNS resolver | `dns-resolver` | Both | Protection | The resolver that answers (`whoami.akamai.net`) is inside `dns.resolver_cidrs`, has a reverse name ending in `dns.resolver_ptr_suffixes`, or belongs to one of AdGuard Home's upstreams. With no tunnel and no AdGuard upstreams, the local network's resolver passes. On the router, a resolver in the same range as the upstream network's own fails | No internet |
+| Ad blocking | `dns-sinkhole` | Both | Health | `dns.control_domain` resolves (the positive control) and every `dns.ad_domains` name is blocked, through the system resolver and the router | `dns.ad_domains` is empty |
+| iCloud Private Relay | `private-relay` | Both | Health | `mask.icloud.com` and `mask-h2.icloud.com` are blocked, so Apple devices use the router's DNS | No internet |
+| DNS reliability | `dns-reliability` | Both | Health | A burst of 40 lookups and 12 uncached ones all get an answer, with no SERVFAIL, and uncached answers are not slow | Not on the router's LAN, or `router_lan_ip` is not set on a laptop |
+| AdGuard settings | `dns-adguard` | Router | Health; a plain-DNS upstream is protection | AdGuard Home's rate limit is off or high enough, there is more than one upstream or a fallback, and no upstream sends DNS in plain text | AdGuard Home is not installed |
+| Plex direct names | `plex-direct` | Both | Health | The `plex.direct` name for the home server resolves to its address, so Plex connects directly instead of relaying | No tunnel, no `nas.host`, or an IPv6 `nas.host` |
+
+## Home over Tailscale
+
+Everything here except `tailnet-routes` and `tailscale-key` sends packets into your tailnet. Before
+any of it, transmog makes one request that proves the path reaches your home: Plex's `/identity`
+on `nas.host`, matched against `nas.plex_machine_id`, or, without Plex, your first `http` service
+with a `contains` text. Until that matches, the other probes skip and say so.
+
+| Name | ID | Runs on | Impact | A pass needs | Skips when |
+|---|---|---|---|---|---|
+| Home server ping | `nas-ping` | Both | Health | The home server answers. The method is shown: ICMP, or a TCP connect to the Plex port | No tunnel, no `nas.host`, or the path is not proven |
+| Reached home | `plex-identity` | Both | Health; a different server at a subnet-routed address is protection | Plex answers with the pinned machine ID. Without one pinned, it passes and offers the ID in Settings | No tunnel, no `nas.host`, or the route to it does not go through the router or a tailnet interface |
+| Tailscale access rules | `acl-blocked` | Both | Protection | Every port that must be blocked times out, while the Plex port (the positive control) connects. On the router this includes SSH on up to 12 other online tailnet devices | No tunnel, no `nas.host`, nothing to test, or the path is not proven |
+| Tailscale key | `tailscale-key` | Router | Protection | Tailscale is connected and its key does not expire, or has more than 14 days left | No tunnel, or Tailscale is not installed |
+| Shared networks | `tailnet-routes` | Router | Protection | Tailscale is running, and no approved route of the router overlaps the upstream network | No tunnel, or Tailscale is not installed |
+| (your service's name) | `svc-<name>` | Both | Health; a `blocked` probe is protection | What the probe asks for: a ping reply, an open port, an HTTP status and text, or a port that times out (see [configuration.md](configuration.md#your-own-services)) | The path is not proven, or a `blocked` probe has no open port on the same host to act as its control |
+
+A refused connection in `acl-blocked` is not a pass: it means the access rules let the packet
+through and nothing happened to be listening. Only a timeout counts as blocked.
+
+On the router, service probes leave from its LAN address, as a phone's would. A service that
+answers the router but not its LAN is reported as "router only" (see
+[configuration.md](configuration.md#router-only-services)).
+
+## Router settings
+
+These read the router's own configuration. Nothing is sent to the upstream network.
+
+| Name | ID | Runs on | Impact | A pass needs | Skips when |
+|---|---|---|---|---|---|
+| Open ports | `wan-exposure` | Router | Protection | The firewall lets no listening service, and no port forward, be reached from the upstream network | Never |
+| Router identity | `wan-identity` | Router | Protection (warns, never fails) | The uplink's MAC is randomized and the DHCP hostname does not name the router model | Never |
+| Remote access | `remote-access` | Router | Protection | GL's cloud management (GoodCloud) is off and no remote terminal (rtty) runs | Not GL.iNet firmware |
+| Wi-Fi security | `wifi-security` | Router | Protection | Every enabled access point uses WPA2 or WPA3 with a strong key, WPS is off, and a guest network keeps its clients apart. Keys are measured, never shown | The router has no Wi-Fi |
+| Firmware | `firmware` | Router | Health | The model and firmware are ones transmog was verified on (today: GL-MT3000 on firmware 4.8) | Not GL.iNet firmware |
+
+On a model or firmware that is not verified, the checks still measure real traffic; only the
+explanations of GL's internals may not hold. `firmware` suggests running `transmog failtest` once.
+
+## Speed
+
+| Name | ID | Runs on | Impact | A pass needs | Skips when |
+|---|---|---|---|---|---|
+| Speed | `speed` | Both | Not in the headline | Download at or above `speed.min_4k_mbps`, and load adds no more than 100 ms of latency (more causes visible stutter) | It runs only when asked: the Speed test button, or `transmog run --speed` |
+
+A speed test moves 50 to 150 MB, so it never runs on a schedule, and the page allows one every
+2 minutes at most. A link too slow for 4K is flagged in the speed block, not in the headline.
+
+## Without a tunnel, a config or GL.iNet firmware
+
+- **No tunnel** (traffic mode resolves to `none`): `fail-closed`, `lan-leak`, `leak-watch`,
+  `plex-direct`, `nas-ping`, `plex-identity`, `acl-blocked`, `tailscale-key` and `tailnet-routes`
+  skip with "no tunnel configured". Everything else runs, and the egress checks report the public
+  address instead of judging it.
+- **No config:** checks that need a value you did not set skip and name it. `router_lan_ip` is found
+  automatically on the router.
+- **Not GL.iNet firmware:** `remote-access` and `firmware` skip. The traffic mode comes from Tailscale
+  instead of GL's exit node setting, and there is no side switch.
 
 ## The rules behind them
 
-- **No pass without proof.** If a check cannot show its measurement worked, the result is a warning,
-  never a pass.
-- **Only probe your own gear.** Targets must be tailnet addresses or the router, and nothing is probed
-  until Plex's identity (or your pinned service) proves the path reaches home.
-- **No single third party decides.** Egress needs independent operators to agree.
-- **Report, do not block, unless asked.** Nothing that could cut the internet happens silently.
+- **No pass without proof.** Every pass is backed by a positive control: something that shows the
+  measurement itself worked. Without one the result is a warning, never a pass.
+- **No single third party decides.** The public address needs at least two different operators to
+  agree. Private, CGNAT and wrong-family answers are discarded. Too few answers, or disagreement, is
+  "undetermined" (a warning).
+- **IPv6 is decided locally first.** No IPv6 route is a pass, whatever the observers say.
+- **Only probe your own gear.** Targets must be tailnet addresses, inside `tailnet_routes`, or the
+  router, written as IP addresses, never names. Nothing on the tailnet is probed until the path is
+  proven to reach home. The upstream network (hotel, cafe) is never scanned.
+- **Blocked means a timeout.** A refused connection means the access rules let the packet through.
+- **The headline claims only what a finished run proved** for the router's current setting. Direct
+  mode and "no tunnel" are never "Protected".
+- **Report, do not block.** Nothing that could cut the internet happens unless you turn it on.
