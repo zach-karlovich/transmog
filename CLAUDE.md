@@ -33,7 +33,10 @@ root. It is gitignored and never committed.
 - `none`: no tunnel is expected. Tunnel checks skip with a reason; the router's security settings
   are still checked and the observed public IP is still reported.
 - Auto resolves on every run: the GL exit node setting (the user's intent) wins, then tailscaled's
-  state, then `none` when there is neither. The report carries the resolved profile and its source.
+  state, then `none` when there is neither. On the router, a tunnel that is off while the config
+  describes one (`home_ip`, `exit_node.host` or `nas.host`) is `direct`, never `none`. The report
+  carries the resolved profile and its source; the intent watcher and leak-watch follow the same
+  resolution.
 
 ## Rules
 - Only probe your own gear: the router and the tailnet. Never scan the upstream (hotel, cafe)

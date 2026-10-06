@@ -228,7 +228,7 @@ func serveMain(args []string, stderr io.Writer) int {
 			waitSettled(ctx)
 			runner.Loop(ctx, interval, settledKicks(ctx, kickSignal(ctx)))
 		}()
-		startWatchers(ctx, ag, live.Load, intent, journal, logger, runner)
+		startWatchers(ctx, ag, live.Load, expectFlag, intent, journal, logger, runner)
 	} else {
 		go runner.Loop(ctx, interval, kickSignal(ctx))
 	}
@@ -276,8 +276,16 @@ func runOnce(ctx context.Context, ag *agent.Agent, cfg *config.Config, expectFla
 
 // startWatchers starts the router's background watchers: the exit node
 // intent and switch, the leak watcher, the kill switch and the links.
-func startWatchers(ctx context.Context, ag *agent.Agent, cfg func() *config.Config, intent *serve.IntentBox, journal *serve.Journal, logger *log.Logger, runner *serve.Runner) {
-	go watchIntent(ctx, intent, ag.NotePathChange, func() { ag.RecordCarriedFlows(cfg) })
+func startWatchers(ctx context.Context, ag *agent.Agent, cfg func() *config.Config, expectFlag string, intent *serve.IntentBox, journal *serve.Journal, logger *log.Logger, runner *serve.Runner) {
+	expect := func() (checks.ExpectedProfile, bool) {
+		c := cfg()
+		base, err := agent.ExpectedProfile(c, expectFlag)
+		if err != nil { // as runOnce: the flag was checked at start
+			base = checks.ExpectedProfile{Profile: config.ProfileUnset, Source: "auto"}
+		}
+		return base, agent.TunnelConfigured(c)
+	}
+	go watchIntent(ctx, intent, expect, ag.NotePathChange, func() { ag.RecordCarriedFlows(cfg) })
 	// Flows masqueraded to the WAN before this service started (none at
 	// boot; after a restart, ones the previous instance already judged)
 	// are carried over, so a deploy right after a switch flip or an

@@ -47,12 +47,14 @@ type Inputs struct {
 	SwitchErr error
 	TS        platform.TailscaleState
 	// TunnelConfigured: config names a home IP, exit node or NAS, so a
-	// tunnel is meant to exist even when this device cannot see it.
+	// tunnel is meant to exist even when this device cannot see it. In
+	// auto mode it turns "no tunnel" into "direct": a tunnel that is set
+	// up but off is unprotected, not absent.
 	TunnelConfigured bool
 }
 
-// tunnelConfigured reports whether config describes a tunnel setup.
-func tunnelConfigured(cfg *config.Config) bool {
+// TunnelConfigured reports whether config describes a tunnel setup.
+func TunnelConfigured(cfg *config.Config) bool {
 	return cfg.HomeAddr.IsValid() || cfg.ExitNode.Addr.IsValid() || cfg.NAS.Addr.IsValid()
 }
 
@@ -84,7 +86,9 @@ func Resolve(base checks.ExpectedProfile, in Inputs) checks.ExpectedProfile {
 		// is the alarm we want.
 		base.Source += " (" + state + ")"
 		return base
-	case !in.Router && in.TunnelConfigured:
+	case in.Router && in.TunnelConfigured:
+		return checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "router: " + state + ", tunnel configured"}
+	case in.TunnelConfigured:
 		return checks.ExpectedProfile{Profile: config.ProfileUnset,
 			Source: "auto: the router's exit node setting is not readable from this device"}
 	case ts.Absent:
@@ -106,8 +110,9 @@ func tailscaleState(ts platform.TailscaleState) string {
 
 // routerProfile takes the expectation from GL's setting. A mismatch with
 // tailscaled is noted in the source, and the egress checks then fail on
-// their own. Tailscale disabled in GL means no tunnel, unless config said
-// to expect one: then it is direct, and the headline says unprotected.
+// their own. Tailscale disabled in GL means no tunnel, unless config sets a
+// profile or describes a tunnel: then it is direct, and the headline says
+// unprotected.
 func routerProfile(base checks.ExpectedProfile, in Inputs) checks.ExpectedProfile {
 	sw := ""
 	if in.SwitchErr == nil {
@@ -117,6 +122,8 @@ func routerProfile(base checks.ExpectedProfile, in Inputs) checks.ExpectedProfil
 		}
 	}
 	switch {
+	case !in.Intent.Enabled && base.Profile == config.ProfileUnset && in.TunnelConfigured:
+		return checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "router: tailscale disabled, tunnel configured" + sw}
 	case !in.Intent.Enabled && base.Profile == config.ProfileUnset:
 		return checks.ExpectedProfile{Profile: config.ProfileNone, Source: "router: tailscale disabled" + sw}
 	case !in.Intent.Enabled:
@@ -149,7 +156,7 @@ func orUnknown(s string) string {
 // readInputs reads the router's intent and switch (router only) around a
 // tailscaled snapshot taken by the caller.
 func readInputs(scope checks.Scope, cfg *config.Config, ts platform.TailscaleState) Inputs {
-	in := Inputs{Router: scope == checks.ScopeRouter, TS: ts, TunnelConfigured: tunnelConfigured(cfg)}
+	in := Inputs{Router: scope == checks.ScopeRouter, TS: ts, TunnelConfigured: TunnelConfigured(cfg)}
 	if !in.Router {
 		in.IntentErr = errNotRouter
 		return in

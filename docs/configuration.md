@@ -63,11 +63,14 @@ what the headline may claim.
 2. `expected_egress: "none"`, when set.
 3. **On a GL.iNet router:** GL's exit node setting, which is your intent (the admin page or the side
    switch). An exit node is set: `home`. Tailscale is on but no exit node is set: `direct`. Tailscale
-   is off: `none`, or `direct` when `expected_egress` says `home` or `direct`. GL's setting wins over
+   is off: `none` when the config describes no tunnel, otherwise `direct` (`expected_egress` says
+   `home` or `direct`, or the config names a `home_ip`, `exit_node.host` or `nas.host`): a tunnel that
+   is set up but turned off is unprotected, not absent. GL's setting wins over
    `home` and `direct` in the config, and over what Tailscale is doing right now: if Tailscale quietly
    lost the exit node, the run expects home and the egress check fails, as it should.
 4. **On another router:** Tailscale's own state. Running with an exit node: `home`. Running without
-   one: `direct`. Not running: `expected_egress` if set, otherwise `none`.
+   one: `direct`. Not running (stopped, logged out, not installed or unreadable): `expected_egress` if
+   set, otherwise `direct` when the config describes a tunnel (as above), otherwise `none`.
 5. **On a laptop:** `expected_egress` if set. Otherwise the laptop's own Tailscale, if it runs (and
    `client-tunnel` warns, since results then describe the laptop). Otherwise `none` when the config
    names no `home_ip`, `exit_node.host` or `nas.host`, and unset when it does: a laptop cannot read
@@ -75,7 +78,8 @@ what the headline may claim.
    `expected_egress` or pass `--expect`.
 
 The report records the resolved mode and where it came from (for example
-`router: exit node 100.64.0.20, switch on`).
+`router: exit node 100.64.0.20, switch on`, or `router: tailscale disabled, tunnel configured`).
+Between runs the router follows the same rule for the page and for `leak-watch`'s pauses.
 
 ## Options
 

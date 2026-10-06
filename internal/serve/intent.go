@@ -10,8 +10,9 @@ import (
 // whether that still applies, so the page never calls a router protected
 // after someone switched it to direct.
 type Intent struct {
-	// Profile is GL's exit node setting: "home" (an exit node is set) or
-	// "direct". It is what each run expects.
+	// Profile is what each run expects, resolved from GL's exit node
+	// setting as a run resolves it: "home" (an exit node is set), "direct",
+	// or "none" (Tailscale off in GL and no tunnel in config).
 	Profile string `json:"profile"`
 	// Switch is where the side switch points: "home" (away from the dot),
 	// "direct" (toward it), or "" when unknown or not wired to transmog.

@@ -26,6 +26,7 @@ var (
 var (
 	tsAbsent    = platform.TailscaleState{Absent: true, Err: errors.New("no socket")}
 	tsLoggedOut = platform.TailscaleState{Status: platform.TailscaleStatus{BackendState: "NeedsLogin"}}
+	tsStopped   = platform.TailscaleState{Status: platform.TailscaleStatus{BackendState: "Stopped"}}
 	tsExit      = platform.TailscaleState{Status: platform.TailscaleStatus{BackendState: "Running", ExitNode: []netip.Addr{exitNode}}}
 	tsNoExit    = platform.TailscaleState{Status: platform.TailscaleStatus{BackendState: "Running"}}
 )
@@ -103,6 +104,15 @@ func TestResolve(t *testing.T) {
 			config.ProfileNone, "auto: tailscale needslogin"},
 		{"no GL, auto, no tailscaled", auto, Inputs{Router: true, IntentErr: noGL, TS: tsAbsent},
 			config.ProfileNone, "auto: no tunnel found"},
+		// Auto with a tunnel in config: off is direct (unprotected), not none.
+		{"tailscale disabled, auto, tunnel configured", auto, Inputs{Router: true, Intent: platform.ExitNodeIntent{ExitNode: exitNode}, TunnelConfigured: true},
+			config.ProfileDirect, "router: tailscale disabled, tunnel configured, switch off"},
+		{"no GL, auto, no tailscaled, tunnel configured", auto, Inputs{Router: true, IntentErr: noGL, TS: tsAbsent, TunnelConfigured: true},
+			config.ProfileDirect, "router: tailscale not installed, tunnel configured"},
+		{"no GL, auto, stopped, tunnel configured", auto, Inputs{Router: true, IntentErr: noGL, TS: tsStopped, TunnelConfigured: true},
+			config.ProfileDirect, "router: tailscale stopped, tunnel configured"},
+		{"no GL, auto, unreadable, tunnel configured", auto, Inputs{Router: true, IntentErr: noGL, TS: platform.TailscaleState{Err: errors.New("refused")}, TunnelConfigured: true},
+			config.ProfileDirect, "router: tailscale unreadable, tunnel configured"},
 		// A laptop.
 		{"laptop, config stands", cfg, Inputs{IntentErr: errNotRouter, TS: tsAbsent}, config.ProfileHome, "config"},
 		{"laptop, auto, nothing set up", auto, Inputs{IntentErr: errNotRouter, TS: tsAbsent}, config.ProfileNone, "auto: no tunnel found"},
@@ -136,9 +146,10 @@ func observers(t *testing.T, ip *netip.Addr) []config.Observer {
 }
 
 // The headline for every profile, tailscaled state and GL intent on the
-// router: resolve the profile, run egress-ipv4 against where traffic
-// really exits, and judge. "Protected" appears only when egress proved
-// home.
+// router, with and without a tunnel in config: resolve the profile, run
+// egress-ipv4 against where traffic really exits, and judge. "Protected"
+// appears only when egress proved home, and "No tunnel" only when config
+// describes no tunnel (or says none).
 func TestVerdictMatrix(t *testing.T) {
 	var exitsAt netip.Addr
 	obs := observers(t, &exitsAt)
@@ -147,71 +158,105 @@ func TestVerdictMatrix(t *testing.T) {
 		name string
 		ts   platform.TailscaleState
 	}
-	tsCases := []tsCase{{"absent", tsAbsent}, {"logged out", tsLoggedOut}, {"exit node", tsExit}, {"no exit node", tsNoExit}}
+	tsCases := []tsCase{{"absent", tsAbsent}, {"stopped", tsStopped}, {"logged out", tsLoggedOut}, {"exit node", tsExit}, {"no exit node", tsNoExit}}
+	intents := map[string]Inputs{
+		"exit node set": {Intent: platform.ExitNodeIntent{Enabled: true, ExitNode: exitNode}},
+		"GL disabled":   {Intent: platform.ExitNodeIntent{ExitNode: exitNode}},
+		"no GL":         {IntentErr: errors.New("not GL firmware")},
+	}
 	profiles := []config.Profile{config.ProfileHome, config.ProfileDirect, config.ProfileNone, config.ProfileUnset}
 
-	// want[profile][intent present][ts] is the expected title.
 	const (
 		prot    = checks.TitleProtected
 		failing = checks.TitleFailing
 		direct  = checks.TitleDirect
 		none    = checks.TitleNoTunnel
+		noHome  = checks.TitleNoHomeIP
 	)
-	want := map[config.Profile]map[bool]map[string]string{
-		config.ProfileHome: {
-			true:  {"absent": failing, "logged out": failing, "exit node": prot, "no exit node": failing},
-			false: {"absent": failing, "logged out": failing, "exit node": prot, "no exit node": direct},
+	// Rows by tailscaled state: absent, stopped, logged out, exit node, no exit node.
+	row := func(t ...string) map[string]string {
+		return map[string]string{"absent": t[0], "stopped": t[1], "logged out": t[2], "exit node": t[3], "no exit node": t[4]}
+	}
+	gl := row(failing, failing, failing, prot, failing) // GL's exit node set: home is expected
+	// want[tunnel configured][profile][intent] is the expected title by
+	// tailscaled state. GL disabled while tailscaled still uses its exit
+	// node is judged by GL's setting: direct, never "Protected".
+	want := map[bool]map[config.Profile]map[string]map[string]string{
+		true: {
+			config.ProfileHome: {
+				"exit node set": gl,
+				"GL disabled":   row(direct, direct, direct, direct, direct),
+				"no GL":         row(failing, failing, failing, prot, direct),
+			},
+			config.ProfileDirect: {
+				"exit node set": gl,
+				"GL disabled":   row(direct, direct, direct, direct, direct),
+				"no GL":         row(direct, direct, direct, prot, direct),
+			},
+			config.ProfileNone: {
+				"exit node set": row(none, none, none, none, none),
+				"GL disabled":   row(none, none, none, none, none),
+				"no GL":         row(none, none, none, none, none),
+			},
+			// Auto with a tunnel in config: off is direct, never "No tunnel".
+			config.ProfileUnset: {
+				"exit node set": gl,
+				"GL disabled":   row(direct, direct, direct, direct, direct),
+				"no GL":         row(direct, direct, direct, prot, direct),
+			},
 		},
-		config.ProfileDirect: {
-			true:  {"absent": failing, "logged out": failing, "exit node": prot, "no exit node": failing},
-			false: {"absent": direct, "logged out": direct, "exit node": prot, "no exit node": direct},
-		},
-		config.ProfileNone: {
-			true:  {"absent": none, "logged out": none, "exit node": none, "no exit node": none},
-			false: {"absent": none, "logged out": none, "exit node": none, "no exit node": none},
-		},
-		config.ProfileUnset: {
-			true:  {"absent": failing, "logged out": failing, "exit node": prot, "no exit node": failing},
-			false: {"absent": none, "logged out": none, "exit node": prot, "no exit node": direct},
+		// Auto with nothing in config (no home_ip either): off is no tunnel.
+		false: {
+			config.ProfileUnset: {
+				"exit node set": row(noHome, noHome, noHome, noHome, noHome),
+				"GL disabled":   row(none, none, none, none, none),
+				"no GL":         row(none, none, none, noHome, direct),
+			},
 		},
 	}
-	wantStatus := map[string]checks.Status{prot: checks.Pass, failing: checks.Fail, direct: checks.Warn, none: checks.Pass}
+	wantStatus := map[string]checks.Status{prot: checks.Pass, failing: checks.Fail, direct: checks.Warn, none: checks.Pass, noHome: checks.Warn}
 
-	for _, p := range profiles {
-		for _, intent := range []bool{true, false} {
-			for _, tc := range tsCases {
-				name := fmt.Sprintf("profile %q, intent %v, tailscaled %s", p, intent, tc.name)
-				base := checks.ExpectedProfile{Profile: p, Source: "config"}
-				if p == config.ProfileUnset {
-					base.Source = "auto"
-				}
-				in := Inputs{Router: true, TS: tc.ts, SwitchErr: errors.New("no switch"), TunnelConfigured: true}
-				if intent {
-					in.Intent = platform.ExitNodeIntent{Enabled: true, ExitNode: exitNode}
-				} else {
-					in.IntentErr = errors.New("not GL firmware")
-				}
-				expect := Resolve(base, in)
+	for _, tunnel := range []bool{true, false} {
+		for _, p := range profiles {
+			for intentName, intent := range intents {
+				for _, tc := range tsCases {
+					w, ok := want[tunnel][p][intentName][tc.name]
+					if !ok {
+						continue // without a tunnel only auto is in question
+					}
+					name := fmt.Sprintf("tunnel %v, profile %q, %s, tailscaled %s", tunnel, p, intentName, tc.name)
+					base := checks.ExpectedProfile{Profile: p, Source: "config"}
+					if p == config.ProfileUnset {
+						base.Source = "auto"
+					}
+					in := intent
+					in.Router, in.TS, in.SwitchErr, in.TunnelConfigured = true, tc.ts, errors.New("no switch"), tunnel
+					expect := Resolve(base, in)
 
-				// Traffic exits at home only while tailscaled uses the exit node.
-				exitsAt = hotelIP
-				if tc.ts.Running() && len(tc.ts.Status.ExitNode) > 0 {
-					exitsAt = homeIP
-				}
-				egress := runCheck(checks.EgressV4{Client: http.DefaultClient, Observers: obs, Expect: expect, Home: homeIP})
-				r := checks.Report{Scope: checks.ScopeRouter, ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
-					Results: []checks.Result{egress, {ID: "wifi-security", Status: checks.Pass}}}
-				v := r.Verdict()
+					// Traffic exits at home only while tailscaled uses the exit node.
+					exitsAt = hotelIP
+					if tc.ts.Running() && len(tc.ts.Status.ExitNode) > 0 {
+						exitsAt = homeIP
+					}
+					var home netip.Addr
+					if tunnel {
+						home = homeIP
+					}
+					egress := runCheck(checks.EgressV4{Client: http.DefaultClient, Observers: obs, Expect: expect, Home: home})
+					r := checks.Report{Scope: checks.ScopeRouter, ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
+						Results: []checks.Result{egress, {ID: "wifi-security", Status: checks.Pass}}}
+					v := r.Verdict()
 
-				if w := want[p][intent][tc.name]; v.Title != w || v.Status != wantStatus[w] {
-					t.Errorf("%s: resolved %s (%s), egress %s: got %q %s, want %q %s",
-						name, expect.Profile, expect.Source, egress.Status, v.Title, v.Status, w, wantStatus[w])
-				}
-				if strings.HasPrefix(v.Title, "Protected") && (egress.Status != checks.Pass || exitsAt != homeIP) {
-					t.Errorf("%s: %q without egress proven at home", name, v.Title)
-				}
-				if v.Sentence == "" {
-					t.Errorf("%s: no sentence", name)
+					if v.Title != w || v.Status != wantStatus[w] {
+						t.Errorf("%s: resolved %s (%s), egress %s: got %q %s, want %q %s",
+							name, expect.Profile, expect.Source, egress.Status, v.Title, v.Status, w, wantStatus[w])
+					}
+					if strings.HasPrefix(v.Title, "Protected") && (egress.Status != checks.Pass || exitsAt != homeIP) {
+						t.Errorf("%s: %q without egress proven at home", name, v.Title)
+					}
+					if v.Sentence == "" {
+						t.Errorf("%s: no sentence", name)
+					}
 				}
 			}
 		}

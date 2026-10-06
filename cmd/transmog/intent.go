@@ -6,8 +6,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/zach-karlovich/transmog/internal/agent"
+	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
 	"github.com/zach-karlovich/transmog/internal/serve"
@@ -28,25 +31,27 @@ type intentReading struct {
 	sw      string // "home", "direct", or "" when unknown or not wired to transmog
 }
 
-// intentOf turns a reading into the page's intent. movedAt is when the
-// switch last changed position (zero if not since the service started).
-// ok is false when GL's setting could not be read.
-func intentOf(r intentReading, movedAt, now time.Time) (serve.Intent, bool) {
+// intentOf turns a reading into the page's intent. The profile is the
+// one a run would resolve (agent.Resolve) from base and whether config
+// describes a tunnel, so leak-watch pauses and the page agree with the
+// run: Tailscale off in GL is "none" only when no tunnel is configured,
+// else "direct". movedAt is when the switch last changed position (zero
+// if not since the service started). ok is false when GL's setting could
+// not be read.
+func intentOf(r intentReading, base checks.ExpectedProfile, tunnel bool, movedAt, now time.Time) (serve.Intent, bool) {
 	if r.exitErr != nil {
 		return serve.Intent{}, false
 	}
-	in := serve.Intent{Profile: string(config.ProfileHome), Switch: r.sw}
-	switch {
-	case !r.exit.Enabled:
-		in.Profile = string(config.ProfileNone) // Tailscale off in GL: no tunnel at all
-	case !r.exit.ExitNode.IsValid():
-		in.Profile = string(config.ProfileDirect)
-	}
+	p := agent.Resolve(base, agent.Inputs{Router: true, Intent: r.exit, SwitchErr: errSwitchUnused, TunnelConfigured: tunnel})
+	in := serve.Intent{Profile: string(p.Profile), Switch: r.sw}
 	if in.Switch != "" && in.Switch != in.Profile && !movedAt.IsZero() && now.Sub(movedAt) < switchGrace {
 		in.Moving = in.Switch
 	}
 	return in, true
 }
+
+// errSwitchUnused: the switch is reported in Intent.Switch, not the profile source.
+var errSwitchUnused = errors.New("not read here")
 
 func readIntent() intentReading {
 	var r intentReading
@@ -62,10 +67,11 @@ func readIntent() intentReading {
 	return r
 }
 
-// watchIntent keeps box current until ctx is done. pathChange is told
-// when the profile changes; toHome, if set, runs when it changes from
-// direct to home.
-func watchIntent(ctx context.Context, box *serve.IntentBox, pathChange func(what string), toHome func()) {
+// watchIntent keeps box current until ctx is done. expect gives the base
+// expectation and whether config describes a tunnel, read each sample so
+// a Settings save applies at once. pathChange is told when the profile
+// changes; toHome, if set, runs when it changes to home from anything else.
+func watchIntent(ctx context.Context, box *serve.IntentBox, expect func() (checks.ExpectedProfile, bool), pathChange func(what string), toHome func()) {
 	var lastSwitch, lastProfile string
 	var movedAt time.Time
 	sample := func() {
@@ -76,11 +82,12 @@ func watchIntent(ctx context.Context, box *serve.IntentBox, pathChange func(what
 		if r.sw != "" {
 			lastSwitch = r.sw
 		}
-		if in, ok := intentOf(r, movedAt, time.Now()); ok {
+		base, tunnel := expect()
+		if in, ok := intentOf(r, base, tunnel, movedAt, time.Now()); ok {
 			if lastProfile != "" && lastProfile != in.Profile {
 				pathChange("the switch to " + in.Profile)
 			}
-			if lastProfile == string(config.ProfileDirect) && in.Profile == string(config.ProfileHome) && toHome != nil {
+			if lastProfile != "" && lastProfile != string(config.ProfileHome) && in.Profile == string(config.ProfileHome) && toHome != nil {
 				toHome()
 			}
 			lastProfile = in.Profile

@@ -238,6 +238,11 @@ func (r Report) sentence(v Verdict) string {
 func directWhy(source string) string {
 	const exposed = "traffic leaves through this network without the tunnel, so the network can see where it goes."
 	switch {
+	case strings.Contains(source, "tailscale disabled"):
+		return "Tailscale is turned off in the router's settings: " + exposed + " Turn it on and set the exit node " +
+			"to send traffic home."
+	case strings.Contains(source, "tunnel configured"):
+		return "Tailscale is not connected on the router: " + exposed + " Start it and choose an exit node to send traffic home."
 	case strings.Contains(source, "switch off"):
 		return "The side switch is toward the dot: " + exposed + " Move it away from the dot to send traffic home."
 	case strings.HasPrefix(source, "router"):

@@ -6,9 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zach-karlovich/transmog/internal/checks"
+	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
 	"github.com/zach-karlovich/transmog/internal/serve"
 )
+
+var auto = checks.ExpectedProfile{Profile: config.ProfileUnset, Source: "auto"}
 
 func TestIntentOf(t *testing.T) {
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
@@ -37,9 +41,39 @@ func TestIntentOf(t *testing.T) {
 		{"setting unreadable", intentReading{exitErr: errors.New("no file"), sw: "home"}, time.Time{}, serve.Intent{}, false},
 	}
 	for _, c := range cases {
-		got, ok := intentOf(c.r, c.movedAt, now)
+		got, ok := intentOf(c.r, auto, false, c.movedAt, now)
 		if got != c.want || ok != c.ok {
 			t.Errorf("%s: got %+v %v, want %+v %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// Tailscale off in GL with a tunnel in config is direct, as the run
+// resolves it, so leak-watch pauses as direct, not as "no tunnel". An
+// explicit profile in config is followed the same way.
+func TestIntentFollowsResolvedProfile(t *testing.T) {
+	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
+	disabled := intentReading{exit: platform.ExitNodeIntent{ExitNode: netip.MustParseAddr("100.64.0.20")}}
+	cases := []struct {
+		name   string
+		base   checks.ExpectedProfile
+		tunnel bool
+		want   string
+		pause  string
+	}{
+		{"auto, nothing configured", auto, false, "none", checks.PauseNoTunnel},
+		{"auto, tunnel configured", auto, true, "direct", checks.PauseDirect},
+		{"config home", checks.ExpectedProfile{Profile: config.ProfileHome, Source: "config"}, true, "direct", checks.PauseDirect},
+		{"config none", checks.ExpectedProfile{Profile: config.ProfileNone, Source: "config"}, true, "none", checks.PauseNoTunnel},
+	}
+	for _, c := range cases {
+		in, ok := intentOf(disabled, c.base, c.tunnel, time.Time{}, now)
+		if !ok || in.Profile != c.want {
+			t.Errorf("%s: got %+v %v, want %s", c.name, in, ok, c.want)
+		}
+		in.Since = now.Add(-time.Hour)
+		if got := leakPause(&in, now); got != c.pause {
+			t.Errorf("%s: leak pause %q, want %q", c.name, got, c.pause)
 		}
 	}
 }
