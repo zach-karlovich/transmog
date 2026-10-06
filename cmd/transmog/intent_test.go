@@ -23,7 +23,7 @@ func TestIntentOf(t *testing.T) {
 	}{
 		{"home, switch agrees", intentReading{exit: home, sw: "home"}, time.Time{}, serve.Intent{Profile: "home", Switch: "home"}, true},
 		{"direct, no switch", intentReading{exit: off}, time.Time{}, serve.Intent{Profile: "direct"}, true},
-		{"tailscale disabled", intentReading{exit: platform.ExitNodeIntent{ExitNode: home.ExitNode}}, time.Time{}, serve.Intent{Profile: "direct"}, true},
+		{"tailscale disabled", intentReading{exit: platform.ExitNodeIntent{ExitNode: home.ExitNode}}, time.Time{}, serve.Intent{Profile: "none"}, true},
 		// Flipped toward the dot a moment ago; GL has not cleared the exit node yet.
 		{"switch just moved to direct", intentReading{exit: home, sw: "direct"}, now.Add(-3 * time.Second),
 			serve.Intent{Profile: "home", Switch: "direct", Moving: "direct"}, true},

@@ -2,116 +2,14 @@ package main
 
 import (
 	"bytes"
-	"errors"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
-	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
-
-func TestExpectedProfilePrecedence(t *testing.T) {
-	cfg := &config.Config{Profile: config.ProfileHome}
-	tests := []struct {
-		name   string
-		cfg    *config.Config
-		flag   string
-		want   config.Profile
-		source string
-	}{
-		{"flag wins over config", cfg, "direct", config.ProfileDirect, "flag"},
-		{"config when no flag", cfg, "", config.ProfileHome, "config"},
-		{"unset", &config.Config{}, "", config.ProfileUnset, "unset"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := expectedProfile(tt.cfg, tt.flag)
-			if err != nil || got.Profile != tt.want || got.Source != tt.source {
-				t.Fatalf("got %+v %v", got, err)
-			}
-		})
-	}
-	if _, err := expectedProfile(cfg, "mullvad"); err == nil {
-		t.Fatal("unknown --expect must be rejected")
-	}
-}
-
-func TestLiveProfile(t *testing.T) {
-	cfg := checks.ExpectedProfile{Profile: config.ProfileHome, Source: "config"}
-	flag := checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "flag"}
-	homepi := []netip.Addr{netip.MustParseAddr("100.64.0.20")}
-	tests := []struct {
-		name   string
-		base   checks.ExpectedProfile
-		st     platform.TailscaleStatus
-		err    error
-		want   config.Profile
-		source string
-	}{
-		{"exit node in use", cfg, platform.TailscaleStatus{BackendState: "Running", ExitNode: homepi},
-			nil, config.ProfileHome, "tailscale exit node 100.64.0.20"},
-		{"no exit node", cfg, platform.TailscaleStatus{BackendState: "Running"},
-			nil, config.ProfileDirect, "tailscale, no exit node"},
-		{"tailscale stopped keeps config", cfg, platform.TailscaleStatus{BackendState: "Stopped"},
-			nil, config.ProfileHome, "config (tailscale stopped)"},
-		{"unreadable keeps config", cfg, platform.TailscaleStatus{},
-			errors.New("no socket"), config.ProfileHome, "config (tailscale unreadable)"},
-		{"flag wins", flag, platform.TailscaleStatus{BackendState: "Running", ExitNode: homepi},
-			nil, config.ProfileDirect, "flag"},
-	}
-	for _, tt := range tests {
-		got := liveProfile(tt.base, tt.st, tt.err)
-		if got.Profile != tt.want || got.Source != tt.source {
-			t.Errorf("%s: got %+v", tt.name, got)
-		}
-	}
-}
-
-func TestRouterProfile(t *testing.T) {
-	cfg := checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "config"}
-	homepi := netip.MustParseAddr("100.64.0.20")
-	other := netip.MustParseAddr("100.64.0.30")
-	running := func(exit ...netip.Addr) platform.TailscaleStatus {
-		return platform.TailscaleStatus{BackendState: "Running", ExitNode: exit}
-	}
-	home := platform.ExitNodeIntent{Enabled: true, ExitNode: homepi}
-	tests := []struct {
-		name   string
-		base   checks.ExpectedProfile
-		r      routerState
-		want   config.Profile
-		source string
-	}{
-		{"intent home, in use", cfg, routerState{intent: home, switchOn: true, ts: running(homepi)},
-			config.ProfileHome, "router: exit node 100.64.0.20, switch on"},
-		// The case this exists for: tailscaled dropped the exit node, so
-		// home is still expected and egress fails.
-		{"intent home, tailscaled lost it", cfg, routerState{intent: home, ts: running()},
-			config.ProfileHome, "router: exit node 100.64.0.20, switch off; tailscaled is not using it"},
-		{"intent home, other exit node", cfg, routerState{intent: home, ts: running(other)},
-			config.ProfileHome, "router: exit node 100.64.0.20, switch off; tailscaled uses 100.64.0.30"},
-		{"intent home, tailscale stopped", cfg, routerState{intent: home, switchErr: errors.New("no gpio"), ts: platform.TailscaleStatus{BackendState: "Stopped"}},
-			config.ProfileHome, "router: exit node 100.64.0.20; tailscale stopped"},
-		{"no exit node set", cfg, routerState{intent: platform.ExitNodeIntent{Enabled: true}, ts: running()},
-			config.ProfileDirect, "router: no exit node set, switch off"},
-		{"tailscale disabled", cfg, routerState{intent: platform.ExitNodeIntent{ExitNode: homepi}},
-			config.ProfileDirect, "router: tailscale disabled, switch off"},
-		{"no GL setting falls back to tailscaled", cfg, routerState{intentErr: errors.New("absent"), ts: running(homepi)},
-			config.ProfileHome, "tailscale exit node 100.64.0.20"},
-		{"flag wins", checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "flag"}, routerState{intent: home},
-			config.ProfileDirect, "flag"},
-	}
-	for _, tt := range tests {
-		got := routerProfile(tt.base, tt.r)
-		if got.Profile != tt.want || got.Source != tt.source {
-			t.Errorf("%s: got %+v", tt.name, got)
-		}
-	}
-}
 
 func TestDetectScopeOverride(t *testing.T) {
 	if s, err := detectScope("router"); err != nil || s != checks.ScopeRouter {
@@ -147,25 +45,6 @@ func TestDispatchExitCodes(t *testing.T) {
 	}
 }
 
-func TestACLTargets(t *testing.T) {
-	cfg := &config.Config{
-		NAS:        config.NAS{Addr: netip.MustParseAddr("100.64.0.10"), BlockedPorts: []int{22, 445}},
-		ExitNode:   config.ExitNode{Addr: netip.MustParseAddr("100.64.0.20"), BlockedPorts: []int{22}},
-		ACLBlocked: []netip.AddrPort{netip.MustParseAddrPort("100.64.0.30:80")},
-	}
-	var got []string
-	for _, t := range aclTargets(cfg) {
-		got = append(got, t.String())
-	}
-	want := "100.64.0.10:22 100.64.0.10:445 100.64.0.20:22 100.64.0.30:80"
-	if strings.Join(got, " ") != want {
-		t.Fatalf("got %v", got)
-	}
-	if len(aclTargets(&config.Config{})) != 0 {
-		t.Fatal("no config, no targets")
-	}
-}
-
 func TestPlanKillSwitch(t *testing.T) {
 	ks := func(iif string) platform.Rule {
 		return platform.Rule{Priority: checks.KillSwitchPriority, Action: platform.ActBlackhole, IIF: iif}
@@ -183,22 +62,6 @@ func TestPlanKillSwitch(t *testing.T) {
 }
 
 // Every check the page can show explains itself.
-func TestEveryCheckHasAbout(t *testing.T) {
-	cfg := &config.Config{}
-	list := buildChecks(cfg, checks.ExpectedProfile{}, checks.Network{})
-	list = append(list, preconditions(checks.ScopeClient)...)
-	list = append(list, speedCheck(cfg, nil))
-	for _, c := range list {
-		id := c.Info().ID
-		if checks.About[id] == "" {
-			t.Errorf("%s has no entry in checks.About", id)
-		}
-		if _, ok := checks.SectionTitles[c.Info().Category]; !ok {
-			t.Errorf("%s: category %q has no section title", id, c.Info().Category)
-		}
-	}
-}
-
 func TestSetupJSONHelpers(t *testing.T) {
 	doc := map[string]any{"exit_node": map[string]any{"host": "100.64.0.20", "blocked_ports": []any{22.0, 6443.0}}}
 	if str(doc, "exit_node", "host") != "100.64.0.20" || str(doc, "nas", "host") != "" {
@@ -216,24 +79,41 @@ func TestSetupJSONHelpers(t *testing.T) {
 	if pick("kept", "found") != "kept" || pick("", "found") != "found" {
 		t.Fatal("pick")
 	}
-}
-
-// A port the user lists as an open service is not also required blocked.
-func TestWithoutServicesDropsOpenPorts(t *testing.T) {
-	hassbox := netip.MustParseAddr("100.64.0.20")
-	cfg := &config.Config{Services: []config.Service{
-		{Name: "hass", Addr: hassbox, Probe: config.ProbeHTTP, Port: 8123},
-		{Name: "hassbox", Addr: hassbox, Probe: config.ProbePing},
-		{Name: "hassbox-ssh", Addr: hassbox, Probe: config.ProbeBlocked, Port: 22},
-	}}
-	in := []netip.AddrPort{netip.AddrPortFrom(hassbox, 22), netip.AddrPortFrom(hassbox, 8123)}
-	got := withoutServices(cfg, in)
-	if len(got) != 1 || got[0].Port() != 22 {
-		t.Fatalf("got %v", got)
+	// An empty answer leaves the key out, and an object it empties.
+	set(doc, "", "nas", "host")
+	if _, ok := doc["nas"]; ok {
+		t.Fatalf("empty nas kept: %v", doc)
+	}
+	if plexPort(map[string]any{"nas": map[string]any{"plex_port": 32401.0}}) != 32401 || plexPort(doc) != 32400 {
+		t.Fatal("plexPort")
 	}
 }
 
-// On the router, `transmog run` over ssh starts in /root, where there is no
+// A broken default config never stops a run; one named with --config does.
+func TestLoadConfigLenient(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.json")
+	os.WriteFile(bad, []byte(`{"home_ip": "10.0.0.1"}`), 0o600)
+	var said []string
+	say := func(s string) { said = append(said, s) }
+
+	cfg, problems, ok := loadConfig(bad, false, say)
+	if !ok || cfg == nil || len(problems) != 1 || !strings.Contains(problems[0], "home_ip") {
+		t.Fatalf("default path: %v %v %v", cfg, problems, ok)
+	}
+	if _, _, ok := loadConfig(bad, true, say); ok {
+		t.Fatal("an explicit --config that does not load must stop the run")
+	}
+	empty := filepath.Join(dir, "empty.json")
+	os.WriteFile(empty, nil, 0o600)
+	if cfg, problems, ok := loadConfig(empty, true, say); !ok || cfg == nil || problems != nil {
+		t.Fatalf("empty file: %v %v %v", cfg, problems, ok)
+	}
+	if cfg, _, ok := loadConfig(filepath.Join(dir, "absent.json"), false, say); !ok || cfg == nil {
+		t.Fatal("missing file means defaults")
+	}
+}
+
 // config.local.json: it must use the installed config, not defaults.
 func TestPickConfigPath(t *testing.T) {
 	has := func(paths ...string) func(string) bool {

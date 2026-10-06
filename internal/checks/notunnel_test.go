@@ -1,0 +1,132 @@
+package checks
+
+// Behavior without a tunnel, without GL firmware, and without a configured
+// router: a stranger's first run must report, not fail on what is missing.
+
+import (
+	"context"
+	"io/fs"
+	"net"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/platform"
+)
+
+func TestPlainOpenWrtSkips(t *testing.T) {
+	missing := func(string) ([]platform.UCISection, error) { return nil, fs.ErrNotExist }
+	o := RemoteAccess{ReadUCI: missing, Processes: func() ([]string, error) { return nil, nil }}.Run(context.Background())
+	if o.Status != Skip || !strings.Contains(o.Detail, "not GL firmware") {
+		t.Errorf("remote-access without gl-cloud: %+v", o)
+	}
+	o = WiFiSecurity{ReadWireless: func() ([]platform.UCISection, error) { return nil, fs.ErrNotExist }}.Run(context.Background())
+	if o.Status != Skip {
+		t.Errorf("wifi-security without wireless config: %+v", o)
+	}
+}
+
+// Under none, an ISP resolver is reported, not judged; with AdGuard
+// upstreams configured the usual rules still apply.
+func TestResolverWithoutTunnel(t *testing.T) {
+	isp := fakeResolver{hosts: map[string][]string{whoamiName: {"198.51.100.53"}}}
+	o := ResolverIdentity{Resolver: isp, Profile: config.ProfileNone}.Run(context.Background())
+	if o.Status != Pass || o.Value != "198.51.100.53" || o.Fix != nil {
+		t.Errorf("none: %+v", o)
+	}
+	home := fakeResolver{hosts: map[string][]string{whoamiName: {"192.168.1.1"}}}
+	if o := (ResolverIdentity{Resolver: home, Profile: config.ProfileNone}).Run(context.Background()); o.Status != Pass {
+		t.Errorf("none, home router resolves: %+v", o)
+	}
+	withAdGuard := ResolverIdentity{Resolver: isp, Profile: config.ProfileNone, Upstreams: func() []string { return []string{"tls://dns.quad9.net"} }}
+	if o := withAdGuard.Run(context.Background()); o.Status != Warn {
+		t.Errorf("none with AdGuard upstreams: %+v", o)
+	}
+}
+
+func TestEgressWithoutTunnel(t *testing.T) {
+	cons := consensus{ok: true, addr: netip.MustParseAddr("198.51.100.7")}
+	if o := judgeEgressV4(cons, config.ProfileNone, netip.Addr{}); o.Status != Pass || o.Value != "198.51.100.7" {
+		t.Errorf("v4: %+v", o)
+	}
+	if o := judgeEgressV4(consensus{reason: "only one observer answered"}, config.ProfileNone, netip.Addr{}); o.Status != Warn {
+		t.Errorf("v4 undetermined stays a warning: %+v", o)
+	}
+	if o := judgeEgressV6(consensus{ok: true, addr: netip.MustParseAddr("2001:db8::7")}, config.ProfileNone, netip.Prefix{}); o.Status != Pass {
+		t.Errorf("v6: %+v", o)
+	}
+}
+
+func TestSkipTunnelChecks(t *testing.T) {
+	list := []Check{LeakWatchCheck{}, WiFiSecurity{}, TailscaleKey{}}
+	SkipTunnelChecks(list)
+	if o := list[0].Run(context.Background()); o.Status != Skip || o.Detail != NoTunnelReason {
+		t.Errorf("leak-watch: %+v", o)
+	}
+	if _, ok := list[1].(WiFiSecurity); !ok {
+		t.Error("wifi-security is not a tunnel check")
+	}
+	if list[2].Info().ID != "tailscale-key" {
+		t.Error("a skipped check keeps its identity")
+	}
+}
+
+// A laptop's default gateway is only a guess at the router: nothing is
+// probed through it.
+func TestGuessedRouterIsNotProbed(t *testing.T) {
+	n := lanNet()
+	n.RouterGuessed = true
+	if g := n.guardOwnGear(n.RouterAddr); g.allowed {
+		t.Fatalf("guessed router allowed: %+v", g)
+	}
+	if o := (DNSReliability{Net: n}).Run(context.Background()); o.Status != Skip {
+		t.Errorf("dns-reliability: %+v", o)
+	}
+	if o := (OnRouterCheck{Net: n}).Run(context.Background()); o.Status != Skip {
+		t.Errorf("on-router: %+v", o)
+	}
+}
+
+// With only a guessed router, another DNS server is reported, not judged.
+func TestDNSPathGuessedRouter(t *testing.T) {
+	c := DNSPath{Router: routerIP, Guessed: true, ReadResolvConf: resolvConf("nameserver 192.168.1.2\n")}
+	if o := c.Run(context.Background()); o.Status != Skip || o.Value != "192.168.1.2" {
+		t.Fatalf("got %+v", o)
+	}
+}
+
+func TestWANIdentityAdvice(t *testing.T) {
+	n := leakNetwork()
+	run := func(gl bool) Outcome {
+		return WANIdentity{Net: n, GL: gl,
+			InterfaceMAC: func(string) (net.HardwareAddr, error) {
+				return net.HardwareAddr{0xa8, 0xbb, 0xcc, 0xdd, 0xee, 0xff}, nil
+			},
+			ReadNetwork: func() ([]platform.UCISection, error) { return nil, fs.ErrNotExist },
+		}.Run(context.Background())
+	}
+	if o := run(true); !strings.Contains(o.Detail, "GL admin panel") {
+		t.Errorf("GL: %q", o.Detail)
+	}
+	if o := run(false); strings.Contains(o.Detail, "GL") || !strings.Contains(o.Detail, "macaddr") {
+		t.Errorf("plain OpenWrt: %q", o.Detail)
+	}
+}
+
+func TestMaskReport(t *testing.T) {
+	r := Report{
+		ConfigErrors:   []string{`home_ip "203.0.113.10x": must be a public IPv4 address`, "home_ip 203.0.113.10 is wrong"},
+		ExpectedSource: "router: exit node 100.64.0.20",
+		Uplink:         &Uplink{Interface: "eth1", Gateway: "198.51.100.1"},
+		Results:        []Result{{ID: "egress-ipv4", Status: Fail, Value: "198.51.100.4"}},
+	}
+	MaskReport(&r)
+	if strings.Contains(r.ConfigErrors[1], "203.0.113.10") || r.Uplink.Gateway != "198.51.x.x" ||
+		r.Results[0].Value != "198.51.x.x" || r.ExpectedSource != "router: exit node 100.64.0.20" {
+		t.Fatalf("got %+v %+v", r, r.Uplink)
+	}
+	if strings.Contains(r.Verdict().Sentence, "198.51.100.4") {
+		t.Errorf("sentence not masked: %q", r.Verdict().Sentence)
+	}
+}

@@ -47,7 +47,7 @@ func TestParseTailscaleStatus(t *testing.T) {
 }
 
 func TestParseTailscalePeers(t *testing.T) {
-	doc := `{"Peer":{"k1":{"HostName":"homepi","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641"},
+	doc := `{"Peer":{"k1":{"HostName":"exit-node","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641"},
 	"k2":{"HostName":"air","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false,"CurAddr":""}}}`
 	ps, err := ParseTailscalePeers(strings.NewReader(doc))
 	if err != nil || len(ps) != 2 || ps[0].HostName != "air" || ps[0].Online || len(ps[0].Addrs) != 2 || !ps[1].Online {
@@ -111,5 +111,28 @@ func TestReadTailscaleStatusOverSocket(t *testing.T) {
 	}
 	if _, err := ReadTailscaleStatus(context.Background(), filepath.Join(t.TempDir(), "missing.sock")); err == nil {
 		t.Error("a missing socket must be an error")
+	}
+
+	// One snapshot reads status and peers from the same answer.
+	snap := ReadTailscale(context.Background(), sock)
+	if snap.Err != nil || snap.Absent || !snap.Running() || len(snap.Status.ExitNode) == 0 {
+		t.Errorf("snapshot: %+v", snap)
+	}
+	missing := ReadTailscale(context.Background(), filepath.Join(t.TempDir(), "missing.sock"))
+	if !missing.Absent || missing.Err == nil || missing.Running() {
+		t.Errorf("no socket means no tailscaled: %+v", missing)
+	}
+}
+
+func TestTailscaleStateExitEndpoint(t *testing.T) {
+	s := TailscaleState{Peers: []TailscalePeer{
+		{HostName: "other", Online: true, CurAddr: netip.MustParseAddrPort("198.51.100.9:41641")},
+		{HostName: "exit", Online: true, ExitNode: true, CurAddr: netip.MustParseAddrPort("203.0.113.7:41641")},
+	}}
+	if got := s.ExitEndpoint(); got != netip.MustParseAddr("203.0.113.7") {
+		t.Errorf("got %v", got)
+	}
+	if (TailscaleState{}).ExitEndpoint().IsValid() {
+		t.Error("no peers, no endpoint")
 	}
 }

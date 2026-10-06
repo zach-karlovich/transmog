@@ -8,12 +8,14 @@ package checks
 // traffic leaves through the hotel. Nothing on the router can renew it; it
 // needs a re-login or the admin console. This warns ahead of time.
 //
-// A pass proves: tailscaled answered (positive control) and the key does
-// not expire, or expires more than keyWarn from now.
+// A pass proves: tailscaled answered and is connected (positive control),
+// and the key does not expire, or expires more than keyWarn from now.
+// Without tailscaled on the system the check skips.
 
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/platform"
@@ -24,8 +26,9 @@ const keyWarn = 14 * 24 * time.Hour
 
 // TailscaleKey reads this node's key expiry.
 type TailscaleKey struct {
-	Status func(context.Context) (platform.TailscaleStatus, error)
-	Now    func() time.Time // time.Now when nil
+	// State returns the run's tailscaled snapshot.
+	State func(context.Context) platform.TailscaleState
+	Now   func() time.Time // time.Now when nil
 }
 
 func (TailscaleKey) Info() Info {
@@ -34,9 +37,18 @@ func (TailscaleKey) Info() Info {
 
 func (c TailscaleKey) Run(ctx context.Context) Outcome {
 	const expected = "no expiry, or more than 14 days left"
-	st, err := c.Status(ctx)
-	if err != nil {
-		return Outcome{Status: Warn, Value: "tailscaled unreadable", Expected: expected, Detail: err.Error()}
+	ts := c.State(ctx)
+	st := ts.Status
+	switch {
+	case ts.Absent:
+		return skipped("Tailscale is not installed")
+	case ts.Err != nil:
+		return Outcome{Status: Warn, Value: "tailscaled unreadable", Expected: expected, Detail: ts.Err.Error()}
+	case !st.Running():
+		// Logged out or stopped: a key that is not in use proves nothing,
+		// and an expired key looks just like this.
+		return Outcome{Status: Warn, Value: "tailscale " + strings.ToLower(orDash(st.BackendState)), Expected: expected,
+			Detail: "tailscaled is not connected, so the key cannot be checked; if it says NeedsLogin, the key may have expired: log in again"}
 	}
 	if st.KeyExpiry.IsZero() {
 		return Outcome{Status: Pass, Value: "does not expire", Expected: expected,

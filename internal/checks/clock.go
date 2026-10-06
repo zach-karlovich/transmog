@@ -2,7 +2,7 @@ package checks
 
 // clock: is this machine's clock right?
 //
-// The Beryl has no battery-backed clock. With a wrong clock, TLS rejects
+// The router has no battery-backed clock. With a wrong clock, TLS rejects
 // valid certificates, so DNS over TLS to Quad9 and Tailscale's control
 // connection fail, which looks like a network problem. The check reads the
 // Date header from the egress observers (several operators, over HTTPS) and

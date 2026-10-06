@@ -82,7 +82,8 @@ func TestStoreKeepsNewestAndReloads(t *testing.T) {
 
 func TestSummarizeCarriesSpeedMetrics(t *testing.T) {
 	r := report(t0, checks.Pass)
-	r.Results = append(r.Results, checks.Result{ID: "speed", Status: checks.Pass, Metrics: map[string]float64{"down_mbps": 300}})
+	r.Results = append(r.Results, checks.Result{ID: "egress-ipv4", Status: checks.Pass}, // Protected needs egress proven
+		checks.Result{ID: "speed", Status: checks.Pass, Metrics: map[string]float64{"down_mbps": 300}})
 	s := Summarize(r)
 	if s.Speed["down_mbps"] != 300 || s.Checks["speed"] != checks.Pass || s.Verdict.Status != checks.Pass {
 		t.Errorf("summary: %+v", s)

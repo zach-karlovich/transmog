@@ -15,16 +15,20 @@ type Network struct {
 	Gateway    platform.Gateway
 	GatewayErr error
 	RouterAddr netip.Addr // configured router_lan_ip
-	OnRouter   bool       // running on the Beryl itself (scope router)
-	Locals     []platform.LocalAddr
+	OnRouter   bool       // running on the router itself (scope router)
+	// RouterGuessed: RouterAddr is only this laptop's default gateway
+	// (router_lan_ip not set), not known to be the travel router. Nothing
+	// is probed through it.
+	RouterGuessed bool
+	Locals        []platform.LocalAddr
 	// SourceAddr is platform.SourceAddr in production.
 	SourceAddr func(netip.Addr) (netip.Addr, error)
 }
 
-// OnBerylLAN reports whether our default gateway has the Beryl's LAN
+// OnRouterLAN reports whether our default gateway has the router's LAN
 // address. By itself that is weak evidence (every GL.iNet router defaults to
-// 192.168.8.1); the on-beryl check adds the MAC comparison.
-func (n Network) OnBerylLAN() bool {
+// 192.168.8.1); the on-router check adds the MAC comparison.
+func (n Network) OnRouterLAN() bool {
 	return n.GatewayErr == nil && n.Gateway.IP == n.RouterAddr
 }
 
@@ -33,7 +37,7 @@ type PathKind int
 
 const (
 	PathNone        PathKind = iota // no route
-	PathBeryl                       // through the Beryl (its LAN, or its own tailnet interface)
+	PathRouter                      // through the router (its LAN, or its own tailnet interface)
 	PathLocalTunnel                 // through a tunnel interface on this machine
 	PathOther                       // through some other network: not ours to probe
 )
@@ -77,20 +81,20 @@ func (n Network) PathTo(dst netip.Addr) Path {
 	p := Path{Source: src, Interface: platform.InterfaceOf(src, n.Locals), OnLink: n.onLink(dst)}
 
 	switch {
-	case dst == n.RouterAddr && n.OnBerylLAN():
-		p.Kind = PathBeryl // the Beryl itself, directly on our LAN
+	case dst == n.RouterAddr && n.OnRouterLAN():
+		p.Kind = PathRouter // the router itself, directly on our LAN
 	case p.OnLink && !isTunnelInterface(p.Interface):
 		p.Kind = PathOther
 	case n.OnRouter && config.IsTailnet(src):
-		p.Kind = PathBeryl // the router's own tailscale0 is the path we want to test
+		p.Kind = PathRouter // the router's own tailscale0 is the path we want to test
 	case config.IsTailnet(src):
 		p.Kind, p.Tunnel = PathLocalTunnel, "Tailscale"
 	case mullvadRange.Contains(src) && isTunnelInterface(p.Interface):
 		p.Kind, p.Tunnel = PathLocalTunnel, "Mullvad (likely)"
 	case isTunnelInterface(p.Interface):
 		p.Kind, p.Tunnel = PathLocalTunnel, "VPN"
-	case n.OnBerylLAN() && p.Interface == n.Gateway.Interface:
-		p.Kind = PathBeryl
+	case n.OnRouterLAN() && p.Interface == n.Gateway.Interface:
+		p.Kind = PathRouter
 	default:
 		p.Kind = PathOther
 	}
@@ -116,16 +120,19 @@ type probeGate struct {
 }
 
 // guardOwnGear is the routing half of "only probe our own gear": the route to
-// dst must go through the Beryl or through this machine's own Tailscale, and
+// dst must go through the router or through this machine's own Tailscale, and
 // dst must not be on a directly attached network. Otherwise 100.64.0.0/10 is
 // plain carrier-grade NAT space and 192.168.x is anyone's LAN.
 //
-// Routing alone is not enough: a Beryl that is not (yet) on the tailnet
+// Routing alone is not enough: a router that is not (yet) on the tailnet
 // forwards 100.x out of its WAN. admit adds the identity half.
 func (n Network) guardOwnGear(dst netip.Addr) probeGate {
 	p := n.PathTo(dst)
 	switch {
-	case p.Kind == PathBeryl:
+	case p.Kind == PathRouter && n.RouterGuessed:
+		return probeGate{reason: fmt.Sprintf(
+			"router_lan_ip is not set, so the gateway %s is not known to be your router; refusing to probe %s through it", n.RouterAddr, dst)}
+	case p.Kind == PathRouter:
 		return probeGate{allowed: true}
 	case p.Kind == PathLocalTunnel && p.Tunnel == "Tailscale":
 		return probeGate{allowed: true, taint: fmt.Sprintf(

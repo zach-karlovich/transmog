@@ -130,7 +130,7 @@ func TestSinkhole(t *testing.T) {
 		{"captive portal is not a pass", []NamedResolver{{"system", captive}}, Warn, "control domain"},
 		{"control answers private IP", []NamedResolver{{"system", privateControl}}, Warn, "control domain"},
 		{"lookup errors", []NamedResolver{{"system", erroring}}, Warn, "lookup errors"},
-		{"system leaks while beryl blocks", []NamedResolver{{"system", leaking}, {"beryl 192.168.8.1", blocking}}, Fail,
+		{"system leaks while beryl blocks", []NamedResolver{{"system", leaking}, {"router 192.168.8.1", blocking}}, Fail,
 			"not using the router's DNS"},
 	}
 	for _, tt := range tests {
@@ -147,7 +147,7 @@ func TestSinkhole(t *testing.T) {
 func TestSinkholeReportsSkippedResolver(t *testing.T) {
 	r := fakeResolver{hosts: map[string][]string{control: {"93.184.215.14"}}}
 	c := Sinkhole{Resolvers: []NamedResolver{{"system", r}}, AdDomains: []string{"ads.test"}, ControlDomain: control,
-		Skipped: "direct query to the Beryl skipped: not on its LAN"}
+		Skipped: "direct query to the router skipped: not on its LAN"}
 	if got := c.Run(context.Background()); !strings.Contains(got.Detail, "skipped") {
 		t.Fatalf("detail %q should explain the skipped resolver", got.Detail)
 	}
@@ -240,8 +240,8 @@ func TestPlexDirect(t *testing.T) {
 		{"rebind protection zeroes", []NamedResolver{{"system", fakeResolver{hosts: map[string][]string{name: {"0.0.0.0"}}}}}, nasIP, Fail, "rebind"},
 		{"rewritten", []NamedResolver{{"system", fakeResolver{hosts: map[string][]string{name: {"198.51.100.1"}}}}}, nasIP, Fail, "rewritten"},
 		{"servfail", []NamedResolver{{"system", fakeResolver{errs: map[string]error{name: servfail}}}}, nasIP, Warn, "lookup failed"},
-		{"blocked only on the Beryl is attributed", []NamedResolver{{"system", good}, {"beryl 192.168.8.1", fakeResolver{}}}, nasIP, Fail,
-			"beryl 192.168.8.1: blocked"},
+		{"blocked only on the router is attributed", []NamedResolver{{"system", good}, {"router 192.168.8.1", fakeResolver{}}}, nasIP, Fail,
+			"router 192.168.8.1: blocked"},
 		{"no NAS configured", []NamedResolver{{"system", good}}, netip.Addr{}, Skip, ""},
 		{"IPv6 NAS", []NamedResolver{{"system", good}}, netip.MustParseAddr("fd7a:115c:a1e0::1"), Skip, ""},
 	}

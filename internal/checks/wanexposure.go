@@ -1,8 +1,8 @@
 package checks
 
-// wan-exposure: what can the hotel network reach on the Beryl itself?
+// wan-exposure: what can the hotel network reach on the router itself?
 //
-// The Beryl is a guest on someone else's network. The check lists the
+// The router is a guest on someone else's network. The check lists the
 // sockets listening on the WAN address (or on every address) and asks the
 // firewall configuration whether WAN input reaches them: the wan zone's
 // input policy and any rule accepting input from wan. Port forwards from

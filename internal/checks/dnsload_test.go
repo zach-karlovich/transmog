@@ -90,11 +90,11 @@ func TestDNSReliability(t *testing.T) {
 		want   Status
 		detail string
 	}{
-		{"healthy", berylNet(), healthy, Pass, "all 40 queries sent at once answered"},
-		{"rate limit drops the burst", berylNet(), rateLimited(20), Fail, "20 of 40 queries sent at once got no reply"},
-		{"one upstream SERVFAIL", berylNet(), servfailUpstream(12), Warn, "SERVFAIL x1"},
-		{"frequent upstream SERVFAIL", berylNet(), servfailUpstream(2), Fail, "SERVFAIL x3"},
-		{"resolver answers nothing", berylNet(), dead, Fail, "answered none"},
+		{"healthy", lanNet(), healthy, Pass, "all 40 queries sent at once answered"},
+		{"rate limit drops the burst", lanNet(), rateLimited(20), Fail, "20 of 40 queries sent at once got no reply"},
+		{"one upstream SERVFAIL", lanNet(), servfailUpstream(12), Warn, "SERVFAIL x1"},
+		{"frequent upstream SERVFAIL", lanNet(), servfailUpstream(2), Fail, "SERVFAIL x3"},
+		{"resolver answers nothing", lanNet(), dead, Fail, "answered none"},
 		{"not on the router's LAN", hotelNet(), healthy, Skip, "not on the router's LAN"},
 		{"on the router", Network{OnRouter: true}, healthy, Pass, "answered"},
 	}
@@ -122,7 +122,7 @@ func TestDNSReliabilityUpstreamNamesAreFresh(t *testing.T) {
 		}
 		return dnsmessage.RCodeSuccess, nil
 	}
-	c := DNSReliability{Net: berylNet(), Exchange: ex, Upstream: 5, UpstreamSuffix: "example.com"}
+	c := DNSReliability{Net: lanNet(), Exchange: ex, Upstream: 5, UpstreamSuffix: "example.com"}
 	c.Run(context.Background())
 	if len(seen) != 5 {
 		t.Fatalf("got %d uncached names, want 5", len(seen))
@@ -140,7 +140,7 @@ func TestDNSReliabilityStopsEarly(t *testing.T) {
 		}
 		return dnsmessage.RCodeSuccess, nil
 	}
-	c := DNSReliability{Net: berylNet(), Exchange: ex, BurstNames: []string{"a.test"}, Upstream: 12, UpstreamSuffix: "example.com"}
+	c := DNSReliability{Net: lanNet(), Exchange: ex, BurstNames: []string{"a.test"}, Upstream: 12, UpstreamSuffix: "example.com"}
 	if got := c.Run(context.Background()); got.Status != Fail {
 		t.Fatalf("got %s, want fail", got.Status)
 	}

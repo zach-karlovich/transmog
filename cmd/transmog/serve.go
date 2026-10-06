@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zach-karlovich/transmog/internal/agent"
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
@@ -42,60 +43,83 @@ func (l *listenFlags) Set(s string) error {
 	return nil
 }
 
-func serveMain(args []string, stderr io.Writer) int {
-	var (
-		configPath, expectFlag, scopeFlag, outFlag, journalFlag string
-		interval                                                time.Duration
-		keep                                                    int
-		listen                                                  listenFlags
-	)
+// serveFlags are the parsed flags of `transmog serve`.
+type serveFlags struct {
+	configPath, expect, scope, out, journal string
+	interval                                time.Duration
+	keep                                    int
+	listen                                  listenFlags
+}
+
+func parseServeFlags(args []string, stderr io.Writer) (serveFlags, bool) {
+	var o serveFlags
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&configPath, "config", defaultConfigPath(), "path to the config file")
-	fs.StringVar(&expectFlag, "expect", "", "expected egress, overrides config and tailscale: home or direct")
-	fs.StringVar(&scopeFlag, "scope", "", "override scope detection: client or router")
-	fs.StringVar(&outFlag, "out", "", "directory for reports (default: runs/, or /tmp/transmog on the router)")
-	fs.DurationVar(&interval, "interval", 15*time.Minute, "time between scheduled runs")
-	fs.IntVar(&keep, "keep", 96, "number of runs to keep")
-	fs.StringVar(&journalFlag, "journal", "", "file for the change journal (default: /etc/transmog/journal.log on the router, memory elsewhere)")
-	fs.Var(&listen, "listen", "address to serve on, repeatable (default: the router's LAN and tailnet IPs on the router, 127.0.0.1 elsewhere)")
+	fs.StringVar(&o.configPath, "config", defaultConfigPath(), "path to the config file")
+	fs.StringVar(&o.expect, "expect", "", "expected egress, overrides config and tailscale: home, direct, none or auto")
+	fs.StringVar(&o.scope, "scope", "", "override scope detection: client or router")
+	fs.StringVar(&o.out, "out", "", "directory for reports (default: runs/, or /tmp/transmog on the router)")
+	fs.DurationVar(&o.interval, "interval", 15*time.Minute, "time between scheduled runs")
+	fs.IntVar(&o.keep, "keep", 96, "number of runs to keep")
+	fs.StringVar(&o.journal, "journal", "", "file for the change journal (default: /etc/transmog/journal.log on the router, memory elsewhere)")
+	fs.Var(&o.listen, "listen", "address to serve on, repeatable (default: the router's LAN and tailnet IPs on the router, 127.0.0.1 elsewhere)")
 	if err := fs.Parse(args); err != nil {
-		return exitUsage
+		return o, false
 	}
-	for _, ap := range listen {
+	for _, ap := range o.listen {
 		if err := serve.ValidListenAddr(ap); err != nil {
 			fmt.Fprintln(stderr, "--listen:", err)
-			return exitUsage
+			return o, false
 		}
 	}
-	if interval < time.Minute {
+	if o.interval < time.Minute {
 		fmt.Fprintln(stderr, "--interval: at least 1m")
-		return exitUsage
+		return o, false
 	}
+	if _, err := config.ParseProfile(o.expect); err != nil {
+		fmt.Fprintln(stderr, "--expect:", err)
+		return o, false
+	}
+	return o, true
+}
 
-	cfg, found, warnings, err := config.Load(configPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "config error:\n%v\n", err)
-		return exitUsage
-	}
-	logger := log.New(stderr, "", log.LstdFlags)
-	log.SetOutput(stderr)
+// serveConfig loads the config for serve, which never exits over it: a
+// config that does not load is logged, the defaults run instead, and the
+// report carries the problems so the page can point to Settings.
+func serveConfig(path string, logger *log.Logger) (*config.Config, []string) {
+	cfg, found, warnings, err := config.Load(path)
 	for _, w := range warnings {
 		logger.Println("warning:", w)
 	}
-	if !found {
-		logger.Printf("note: %s not found; using defaults, site-specific checks will skip", configPath)
+	switch {
+	case err != nil:
+		logger.Printf("config error, running with defaults until it is fixed:\n%v", err)
+		return config.Default(), config.Errors(err)
+	case !found:
+		logger.Printf("note: %s not found; using defaults, site-specific checks will skip", path)
 	}
-	expect, err := expectedProfile(cfg, expectFlag)
+	return cfg, nil
+}
+
+func serveMain(args []string, stderr io.Writer) int {
+	o, ok := parseServeFlags(args, stderr)
+	if !ok {
+		return exitUsage
+	}
+	configPath, expectFlag, outFlag, journalFlag := o.configPath, o.expect, o.out, o.journal
+	interval, keep, listen := o.interval, o.keep, o.listen
+	scope, err := detectScope(o.scope)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
-	scope, err := detectScope(scopeFlag)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitUsage
-	}
+	setRouterDetector(scope)
+
+	logger := log.New(stderr, "", log.LstdFlags)
+	log.SetOutput(stderr)
+	cfg, configErrs := serveConfig(configPath, logger)
+	ag := agent.New(scope, version)
+	ag.SetConfigErrors(configErrs)
 
 	store, err := serve.OpenStore(outDir(outFlag, scope), keep)
 	if err != nil {
@@ -128,23 +152,7 @@ func serveMain(args []string, stderr io.Writer) int {
 	var runner *serve.Runner // referenced by the run function for portal rechecks
 	runner = serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
 		cfg := live.Load()
-		p := pipeline{cfg: cfg, scope: scope}
-		expect := expect
-		if e, err := expectedProfile(cfg, expectFlag); err == nil {
-			expect = e
-		}
-		done := h.CheckDone
-		if cfg.Page.MaskIPs && done != nil {
-			done = func(r checks.Result) { checks.MaskResult(&r); h.CheckDone(r) }
-		}
-		report := p.run(ctx, expect, speed, runHooks{started: h.Started, checkDone: done, speed: h.Speed})
-		suggestions.Set(checks.Suggestions(report))
-		if cfg.Page.MaskIPs {
-			for i := range report.Results {
-				checks.MaskResult(&report.Results[i])
-			}
-			checks.MaskUplink(report.Uplink)
-		}
+		report := runOnce(ctx, ag, cfg, expectFlag, speed, h, suggestions)
 		// Runs never overlap, so lastVerdict needs no lock.
 		if v := report.Verdict(); v.Title != lastVerdict {
 			text := v.Title
@@ -176,12 +184,11 @@ func serveMain(args []string, stderr io.Writer) int {
 			Path:    configPath,
 			Apply: func(next *config.Config) []string {
 				prev := live.Swap(next)
+				ag.SetConfigErrors(nil) // a saved config always loads
 				time.AfterFunc(time.Second, func() { _ = runner.Trigger("settings saved", false) })
 				return applyNotes(prev, next)
 			},
-			Test: func(ctx context.Context, draft *config.Config) []checks.Result {
-				return testServices(ctx, draft, scope)
-			},
+			Test: ag.TestServices,
 		},
 		Auth:        adminAuth(scope, journal),
 		Intent:      intent,
@@ -230,32 +237,9 @@ func serveMain(args []string, stderr io.Writer) int {
 			waitSettled(ctx)
 			runner.Loop(ctx, interval, settledKicks(ctx, kickSignal(ctx)))
 		}()
+		startWatchers(ctx, ag, live.Load, intent, journal, logger, runner)
 	} else {
 		go runner.Loop(ctx, interval, kickSignal(ctx))
-	}
-	if scope == checks.ScopeRouter {
-		go watchIntent(ctx, intent, func() { recordCarriedFlows(live.Load, scope) })
-		// Flows masqueraded to the WAN before this service started (none at
-		// boot; after a restart, ones the previous instance already judged)
-		// are carried over, so a deploy right after a switch flip or an
-		// outage does not report them again.
-		recordOutageFlows(live.Load, scope)
-		leakWatch = &checks.LeakWatch{}
-		go watchLeaks(ctx, leakWatch, live.Load, intent, journal)
-		go watchKillSwitch(ctx, logger, func() bool { return live.Load().KillSwitch }, func() {
-			journal.Add("switch", describeIntent())
-			// Let Tailscale settle before checking the new state.
-			time.AfterFunc(15*time.Second, func() { _ = runner.Trigger("exit node change", false) })
-		})
-		go watchLinks(ctx, journal, func() bool { return live.Load().Page.MaskIPs }, func(up bool) {
-			if up {
-				recordOutageFlows(live.Load, scope)
-				notePathChange("the tunnel came back")
-			} else {
-				notePathChange("the tunnel went down")
-			}
-			time.AfterFunc(5*time.Second, func() { _ = runner.Trigger("tunnel change", false) })
-		})
 	}
 	listeners.Run(ctx, fixed)
 	runner.Wait()
@@ -279,6 +263,52 @@ func applyNotes(prev, next *config.Config) []string {
 	return notes
 }
 
+// runOnce is one scheduled or requested run: the profile from the running
+// config, live results masked when page.mask_ips is on, and the report
+// masked the same way once the suggestions were taken from it.
+func runOnce(ctx context.Context, ag *agent.Agent, cfg *config.Config, expectFlag string, speed bool, h serve.Hooks, suggestions *serve.Suggestions) checks.Report {
+	expect, err := agent.ExpectedProfile(cfg, expectFlag)
+	if err != nil { // the flag was checked at start; only config is left
+		expect = checks.ExpectedProfile{Profile: config.ProfileUnset, Source: "auto"}
+	}
+	done := h.CheckDone
+	if cfg.Page.MaskIPs && done != nil {
+		done = func(r checks.Result) { checks.MaskResult(&r); h.CheckDone(r) }
+	}
+	report := ag.Run(ctx, cfg, expect, speed, agent.Hooks{Started: h.Started, CheckDone: done, Speed: h.Speed})
+	suggestions.Set(checks.Suggestions(report))
+	if cfg.Page.MaskIPs {
+		checks.MaskReport(&report)
+	}
+	return report
+}
+
+// startWatchers starts the router's background watchers: the exit node
+// intent and switch, the leak watcher, the kill switch and the links.
+func startWatchers(ctx context.Context, ag *agent.Agent, cfg func() *config.Config, intent *serve.IntentBox, journal *serve.Journal, logger *log.Logger, runner *serve.Runner) {
+	go watchIntent(ctx, intent, ag.NotePathChange, func() { ag.RecordCarriedFlows(cfg) })
+	// Flows masqueraded to the WAN before this service started (none at
+	// boot; after a restart, ones the previous instance already judged)
+	// are carried over, so a deploy right after a switch flip or an
+	// outage does not report them again.
+	ag.RecordOutageFlows(cfg)
+	go watchLeaks(ctx, ag, ag.WatchLeaks(), cfg, intent, journal)
+	go watchKillSwitch(ctx, logger, func() bool { return cfg().KillSwitch }, func() {
+		journal.Add("switch", describeIntent())
+		// Let Tailscale settle before checking the new state.
+		time.AfterFunc(15*time.Second, func() { _ = runner.Trigger("exit node change", false) })
+	})
+	go watchLinks(ctx, journal, func() bool { return cfg().Page.MaskIPs }, func(up bool) {
+		if up {
+			ag.RecordOutageFlows(cfg)
+			ag.NotePathChange("the tunnel came back")
+		} else {
+			ag.NotePathChange("the tunnel went down")
+		}
+		time.AfterFunc(5*time.Second, func() { _ = runner.Trigger("tunnel change", false) })
+	})
+}
+
 // adminAuth enables Settings sign-in on the router, against root's
 // password (the GL admin password). Elsewhere the page is view-only.
 func adminAuth(scope checks.Scope, journal *serve.Journal) *serve.Auth {
@@ -290,23 +320,6 @@ func adminAuth(scope checks.Scope, journal *serve.Journal) *serve.Auth {
 		User:       "root",
 		OnEvent:    func(text string) { journal.Add("settings", text) },
 	}
-}
-
-// testServices runs a draft config's service probes (and the Plex identity
-// they may depend on) once, as a run would, without saving anything.
-func testServices(ctx context.Context, draft *config.Config, scope checks.Scope) []checks.Result {
-	network := snapshotNetwork(draft, scope)
-	var control netip.AddrPort
-	if draft.NAS.Addr.IsValid() {
-		control = netip.AddrPortFrom(draft.NAS.Addr, uint16(draft.NAS.PlexPort))
-	}
-	proof := &checks.NASProof{Client: checks.NewHTTPClient("tcp", plexTimeout), NAS: control, MachineID: draft.NAS.PlexMachineID}
-	var list []checks.Check
-	if control.IsValid() {
-		list = append(list, checks.PlexIdentity{Net: network, Proof: proof})
-	}
-	list = append(list, serviceChecks(draft, network, proof)...)
-	return checks.RunAll(ctx, scope, list, nil)
 }
 
 // discoverTailnet finds the router's own tailnet addresses and names, from

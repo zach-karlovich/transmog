@@ -33,11 +33,11 @@ func TestOnLinkDestinationIsNeverProbed(t *testing.T) {
 	}
 }
 
-func TestBerylAddressOnLinkIsStillTheBeryl(t *testing.T) {
-	n := berylNet()
+func TestRouterAddressOnLinkIsStillTheRouter(t *testing.T) {
+	n := lanNet()
 	n.Locals = []platform.LocalAddr{{Interface: "en0", Addr: laptopLAN, Prefix: netip.MustParsePrefix("192.168.8.0/24")}}
-	if p := n.PathTo(routerIP); p.Kind != PathBeryl {
-		t.Fatalf("router_lan_ip must count as the Beryl, got %+v", p)
+	if p := n.PathTo(routerIP); p.Kind != PathRouter {
+		t.Fatalf("router_lan_ip must count as the router, got %+v", p)
 	}
 	if p := n.PathTo(netip.MustParseAddr("192.168.8.50")); p.Kind != PathOther {
 		t.Fatalf("other LAN hosts are not ours, got %+v", p)
@@ -84,12 +84,12 @@ func TestNASProofFetchesOnce(t *testing.T) {
 	}
 }
 
-// With a wrong machine id (e.g. a Beryl not yet on the tailnet forwarding
+// With a wrong machine id (e.g. a router not yet on the tailnet forwarding
 // 100.x to the carrier, where someone else answers), nothing else is pinged
 // or dialed.
 func TestProbesRequireProof(t *testing.T) {
 	proof := proofFor(t, plexBody, "someone-else")
-	n := berylNet()
+	n := lanNet()
 
 	pinged := false
 	ping := NASPing{Net: n, Proof: proof, NAS: proof.NAS.Addr(), PlexPort: 32400,
@@ -117,7 +117,7 @@ func TestProbesRequireProof(t *testing.T) {
 
 func TestProbesRunWithProof(t *testing.T) {
 	proof := proofFor(t, plexBody, "abc123")
-	n := berylNet()
+	n := lanNet()
 	dropped := netip.AddrPortFrom(proof.NAS.Addr(), 22)
 
 	acl := ACLBlocked{Net: n, Proof: proof, Control: proof.NAS, Targets: []netip.AddrPort{dropped},

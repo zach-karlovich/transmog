@@ -1,6 +1,6 @@
 package checks
 
-// acl-blocked: does the tailnet ACL stop the Beryl reaching anything beyond
+// acl-blocked: does the tailnet ACL stop the router reaching anything beyond
 // NAS:32400 and the exit node?
 //
 // How Tailscale behaves: a packet the ACL denies is dropped silently, so a
@@ -13,7 +13,7 @@ package checks
 // whole result is inconclusive.
 //
 // Default targets are services known to listen on our own gear (NAS SSH,
-// SMB, DSM; homepi SSH). A real listener that times out is strong proof that
+// SMB, NAS admin; exit node SSH). A real listener that times out is strong proof that
 // the ACL, not an absent service, is doing the blocking.
 //
 // A host that is off also times out. So a target on a peer Tailscale lists

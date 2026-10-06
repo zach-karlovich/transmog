@@ -101,7 +101,6 @@ func TestValidation(t *testing.T) {
 		{"hotel LAN ACL target", `{"acl": {"blocked": ["10.20.0.1:80"]}}`, "only tailnet addresses"},
 		{"malformed ACL target", `{"acl": {"blocked": ["100.64.0.1"]}}`, "must be ip:port"},
 		{"port out of range", `{"nas": {"host": "100.64.0.10", "plex_machine_id": "abc", "blocked_ports": [70000]}}`, "out of range"},
-		{"NAS without machine id", `{"nas": {"host": "100.64.0.10"}}`, "plex_machine_id: required"},
 		{"bad cidr", `{"dns": {"resolver_cidrs": ["nope"]}}`, "resolver_cidrs"},
 		{"http observer", `{"egress": {"observers_v4": [{"url": "http://x.example", "operator": "x", "format": "text"}]}}`, "https"},
 		{"observer without operator", `{"egress": {"observers_v4": [{"url": "https://x.example", "format": "text"}]}}`, "operator"},
@@ -151,12 +150,12 @@ func TestSubnetRoutedNAS(t *testing.T) {
 		name, body, errHas string
 	}{
 		{"routed NAS with machine id", `{` + routes + `, "nas": {"host": "192.168.50.10", "plex_machine_id": "abc"}}`, ""},
-		{"routed NAS without machine id", `{` + routes + `, "nas": {"host": "192.168.50.10"}}`, "plex_machine_id: required"},
+		{"routed NAS without machine id", `{` + routes + `, "nas": {"host": "192.168.50.10"}}`, ""},
 		{"NAS outside the route", `{` + routes + `, "nas": {"host": "192.168.60.10", "plex_machine_id": "abc"}}`, "not inside tailnet_routes"},
 		{"LAN NAS without any route", `{"nas": {"host": "192.168.50.10"}}`, "not inside tailnet_routes"},
 		{"public route", `{"tailnet_routes": ["203.0.113.0/24"]}`, "private"},
 		{"unmasked route", `{"tailnet_routes": ["192.168.50.10/24"]}`, "must be a network"},
-		{"route overlapping the Beryl LAN", `{"tailnet_routes": ["192.168.8.0/24"]}`, "overlaps the router's LAN"},
+		{"route overlapping the router LAN", `{"tailnet_routes": ["192.168.8.0/24"]}`, "overlaps the router's LAN"},
 		{"routed ACL target in the NAS route", `{` + routes + `, "nas": {"host": "192.168.50.10", "plex_machine_id": "abc"},
 			"acl": {"blocked": ["192.168.50.1:443"]}}`, ""},
 		{"routed ACL target without a routed NAS", `{` + routes + `, "nas": {"host": "100.64.0.10", "plex_machine_id": "abc"},
@@ -200,6 +199,88 @@ func TestWorldReadableConfigWarns(t *testing.T) {
 	os.Chmod(path, 0o600)
 	if _, _, warnings, _ := Load(path); len(warnings) != 0 {
 		t.Fatalf("0600 should not warn: %v", warnings)
+	}
+}
+
+// A stranger's first run: no settings at all must never be an error.
+func TestEmptyConfigsLoad(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty file":      "",
+		"whitespace only": " \n\t\n",
+		"empty object":    "{}",
+	} {
+		cfg, found, _, err := Load(writeConfig(t, body))
+		if err != nil || !found {
+			t.Errorf("%s: found=%v err=%v", name, found, err)
+			continue
+		}
+		if cfg.Profile != ProfileUnset || cfg.RouterAddr.String() != FallbackRouterLANIP || cfg.NAS.PlexPort != 32400 {
+			t.Errorf("%s: defaults not applied: %+v", name, cfg)
+		}
+	}
+}
+
+// nas.host without plex_machine_id loads: the probes that need proof of
+// home skip instead of the whole config being refused.
+func TestNASWithoutMachineIDLoads(t *testing.T) {
+	cfg, _, _, err := Load(writeConfig(t, `{"nas": {"host": "100.64.0.10"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.NAS.Addr.IsValid() || cfg.NAS.PlexMachineID != "" {
+		t.Fatalf("got %+v", cfg.NAS)
+	}
+}
+
+func TestProfiles(t *testing.T) {
+	for in, want := range map[string]Profile{"home": ProfileHome, "Direct": ProfileDirect, "none": ProfileNone, "": ProfileUnset, "auto": ProfileUnset} {
+		if got, err := ParseProfile(in); err != nil || got != want {
+			t.Errorf("%q: got %q %v", in, got, err)
+		}
+	}
+	cfg, _, _, err := Load(writeConfig(t, `{"expected_egress": "none"}`))
+	if err != nil || cfg.Profile != ProfileNone {
+		t.Fatalf("none: %v %v", cfg, err)
+	}
+}
+
+// An empty router_lan_ip is detected; a configured one is used as is.
+func TestRouterLANAuto(t *testing.T) {
+	defer SetRouterDetector(nil)
+	detected := netip.MustParseAddr("192.168.50.1")
+	SetRouterDetector(func() (netip.Addr, string, bool) { return detected, "br-lan", false })
+
+	cfg, _, _, err := Load(writeConfig(t, `{}`))
+	if err != nil || cfg.RouterAddr != detected || cfg.RouterFrom != "br-lan" || cfg.RouterGuessed {
+		t.Fatalf("auto: %v %q %v %v", cfg.RouterAddr, cfg.RouterFrom, cfg.RouterGuessed, err)
+	}
+	if cfg.RouterLANIP != "" {
+		t.Fatalf("the detected address must not be written back: %q", cfg.RouterLANIP)
+	}
+
+	cfg, _, _, err = Load(writeConfig(t, `{"router_lan_ip": "192.168.8.1"}`))
+	if err != nil || cfg.RouterAddr.String() != "192.168.8.1" || cfg.RouterFrom != "config" {
+		t.Fatalf("configured: %v %q %v", cfg.RouterAddr, cfg.RouterFrom, err)
+	}
+
+	// A laptop's gateway is only a guess, and a public one is no router.
+	SetRouterDetector(func() (netip.Addr, string, bool) { return netip.MustParseAddr("10.20.0.1"), "default gateway", true })
+	if cfg, _, _, _ = Load(writeConfig(t, `{}`)); !cfg.RouterGuessed || cfg.RouterAddr.String() != "10.20.0.1" {
+		t.Fatalf("guessed: %+v", cfg)
+	}
+	SetRouterDetector(func() (netip.Addr, string, bool) { return netip.MustParseAddr("203.0.113.1"), "default gateway", true })
+	if cfg, _, _, _ = Load(writeConfig(t, `{}`)); cfg.RouterAddr.String() != FallbackRouterLANIP || cfg.RouterGuessed {
+		t.Fatalf("public gateway: %+v", cfg)
+	}
+}
+
+func TestErrorsSplitsLines(t *testing.T) {
+	_, _, _, err := Load(writeConfig(t, `{"home_ip": "10.0.0.1", "router_mac": "x"}`))
+	if got := Errors(err); len(got) != 2 {
+		t.Fatalf("got %q", got)
+	}
+	if Errors(nil) != nil {
+		t.Fatal("no error, no lines")
 	}
 }
 

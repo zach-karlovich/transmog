@@ -3,7 +3,7 @@ package checks
 // client-tunnel: is this laptop's own VPN or Tailscale carrying the test
 // traffic?
 //
-// If it is, other results describe the laptop's tunnel, not the Beryl. The
+// If it is, other results describe the laptop's tunnel, not the router. The
 // check asks the routing table which interface and source address would
 // carry traffic to each kind of destination (no packets are sent), so an
 // installed but idle Tailscale does not count.

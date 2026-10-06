@@ -1,6 +1,6 @@
 package checks
 
-// wan-identity: does the Beryl identify itself to every network it joins?
+// wan-identity: does the router identify itself to every network it joins?
 //
 // Two things follow a device from hotel to hotel: its MAC address on the
 // uplink, and the hostname it sends in DHCP requests. A locally
@@ -25,6 +25,7 @@ type WANIdentity struct {
 	InterfaceMAC func(name string) (net.HardwareAddr, error)
 	ReadNetwork  func() ([]platform.UCISection, error) // /etc/config/network
 	Hostname     func() (string, error)                // os.Hostname
+	GL           bool                                  // GL.iNet firmware: advice names the GL admin panel
 }
 
 func (WANIdentity) Info() Info {
@@ -53,7 +54,11 @@ func (c WANIdentity) Run(context.Context) Outcome {
 	default:
 		status = Warn
 		values = append(values, "factory MAC")
-		notes = append(notes, uplink+" uses its factory MAC "+mac.String()+", the same on every network; randomize or clone it in the GL UI")
+		fix := "randomize or clone it in the GL admin panel"
+		if !c.GL {
+			fix = "set a random macaddr on the WAN device (uci set network.<device>.macaddr=...)"
+		}
+		notes = append(notes, uplink+" uses its factory MAC "+mac.String()+", the same on every network; "+fix)
 	}
 
 	sent, section := c.dhcpHostname(uplink)

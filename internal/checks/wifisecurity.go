@@ -14,11 +14,14 @@ package checks
 // A pass proves: every enabled access point uses WPA2 or WPA3 with a key of
 // at least minWiFiKey characters, WPS is off, and any enabled guest network
 // isolates clients (positive control: at least one access point was read,
-// or the file shows Wi-Fi is off).
+// or the file shows Wi-Fi is off). A router without a wireless config has
+// no Wi-Fi, and the check skips.
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/zach-karlovich/transmog/internal/platform"
@@ -40,7 +43,10 @@ func (WiFiSecurity) Info() Info {
 func (c WiFiSecurity) Run(context.Context) Outcome {
 	const expected = "WPA2 or WPA3, a strong key, WPS off, guests isolated"
 	sections, err := c.ReadWireless()
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return skipped("no wireless config: this router has no Wi-Fi")
+	case err != nil:
 		return Outcome{Status: Warn, Value: "unreadable", Expected: expected, Detail: "wireless config unreadable: " + err.Error()}
 	}
 	radioOff := map[string]bool{}

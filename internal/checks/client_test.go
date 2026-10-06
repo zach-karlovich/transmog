@@ -1,6 +1,6 @@
 package checks
 
-// Tests for the client-scope checks: on-beryl, client-tunnel, dns-path.
+// Tests for the client-scope checks: on-router, client-tunnel, dns-path.
 
 import (
 	"context"
@@ -20,8 +20,8 @@ func macIs(mac net.HardwareAddr) func(netip.Addr) (net.HardwareAddr, error) {
 	return func(netip.Addr) (net.HardwareAddr, error) { return mac, nil }
 }
 
-func TestOnBeryl(t *testing.T) {
-	noGW := berylNet()
+func TestOnRouter(t *testing.T) {
+	noGW := lanNet()
 	noGW.GatewayErr = platform.ErrNoDefaultRoute
 
 	tests := []struct {
@@ -32,22 +32,22 @@ func TestOnBeryl(t *testing.T) {
 		want      Status
 		detail    string
 	}{
-		{"ip and mac match", berylNet(), "94:83:c4:01:02:03", macIs(berylMAC), Pass, "IP and MAC match"},
-		{"mac match is case-insensitive", berylNet(), "94:83:C4:01:02:03", macIs(berylMAC), Pass, "IP and MAC match"},
-		{"another GL.iNet router", berylNet(), "94:83:c4:01:02:03",
+		{"ip and mac match", lanNet(), "94:83:c4:01:02:03", macIs(berylMAC), Pass, "IP and MAC match"},
+		{"mac match is case-insensitive", lanNet(), "94:83:C4:01:02:03", macIs(berylMAC), Pass, "IP and MAC match"},
+		{"another GL.iNet router", lanNet(), "94:83:c4:01:02:03",
 			macIs(net.HardwareAddr{0xaa, 0, 0, 0, 0, 1}), Fail, "another router"},
-		{"mac not configured", berylNet(), "", macIs(berylMAC), Warn, "set router_mac to \"94:83:c4:01:02:03\""},
-		{"mac unreadable", berylNet(), "94:83:c4:01:02:03", macIs(nil), Warn, "unverified"},
-		{"incomplete entry (all zeros)", berylNet(), "00:00:00:00:00:00",
+		{"mac not configured", lanNet(), "", macIs(berylMAC), Warn, "set router_mac to \"94:83:c4:01:02:03\""},
+		{"mac unreadable", lanNet(), "94:83:c4:01:02:03", macIs(nil), Warn, "unverified"},
+		{"incomplete entry (all zeros)", lanNet(), "00:00:00:00:00:00",
 			macIs(net.HardwareAddr{0, 0, 0, 0, 0, 0}), Warn, "unverified"},
-		{"arp error", berylNet(), "94:83:c4:01:02:03",
+		{"arp error", lanNet(), "94:83:c4:01:02:03",
 			func(netip.Addr) (net.HardwareAddr, error) { return nil, errors.New("denied") }, Warn, "unverified"},
 		{"different gateway", hotelNet(), "", macIs(berylMAC), Warn, "not on the travel router"},
 		{"no default route", noGW, "", macIs(berylMAC), Warn, "no IPv4 default route"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := OnBeryl{Net: tt.net, RouterMAC: tt.configMAC, NeighborMAC: tt.neighbor}
+			c := OnRouterCheck{Net: tt.net, RouterMAC: tt.configMAC, NeighborMAC: tt.neighbor}
 			got := c.Run(context.Background())
 			if got.Status != tt.want || !strings.Contains(got.Detail, tt.detail) {
 				t.Fatalf("got %s %q, want %s containing %q", got.Status, got.Detail, tt.want, tt.detail)
@@ -58,11 +58,11 @@ func TestOnBeryl(t *testing.T) {
 
 // When the ARP entry is missing, the check nudges the gateway once and
 // retries, and only ever nudges the gateway itself.
-func TestOnBerylNudgesOnlyTheGateway(t *testing.T) {
+func TestOnRouterNudgesOnlyTheGateway(t *testing.T) {
 	calls := 0
 	var nudged []netip.Addr
-	c := OnBeryl{
-		Net:       berylNet(),
+	c := OnRouterCheck{
+		Net:       lanNet(),
 		RouterMAC: "94:83:c4:01:02:03",
 		NeighborMAC: func(netip.Addr) (net.HardwareAddr, error) {
 			calls++
@@ -88,7 +88,7 @@ func TestClientTunnel(t *testing.T) {
 		want   Status
 		detail string
 	}{
-		{"clean LAN", ClientTunnel{Net: berylNet(), NAS: nasIP}, Pass, "uses the LAN"},
+		{"clean LAN", ClientTunnel{Net: lanNet(), NAS: nasIP}, Pass, "uses the LAN"},
 		{"laptop Tailscale routes everything", ClientTunnel{Net: tailscaleNet(), NAS: nasIP}, Warn, "nas-ping, plex-identity, acl-blocked"},
 		{"no routes at all", ClientTunnel{Net: Network{SourceAddr: noRoute}}, Pass, "no route"},
 	}

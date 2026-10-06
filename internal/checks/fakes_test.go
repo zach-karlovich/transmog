@@ -30,8 +30,8 @@ func noRoute(netip.Addr) (netip.Addr, error) {
 	return netip.Addr{}, errors.New("network is unreachable")
 }
 
-// berylNet: the laptop is on the Beryl's LAN and everything routes via en0.
-func berylNet() Network {
+// lanNet: the laptop is on the router's LAN and everything routes via en0.
+func lanNet() Network {
 	return Network{
 		Gateway:    platform.Gateway{IP: routerIP, Interface: "en0"},
 		RouterAddr: routerIP,
@@ -50,9 +50,9 @@ func hotelNet() Network {
 	}
 }
 
-// tailscaleNet: on the Beryl, but the laptop's own Tailscale routes dst.
+// tailscaleNet: on the router, but the laptop's own Tailscale routes dst.
 func tailscaleNet() Network {
-	n := berylNet()
+	n := lanNet()
 	n.Locals = append(n.Locals, platform.LocalAddr{Interface: "utun4", Addr: laptopTS})
 	n.SourceAddr = routeAll(laptopTS)
 	return n

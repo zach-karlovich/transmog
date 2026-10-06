@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,15 +12,23 @@ import (
 
 // Report is one complete run, as written to JSON.
 type Report struct {
-	Tool           string    `json:"tool"`
-	Version        string    `json:"version"`
-	StartedAt      time.Time `json:"started_at"`
-	Scope          Scope     `json:"scope"`
-	ExpectedEgress string    `json:"expected_egress"`
-	ExpectedSource string    `json:"expected_source"`
-	// OffBeryl is set when a client run happened on another router's
-	// network; travel-setup results were qualified by QualifyOffBeryl.
-	OffBeryl bool `json:"off_beryl,omitempty"`
+	Tool      string    `json:"tool"`
+	Version   string    `json:"version"`
+	StartedAt time.Time `json:"started_at"`
+	Scope     Scope     `json:"scope"`
+	// ExpectedEgress is the profile this run judged by, already resolved:
+	// home, direct, none, or unset when it could not be decided.
+	// ExpectedSource says where it came from ("config", "flag", "auto: no
+	// tunnel found", "router: exit node 100.64.0.20, switch on").
+	ExpectedEgress string `json:"expected_egress"`
+	ExpectedSource string `json:"expected_source"`
+	// OffRouter is set when a client run happened on another router's
+	// network; travel-setup results were qualified by QualifyOffRouter.
+	// Reports written before 2026-10 call it off_beryl; both are read.
+	OffRouter bool `json:"off_router,omitempty"`
+	// ConfigErrors lists the problems of a config that did not load: the
+	// run used the defaults instead, and the page links to Settings.
+	ConfigErrors []string `json:"config_errors,omitempty"`
 	// DurationMS is how long the whole run took, speed test included.
 	DurationMS int64 `json:"duration_ms,omitempty"`
 	// Uplink is the network the run went out on, when it could be read.
@@ -29,6 +38,40 @@ type Report struct {
 	UptimeS int64          `json:"uptime_s,omitempty"`
 	Results []Result       `json:"results"`
 	Summary map[Status]int `json:"summary"`
+}
+
+// MarshalJSON adds the verdict and the posture, computed from the results
+// as they are now (masked, if they were), so every reader of the JSON gets
+// the same headline, old stored runs included.
+func (r Report) MarshalJSON() ([]byte, error) {
+	type plain Report // without methods: no recursion
+	return json.Marshal(struct {
+		plain
+		Verdict Verdict `json:"verdict"`
+		Posture Posture `json:"posture"`
+	}{plain(r), r.Verdict(), r.Posture()})
+}
+
+// UnmarshalJSON reads reports old and new: off_beryl and the on-beryl check
+// are the names before the router rename. verdict and posture are not read
+// back; they are computed again when needed.
+func (r *Report) UnmarshalJSON(b []byte) error {
+	type plain Report
+	var aux struct {
+		plain
+		OffBeryl bool `json:"off_beryl"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(b)).Decode(&aux); err != nil {
+		return err
+	}
+	*r = Report(aux.plain)
+	r.OffRouter = r.OffRouter || aux.OffBeryl
+	for i := range r.Results {
+		if r.Results[i].ID == "on-beryl" {
+			r.Results[i].ID = "on-router"
+		}
+	}
+	return nil
 }
 
 // WriteJSON writes the report to path with mode 0600, creating the parent

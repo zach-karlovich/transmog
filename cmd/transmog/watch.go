@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zach-karlovich/transmog/internal/agent"
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
@@ -23,19 +24,18 @@ const watchEvery = 10 * time.Second
 const bootWindow = 5 * time.Minute
 
 // watchLeaks samples the connection table every watchEvery for leak-watch
-// (read-only), pausing while the profile is direct, and puts each flow first
+// (read-only), pausing unless the profile is home, and puts each flow first
 // seen leaving via the WAN in the journal.
-func watchLeaks(ctx context.Context, w *checks.LeakWatch, cfg func() *config.Config, intent *serve.IntentBox, j *serve.Journal) {
+func watchLeaks(ctx context.Context, ag *agent.Agent, w *checks.LeakWatch, cfg func() *config.Config, intent *serve.IntentBox, j *serve.Journal) {
 	t := time.NewTicker(watchEvery)
 	defer t.Stop()
 	for {
 		if flows, err := platform.ReadConntrack(); err == nil {
 			c := cfg()
-			n := snapshotNetwork(c, checks.ScopeRouter)
-			in := intent.Get()
+			n := ag.Network(c)
 			fresh := w.Sample(checks.LeakSample{
-				Flows: flows, LANs: checks.LANInterfaces(n), WAN: checks.WANAddrs(n), Carried: carriedFlows.Has,
-				Direct: !judgeLeaks(in, time.Now()), At: time.Now(),
+				Flows: flows, LANs: checks.LANInterfaces(n), WAN: checks.WANAddrs(n), Carried: ag.Carried,
+				Pause: leakPause(intent.Get(), time.Now()), At: time.Now(),
 			})
 			if len(fresh) > 0 {
 				line := checks.LeakLine(fresh)
@@ -53,13 +53,23 @@ func watchLeaks(ctx context.Context, w *checks.LeakWatch, cfg func() *config.Con
 	}
 }
 
-// judgeLeaks reports whether leak-watch should judge a sample: under the
-// home profile, and not while the switch is moving or within switchSettle
-// of the profile changing. Connections opened while GL applies the exit
-// node leave via the WAN by design; recordCarriedFlows marks them carried
-// over when the window ends.
-func judgeLeaks(in *serve.Intent, now time.Time) bool {
-	return in != nil && in.Profile == string(config.ProfileHome) && in.Moving == "" && now.Sub(in.Since) >= switchSettle
+// leakPause says why leak-watch should not judge a sample, or "" to judge
+// it: only under the home profile, and not while the switch is moving or
+// within agent.SwitchSettle of the profile changing. Connections opened
+// while GL applies the exit node leave via the WAN by design;
+// RecordCarriedFlows marks them carried over when the window ends.
+func leakPause(in *serve.Intent, now time.Time) string {
+	switch {
+	case in == nil:
+		return checks.PauseUnknown
+	case in.Profile == string(config.ProfileNone):
+		return checks.PauseNoTunnel
+	case in.Profile != string(config.ProfileHome):
+		return checks.PauseDirect
+	case in.Moving != "" || now.Sub(in.Since) < agent.SwitchSettle:
+		return checks.PauseSettling
+	}
+	return ""
 }
 
 // settleMax bounds how long a run waits for the links to settle. A tunnel
@@ -67,7 +77,8 @@ func judgeLeaks(in *serve.Intent, now time.Time) bool {
 const settleMax = 60 * time.Second
 
 // settled reports whether a sample is worth running checks against: the
-// uplink is up and the tunnel is up or off by choice, not coming back.
+// uplink is up and the tunnel is up, off by choice or absent, not coming
+// back.
 func (s linkState) settled() bool {
 	return s.uplink != "none" && !strings.HasPrefix(s.tunnel, "down")
 }
@@ -113,7 +124,7 @@ func settledKicks(ctx context.Context, in <-chan struct{}) <-chan struct{} {
 
 // linkState is one sample: human-readable, compared as strings.
 type linkState struct {
-	tunnel string // "up via homepi-ip", "off (no exit node set)", "down: ..."
+	tunnel string // "up via 100.64.0.20", "off (no exit node set)", "none (no tunnel)", "down: ..."
 	uplink string // "Wi-Fi CoffeeShop via 10.20.0.1", "eth1 via 172.20.10.1", or "none"
 }
 
@@ -127,15 +138,33 @@ func sampleLinks(ctx context.Context, mask func() bool) linkState {
 	} else {
 		s.uplink = "none"
 	}
-	intent, err := platform.ReadExitNodeIntent()
-	if err == nil && (!intent.Enabled || !intent.ExitNode.IsValid()) {
+	intent, intentErr := platform.ReadExitNodeIntent()
+	switch {
+	case intentErr == nil && !intent.Enabled:
+		s.tunnel = "none (tailscale disabled)"
+		return s
+	case intentErr == nil && !intent.ExitNode.IsValid():
 		s.tunnel = "off (no exit node set)"
 		return s
 	}
-	st, err := platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
+	ts := platform.ReadTailscale(ctx, platform.TailscaleSocket)
+	st := ts.Status
+	if intentErr != nil {
+		// Not GL firmware: no setting says a tunnel is wanted, so go by
+		// tailscaled. Without one there is no tunnel to wait for or to
+		// report as down.
+		switch {
+		case ts.Absent:
+			s.tunnel = "none (no tunnel)"
+			return s
+		case ts.Running() && len(st.ExitNode) == 0:
+			s.tunnel = "off (no exit node in use)"
+			return s
+		}
+	}
 	pol, perr := platform.ReadPolicy()
 	switch {
-	case err != nil:
+	case ts.Err != nil:
 		s.tunnel = "down: tailscaled not answering"
 	case !st.Running():
 		s.tunnel = "down: tailscale " + strings.ToLower(orUnknown(st.BackendState))
@@ -194,6 +223,13 @@ func watchLinks(ctx context.Context, j *serve.Journal, mask func() bool, onTunne
 		}
 		cur, pending = s, linkState{}
 	}
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
 }
 
 // uplinkName is the uplink as the journal names it: the Wi-Fi network when

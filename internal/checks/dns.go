@@ -20,8 +20,8 @@ type Resolver interface {
 const dnsTimeout = 2 * time.Second
 
 // NewDirectResolver returns a resolver that sends every query to server
-// (normally the Beryl on port 53), bypassing the system resolver
-// configuration. It is used to ask the Beryl's AdGuard directly and compare
+// (normally the router on port 53), bypassing the system resolver
+// configuration. It is used to ask the router's AdGuard directly and compare
 // with what the system resolver answers.
 func NewDirectResolver(server netip.AddrPort) *net.Resolver {
 	return NewDirectResolverControl(server, nil)

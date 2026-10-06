@@ -12,7 +12,7 @@ const PathChangeWindow = time.Minute
 // ExplainPathChange adds the likely cause to a dns-reliability result that
 // warned or failed shortly after the path changed (what, at a time).
 //
-// Seen live 2026-09-26: flipping the switch moves the router's own traffic
+// Seen on a live router: flipping the switch moves the router's own traffic
 // between the tunnel and the hotel link, which silently breaks AdGuard's
 // open connections to its DNS servers. Until it notices and reconnects
 // (about 20 s), some lookups get no answer. The result stays a health

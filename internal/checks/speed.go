@@ -7,7 +7,7 @@ package checks
 // better than raw Mbps). Each direction is time-boxed. Endpoints are
 // Cloudflare's speed test (__down / __up).
 //
-// With the exit node on, traffic runs hotel -> Beryl -> homepi -> internet, so
+// With the exit node on, traffic runs hotel -> router -> exit node -> internet, so
 // the number includes the home connection, which is also the bottleneck for
 // remote Plex. It is a proxy for "can I stream from home", not the exact
 // Plex path (that is iperf3 against our own gear, v2).

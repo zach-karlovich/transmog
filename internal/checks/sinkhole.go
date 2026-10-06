@@ -1,6 +1,6 @@
 package checks
 
-// dns-sinkhole: are ad domains blocked by the Beryl's AdGuard?
+// dns-sinkhole: are ad domains blocked by the router's AdGuard?
 //
 // Each resolver is first given a positive control: a domain that must
 // resolve to a real public address. Without it, a captive portal or broken
@@ -9,7 +9,7 @@ package checks
 //
 // A pass proves: the control resolves and every ad domain is blocked
 // (NXDOMAIN or 0.0.0.0/::) through the system resolver and, when we are on
-// the Beryl's LAN, through the Beryl queried directly.
+// the router's LAN, through the router queried directly.
 
 import (
 	"context"
@@ -22,7 +22,7 @@ import (
 
 // NamedResolver pairs a resolver with a label for the report.
 type NamedResolver struct {
-	Name     string // e.g. "system" or "beryl 192.168.8.1"
+	Name     string // e.g. "system" or "router 192.168.8.1"
 	Resolver Resolver
 }
 
@@ -32,7 +32,7 @@ type Sinkhole struct {
 	AdDomains     []string
 	ControlDomain string
 	// Skipped explains a resolver that was deliberately not queried, e.g.
-	// the Beryl when we are not on its LAN.
+	// the router when we are not on its LAN.
 	Skipped string
 }
 
@@ -62,8 +62,8 @@ func (c Sinkhole) Run(ctx context.Context) Outcome {
 		details = append(details, nr.Name+": "+v.summary)
 	}
 
-	// The Beryl blocks ads but the system resolver does not: this machine is
-	// not using the Beryl's DNS.
+	// The router blocks ads but the system resolver does not: this machine is
+	// not using the router's DNS.
 	if sys, ok := verdicts["system"]; ok && sys.status == Fail {
 		for name, v := range verdicts {
 			if name != "system" && v.blocks {

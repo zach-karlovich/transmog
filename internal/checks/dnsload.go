@@ -104,8 +104,11 @@ func (s dnsSample) ok() bool {
 }
 
 func (c DNSReliability) Run(ctx context.Context) Outcome {
-	if !c.Net.OnRouter && !c.Net.OnBerylLAN() {
+	if !c.Net.OnRouter && !c.Net.OnRouterLAN() {
 		return skipped("not on the router's LAN")
+	}
+	if c.Net.RouterGuessed {
+		return skipped("router_lan_ip is not set, so the gateway is not known to be your router; it is not load-tested")
 	}
 	expected := "no drops, no SERVFAIL, uncached answers under " + slowUncached.String()
 	if c.Delay > 0 {

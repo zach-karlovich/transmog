@@ -12,10 +12,10 @@ import (
 
 func sampleReport() checks.Report {
 	results := []checks.Result{
-		{ID: "on-beryl", Category: "network", Status: checks.Pass, Value: "192.168.8.1 via en0",
-			Detail: "the default gateway is the Beryl (IP and MAC match)"},
+		{ID: "on-router", Category: "network", Status: checks.Pass, Value: "192.168.8.1 via en0",
+			Detail: "the default gateway is the router (IP and MAC match)"},
 		{ID: "egress-ipv4", Category: "egress", Status: checks.Pass, Value: "203.0.113.7",
-			Detail: "traffic exits through home (homepi); observers: www.cloudflare.com: 203.0.113.7, api.ipify.org: 203.0.113.7"},
+			Detail: "traffic exits through home (the exit node); observers: www.cloudflare.com: 203.0.113.7, api.ipify.org: 203.0.113.7"},
 		{ID: "dns-resolver", Category: "dns", Status: checks.Fail, Value: "198.51.100.1", Expected: "74.63.16.0/20",
 			Detail: "upstream resolver is not an expected one: DNS may be answered by the local network's resolver. If this resolver is legitimate, add its range to dns.resolver_cidrs"},
 		{ID: "nas-ping", Category: "tailnet", Status: checks.Skip, Detail: "nas.host not configured"},
@@ -44,7 +44,7 @@ func TestRenderPlainHasNoColorCodes(t *testing.T) {
 	}
 	for _, want := range []string{
 		"THIS DEVICE", "TUNNEL", "DNS", "HOME & TAILNET", // grouped sections
-		"✓  on-beryl", "✗  dns-resolver", "!  acl-blocked", "–  nas-ping",
+		"✓  on-router", "✗  dns-resolver", "!  acl-blocked", "–  nas-ping",
 		"expected: 74.63.16.0/20", // failures show what a pass needs
 		"2 passed", "1 warning", "1 failed", "1 skipped",
 		"Not fully protected: dns-resolver",

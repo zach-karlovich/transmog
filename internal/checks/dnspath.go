@@ -1,8 +1,8 @@
 package checks
 
-// dns-path: does this machine send its DNS queries to the Beryl?
+// dns-path: does this machine send its DNS queries to the router?
 //
-// A pass proves: every nameserver in /etc/resolv.conf is the Beryl's LAN
+// A pass proves: every nameserver in /etc/resolv.conf is the router's LAN
 // address. On macOS this file mirrors the primary network service's DNS.
 //
 // A pass does NOT prove: that apps use the system resolver. Browsers with DoH
@@ -21,11 +21,14 @@ import (
 	"strings"
 )
 
-// DNSPath compares the system's configured nameservers with the Beryl.
+// DNSPath compares the system's configured nameservers with the router.
 type DNSPath struct {
 	Router netip.Addr
 	// ReadResolvConf returns the contents of /etc/resolv.conf.
 	ReadResolvConf func() (io.ReadCloser, error)
+	// Guessed: Router is only the default gateway (router_lan_ip not set),
+	// so a different DNS server is reported, not judged.
+	Guessed bool
 }
 
 func (DNSPath) Info() Info {
@@ -55,6 +58,10 @@ func (c DNSPath) Run(context.Context) Outcome {
 	switch {
 	case len(servers) == 0:
 		return Outcome{Status: Warn, Value: "none", Expected: expected, Detail: "no nameservers configured"}
+	case len(others) > 0 && c.Guessed:
+		return Outcome{Status: Skip, Value: value, Expected: expected, Detail: fmt.Sprintf(
+			"DNS goes to %s; router_lan_ip is not set, so there is no router to compare with",
+			strings.Join(others, ", "))}
 	case len(others) > 0:
 		return Outcome{Status: Warn, Value: value, Expected: expected, Detail: fmt.Sprintf(
 			"DNS goes to %s, not the router: ad blocking and DNS privacy results describe that resolver",

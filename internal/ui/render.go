@@ -133,10 +133,30 @@ func writeFooter(b *strings.Builder, p painter, r checks.Report, width int) {
 	for _, line := range wrap(verdict, width-len(leftPad)) {
 		fmt.Fprintf(b, "%s%s\n", leftPad, p.paint(line, style, bold))
 	}
-	if len(v.Health) > 0 {
-		// Health problems do not change the verdict; they get their own line.
-		for _, line := range wrap("health needs a look: "+strings.Join(v.Health, ", "), width-len(leftPad)) {
-			fmt.Fprintf(b, "%s%s\n", leftPad, p.paint(line, yellow))
+	// The sentence explains the headline, health problems included (they
+	// never change the verdict itself).
+	for _, line := range wrap(v.Sentence, width-len(leftPad)) {
+		fmt.Fprintf(b, "%s%s\n", leftPad, line)
+	}
+	if pos := r.Posture(); pos.Status != checks.Skip {
+		style := green
+		switch pos.Status {
+		case checks.Fail:
+			style = red
+		case checks.Warn:
+			style = yellow
+		}
+		line := pos.Title
+		if len(pos.IDs) > 0 {
+			line += ": " + strings.Join(pos.IDs, ", ")
+		}
+		for _, l := range wrap(line, width-len(leftPad)) {
+			fmt.Fprintf(b, "%s%s\n", leftPad, p.paint(l, style))
+		}
+	}
+	for _, e := range r.ConfigErrors {
+		for _, l := range wrap("config error, defaults used: "+e, width-len(leftPad)) {
+			fmt.Fprintf(b, "%s%s\n", leftPad, p.paint(l, yellow))
 		}
 	}
 }

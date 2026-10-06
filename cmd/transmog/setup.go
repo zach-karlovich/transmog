@@ -2,14 +2,18 @@ package main
 
 // `transmog setup` writes the router's config without hand-editing JSON.
 // It runs on the router, discovers what the router already knows (LAN
-// address and MAC, the exit node, the home IP while the exit node is on,
-// the NAS by asking tailnet devices for Plex's identity) and asks only to
-// confirm. An existing config is the starting point: its values are the
+// address and MAC, and with Tailscale: the exit node, the home IP while the
+// exit node is on, the NAS by asking tailnet devices for Plex's identity)
+// and asks only to confirm. With --yes it asks nothing and takes what it
+// found. An existing config is the starting point: its values are the
 // defaults and anything setup does not manage (blocked ports, DNS lists)
-// is kept as is. The result must load cleanly before it replaces the file.
+// is kept as is. Empty answers are left out, so the file stays minimal and
+// everything not in it is detected or defaulted. The result must load
+// cleanly before it replaces the file.
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -22,18 +26,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zach-karlovich/transmog/internal/agent"
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
-const lanBridge = "br-lan"
+// observerTimeout bounds one public IP observer request.
+const observerTimeout = 5 * time.Second
 
 func setupMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("config", "/etc/transmog/config.json", "config file to create or update")
-	yes := fs.Bool("yes", false, "accept every discovered value without asking")
+	yes := fs.Bool("yes", false, "ask nothing: accept every discovered value and write a minimal config")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -44,6 +50,9 @@ func setupMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	doc := map[string]any{}
 	if raw, err := os.ReadFile(*path); err == nil {
+		if len(bytes.TrimSpace(raw)) == 0 {
+			raw = []byte("{}") // an empty file is an empty config
+		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			fmt.Fprintf(stderr, "setup: %s is not valid JSON (%v); fix or move it first\n", *path, err)
 			return exitUsage
@@ -75,30 +84,39 @@ func setupMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	d := discover(ctx)
+	d := discover(ctx, plexPort(doc))
 
-	// The router itself.
-	set(doc, ask("Router LAN address", pick(str(doc, "router_lan_ip"), d.lanIP), "the address LAN devices use as their gateway"), "router_lan_ip")
+	// The router itself. Its LAN address is detected on every start, so it
+	// is only written when it differs from what detection finds.
+	lan := ask("Router LAN address", pick(str(doc, "router_lan_ip"), d.lanIP), "the address LAN devices use as their gateway")
+	if lan == d.lanIP {
+		lan = ""
+	}
+	set(doc, lan, "router_lan_ip")
 	set(doc, ask("Router MAC", pick(str(doc, "router_mac"), d.lanMAC), "lets a laptop prove its gateway is this router"), "router_mac")
 
-	// The exit node and home.
-	set(doc, ask("Exit node (tailnet IP)", pick(str(doc, "exit_node", "host"), d.exitNode), d.exitNote), "exit_node", "host")
-	set(doc, ask("Home public IP", pick(str(doc, "home_ip"), d.homeIP), d.homeNote), "home_ip")
-	if str(doc, "expected_egress") == "" {
-		set(doc, "home", "expected_egress")
-	}
-
-	// The NAS, optional.
-	nas := ask("NAS with Plex (tailnet IP, - for none)", pick(str(doc, "nas", "host"), d.nas), d.nasNote)
-	set(doc, nas, "nas", "host")
-	if nas != "" {
-		id := pick(str(doc, "nas", "plex_machine_id"), d.plexID)
-		if nas != d.nas && nas != str(doc, "nas", "host") {
-			id = "" // a different NAS than the one discovered
-		}
-		set(doc, ask("Plex machine ID", id, "proves probes reach your NAS, not a lookalike"), "nas", "plex_machine_id")
+	if d.noTailscale {
+		// Nothing to discover or prove over a tailnet: the tunnel checks
+		// skip until Tailscale is set up, and setup can run again then.
+		fmt.Fprintln(stdout, "\nTailscale is not installed, so there is no tunnel to set up; the tunnel checks will skip.")
 	} else {
-		deleteKey(doc, "nas")
+		// The exit node and home. expected_egress stays as it is: empty
+		// (auto) follows the router's exit node setting.
+		set(doc, ask("Exit node (tailnet IP)", pick(str(doc, "exit_node", "host"), d.exitNode), d.exitNote), "exit_node", "host")
+		set(doc, ask("Home public IP", pick(str(doc, "home_ip"), d.homeIP), d.homeNote), "home_ip")
+
+		// The NAS, optional.
+		nas := ask("NAS with Plex (tailnet IP, - for none)", pick(str(doc, "nas", "host"), d.nas), d.nasNote)
+		set(doc, nas, "nas", "host")
+		if nas != "" {
+			id := pick(str(doc, "nas", "plex_machine_id"), d.plexID)
+			if nas != d.nas && nas != str(doc, "nas", "host") {
+				id = "" // a different NAS than the one discovered
+			}
+			set(doc, ask("Plex machine ID", id, "proves probes reach your NAS, not a lookalike"), "nas", "plex_machine_id")
+		} else {
+			deleteKey(doc, "nas")
+		}
 	}
 
 	out, err := json.MarshalIndent(doc, "", "  ")
@@ -135,30 +153,40 @@ func setupMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// plexPort is nas.plex_port from the existing config, else Plex's default.
+func plexPort(doc map[string]any) uint16 {
+	if nas, ok := doc["nas"].(map[string]any); ok {
+		if p, ok := nas["plex_port"].(float64); ok && p >= 1 && p <= 65535 {
+			return uint16(p)
+		}
+	}
+	return 32400
+}
+
 // discovered holds what setup found, with a note for each guess.
 type discovered struct {
 	lanIP, lanMAC        string
+	noTailscale          bool // tailscaled is not installed
 	exitNode, exitNote   string
 	homeIP, homeNote     string
 	nas, plexID, nasNote string
 }
 
-func discover(ctx context.Context) discovered {
+func discover(ctx context.Context, plexPort uint16) discovered {
 	var d discovered
-	if ifc, err := net.InterfaceByName(lanBridge); err == nil {
+	if a, _, err := platform.RouterLANAddr(); err == nil {
+		d.lanIP = a.String()
+	}
+	if ifc, err := net.InterfaceByName(platform.LANBridge); err == nil {
 		d.lanMAC = ifc.HardwareAddr.String()
-		if addrs, err := ifc.Addrs(); err == nil {
-			for _, a := range addrs {
-				if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() {
-					d.lanIP = p.Addr().String()
-					break
-				}
-			}
-		}
 	}
 
-	st, stErr := platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
-	peers, _ := platform.ReadTailscalePeers(ctx, platform.TailscaleSocket)
+	ts := platform.ReadTailscale(ctx, platform.TailscaleSocket)
+	if ts.Absent {
+		d.noTailscale = true
+		return d
+	}
+	st, peers := ts.Status, ts.Peers
 	intent, intentErr := platform.ReadExitNodeIntent()
 	switch {
 	case intentErr == nil && intent.ExitNode.IsValid():
@@ -179,7 +207,7 @@ func discover(ctx context.Context) discovered {
 	}
 
 	switch {
-	case stErr != nil || !st.Running():
+	case !ts.Running():
 		d.homeNote = "Tailscale is not running, so it cannot be measured; enter it, or leave empty for now"
 	case len(st.ExitNode) == 0:
 		d.homeNote = "no exit node in use, so it cannot be measured; flip the switch away from the dot and run setup again"
@@ -192,13 +220,13 @@ func discover(ctx context.Context) discovered {
 		}
 	}
 
-	d.nas, d.plexID, d.nasNote = findPlex(ctx, peers)
+	d.nas, d.plexID, d.nasNote = findPlex(ctx, peers, plexPort)
 	return d
 }
 
-// findPlex asks every online tailnet device for Plex's identity; only our
-// own tailnet is probed, one request each.
-func findPlex(ctx context.Context, peers []platform.TailscalePeer) (addr, id, note string) {
+// findPlex asks every online tailnet device for Plex's identity on port;
+// only our own tailnet is probed, one request each.
+func findPlex(ctx context.Context, peers []platform.TailscalePeer, port uint16) (addr, id, note string) {
 	type hit struct {
 		addr netip.Addr
 		name string
@@ -209,7 +237,7 @@ func findPlex(ctx context.Context, peers []platform.TailscalePeer) (addr, id, no
 		hits []hit
 		wg   sync.WaitGroup
 	)
-	client := checks.NewHTTPClient("tcp4", plexTimeout)
+	client := checks.NewHTTPClient("tcp4", agent.PlexTimeout)
 	for _, p := range peers {
 		if !p.Online {
 			continue
@@ -221,7 +249,7 @@ func findPlex(ctx context.Context, peers []platform.TailscalePeer) (addr, id, no
 			wg.Add(1)
 			go func(a netip.Addr, name string) {
 				defer wg.Done()
-				if id, err := checks.PlexMachineID(ctx, client, netip.AddrPortFrom(a, 32400)); err == nil && id != "" {
+				if id, err := checks.PlexMachineID(ctx, client, netip.AddrPortFrom(a, port)); err == nil && id != "" {
 					mu.Lock()
 					hits = append(hits, hit{a, name, id})
 					mu.Unlock()
@@ -273,7 +301,14 @@ func str(doc map[string]any, keys ...string) string {
 	return s
 }
 
+// set writes value at keys, creating objects on the way. An empty value
+// removes the key instead (and an object it leaves empty), so the file only
+// holds what was set.
 func set(doc map[string]any, value string, keys ...string) {
+	if value == "" {
+		unset(doc, keys...)
+		return
+	}
 	m := doc
 	for _, k := range keys[:len(keys)-1] {
 		next, ok := m[k].(map[string]any)
@@ -284,6 +319,19 @@ func set(doc map[string]any, value string, keys ...string) {
 		m = next
 	}
 	m[keys[len(keys)-1]] = value
+}
+
+func unset(doc map[string]any, keys ...string) {
+	if len(keys) == 1 {
+		delete(doc, keys[0])
+		return
+	}
+	if next, ok := doc[keys[0]].(map[string]any); ok {
+		unset(next, keys[1:]...)
+		if len(next) == 0 {
+			delete(doc, keys[0])
+		}
+	}
 }
 
 func deleteKey(doc map[string]any, key string) { delete(doc, key) }

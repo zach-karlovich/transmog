@@ -1,14 +1,15 @@
 package checks
 
-// tailnet-routes: does the Beryl share the hotel network with the tailnet?
+// tailnet-routes: does the router share the hotel network with the tailnet?
 //
 // When an exit node is set, GL's Tailscale script advertises the LAN and
 // every WAN subnet (fw 4.8.1). Advertising is harmless; approval is not: an
 // approved WAN route lets tailnet peers reach the hotel network through the
-// Beryl, and makes the Beryl a relay into whatever network it is plugged into.
+// router, and makes the router a relay into whatever network it is plugged into.
 //
 // A pass proves: tailscaled is running and answered (positive control), and
-// no approved route of this node overlaps the current WAN subnet.
+// no approved route of this node overlaps the current WAN subnet. Without
+// tailscaled on the system the check skips.
 //
 // A pass does NOT prove: what the ACL allows toward the approved LAN route
 // (tailnet peers reaching LAN devices), which only the policy file shows.
@@ -25,9 +26,10 @@ import (
 // TailnetRoutes compares approved subnet routes with the WAN.
 type TailnetRoutes struct {
 	Net Network
-	// Status and Prefs are the LocalAPI readers in production.
-	Status func(context.Context) (platform.TailscaleStatus, error)
-	Prefs  func(context.Context) (platform.TailscalePrefs, error)
+	// State returns the run's tailscaled snapshot; Prefs is the LocalAPI
+	// prefs reader in production.
+	State func(context.Context) platform.TailscaleState
+	Prefs func(context.Context) (platform.TailscalePrefs, error)
 }
 
 func (TailnetRoutes) Info() Info {
@@ -36,9 +38,13 @@ func (TailnetRoutes) Info() Info {
 
 func (c TailnetRoutes) Run(ctx context.Context) Outcome {
 	const expected = "no approved route into the WAN"
-	st, err := c.Status(ctx)
-	if err != nil {
-		return Outcome{Status: Warn, Value: "tailscaled unreadable", Expected: expected, Detail: err.Error()}
+	ts := c.State(ctx)
+	st := ts.Status
+	switch {
+	case ts.Absent:
+		return skipped("Tailscale is not installed")
+	case ts.Err != nil:
+		return Outcome{Status: Warn, Value: "tailscaled unreadable", Expected: expected, Detail: ts.Err.Error()}
 	}
 	if !st.Running() {
 		return Outcome{Status: Warn, Value: "tailscale " + strings.ToLower(orDash(st.BackendState)), Expected: expected,

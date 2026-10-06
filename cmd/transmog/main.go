@@ -1,5 +1,6 @@
-// Command transmog validates the privacy and security posture of the travel
-// router setup. See CLAUDE.md for the full picture.
+// Command transmog checks the privacy and security of a travel router setup:
+// the router's own settings, where traffic exits, and, when a tunnel home is
+// configured, that it holds.
 //
 //	transmog run [flags]    run checks once, print a table, write JSON
 //	transmog serve [flags]  run on a schedule and serve a status page
@@ -11,6 +12,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,8 +20,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
+	"github.com/zach-karlovich/transmog/internal/agent"
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
@@ -36,18 +38,14 @@ const (
 	exitUsage = 2 // bad flags or config
 )
 
-// Run deadlines. Normal checks share one short deadline so a hung network
-// call can never stall the tool; the opt-in speed test gets its own.
-const (
-	runDeadline   = 10 * time.Second
-	speedDeadline = 25 * time.Second
-)
-
 func main() {
 	os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func dispatch(args []string, stdout, stderr io.Writer) int {
+	// An empty router_lan_ip is detected for where this runs; run and serve
+	// set it again if --scope overrides the detection.
+	setRouterDetector(platformScope())
 	if len(args) == 0 {
 		usage(stderr)
 		return exitUsage
@@ -75,7 +73,7 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: transmog run [--config file] [--expect home|direct] [--scope client|router] [--speed] [-v] [--out dir]")
+	fmt.Fprintln(w, "usage: transmog run [--config file] [--expect home|direct|none|auto] [--scope client|router] [--speed] [-v] [--json] [--out dir]")
 	fmt.Fprintln(w, "       transmog serve [--config file] [--listen addr:port]... [--interval 15m] [--keep 96] [--out dir]")
 	fmt.Fprintln(w, "       transmog killswitch   (router: match the LAN kill switch to GL's exit node)")
 	fmt.Fprintln(w, "       transmog setup [--yes]   (router: create or update the config)")
@@ -91,6 +89,7 @@ type options struct {
 	scope      string
 	speed      bool
 	verbose    bool
+	json       bool
 	outDir     string
 }
 
@@ -127,56 +126,65 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&opt.configPath, "config", defaultConfigPath(), "path to the config file")
-	fs.StringVar(&opt.expect, "expect", "", "expected egress, overrides config: home or direct")
+	fs.StringVar(&opt.expect, "expect", "", "expected egress, overrides config: home, direct, none or auto")
 	fs.StringVar(&opt.scope, "scope", "", "override scope detection: client or router")
 	fs.BoolVar(&opt.speed, "speed", false, "also run the throughput test (~15s, uses ~50-150 MB of data)")
 	fs.BoolVar(&opt.verbose, "v", false, "show every detail line, including for passing checks")
+	fs.BoolVar(&opt.json, "json", false, "print the JSON report instead of the table (saved to a file only with --out)")
 	fs.StringVar(&opt.outDir, "out", "", "directory for the JSON report (default: runs/, or /tmp/transmog on the router)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
+	explicitConfig := false
+	fs.Visit(func(f *flag.Flag) { explicitConfig = explicitConfig || f.Name == "config" })
 
-	cfg, found, warnings, err := config.Load(opt.configPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "config error:\n%v\n", err)
-		return exitUsage
-	}
-	for _, w := range warnings {
-		fmt.Fprintln(stderr, "warning:", w)
-	}
-	if !found {
-		fmt.Fprintf(stderr, "note: %s not found; using defaults, site-specific checks will skip\n", opt.configPath)
-	}
-
-	expect, err := expectedProfile(cfg, opt.expect)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitUsage
-	}
 	scope, err := detectScope(opt.scope)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitUsage
 	}
+	setRouterDetector(scope)
 
-	term := ui.Detect(stdout)
-	spinner := ui.NewSpinner(stderr, ui.Detect(stderr))
-	progress := &progress{spinner: spinner}
-	report := pipeline{cfg: cfg, scope: scope}.run(context.Background(), expect, opt.speed, runHooks{
-		started:   progress.start,
-		checkDone: progress.done,
-		speed:     spinner.Set,
-	})
-	spinner.Stop()
+	cfg, configErrs, ok := loadConfig(opt.configPath, explicitConfig, func(s string) { fmt.Fprintln(stderr, s) })
+	if !ok {
+		return exitUsage
+	}
+	expect, err := agent.ExpectedProfile(cfg, opt.expect)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
 
-	if err := ui.Render(stdout, term, report, ui.Options{Verbose: opt.verbose}); err != nil {
+	a := agent.New(scope, version)
+	a.SetConfigErrors(configErrs)
+	hooks := agent.Hooks{}
+	var spinner *ui.Spinner
+	if !opt.json {
+		spinner = ui.NewSpinner(stderr, ui.Detect(stderr))
+		progress := &progress{spinner: spinner}
+		hooks = agent.Hooks{Started: progress.start, CheckDone: progress.done, Speed: spinner.Set}
+	}
+	report := a.Run(context.Background(), cfg, expect, opt.speed, hooks)
+	if spinner != nil {
+		spinner.Stop()
+	}
+
+	if opt.json {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintln(stderr, "write JSON:", err)
+		}
+	} else if err := ui.Render(stdout, ui.Detect(stdout), report, ui.Options{Verbose: opt.verbose}); err != nil {
 		fmt.Fprintln(stderr, "write report:", err)
 	}
-	path := filepath.Join(outDir(opt.outDir, scope), "run-"+report.StartedAt.Format("20060102T150405Z")+".json")
-	if err := checks.WriteJSON(path, report); err != nil {
-		fmt.Fprintln(stderr, "write JSON:", err)
-	} else {
-		fmt.Fprintf(stdout, "  report %s\n", path)
+	if !opt.json || opt.outDir != "" {
+		path := filepath.Join(outDir(opt.outDir, scope), "run-"+report.StartedAt.Format("20060102T150405Z")+".json")
+		if err := checks.WriteJSON(path, report); err != nil {
+			fmt.Fprintln(stderr, "write JSON:", err)
+		} else if !opt.json {
+			fmt.Fprintf(stdout, "  report %s\n", path)
+		}
 	}
 
 	if report.Summary[checks.Fail] > 0 {
@@ -185,29 +193,45 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// expectedProfile resolves the egress expectation: the --expect flag wins
-// over config, and the source is recorded either way.
-func expectedProfile(cfg *config.Config, flagValue string) (checks.ExpectedProfile, error) {
-	if flagValue != "" {
-		p, err := config.ParseProfile(flagValue)
-		if err != nil {
-			return checks.ExpectedProfile{}, fmt.Errorf("--expect: %w", err)
-		}
-		return checks.ExpectedProfile{Profile: p, Source: "flag"}, nil
+// loadConfig reads the config. A missing file means defaults. A file that
+// does not load is fatal only when it was named with --config; otherwise
+// the defaults are used and the problems are returned for the report, so a
+// broken default file never stops a run. say prints a line for the user.
+func loadConfig(path string, explicit bool, say func(string)) (cfg *config.Config, problems []string, ok bool) {
+	cfg, found, warnings, err := config.Load(path)
+	for _, w := range warnings {
+		say("warning: " + w)
 	}
-	if cfg.Profile != config.ProfileUnset {
-		return checks.ExpectedProfile{Profile: cfg.Profile, Source: "config"}, nil
+	switch {
+	case err != nil && explicit:
+		say("config error:\n" + err.Error())
+		return nil, nil, false
+	case err != nil:
+		say("warning: " + path + " does not load, so the defaults are used:\n" + err.Error())
+		return config.Default(), config.Errors(err), true
+	case !found:
+		say("note: " + path + " not found; using defaults, site-specific checks will skip")
 	}
-	return checks.ExpectedProfile{Profile: config.ProfileUnset, Source: "unset"}, nil
+	return cfg, nil, true
+}
+
+// setRouterDetector installs the router address detection for scope.
+func setRouterDetector(scope checks.Scope) {
+	config.SetRouterDetector(agent.RouterDetector(scope))
+}
+
+// platformScope is where this runs, without a --scope override.
+func platformScope() checks.Scope {
+	if platform.IsRouter() {
+		return checks.ScopeRouter
+	}
+	return checks.ScopeClient
 }
 
 func detectScope(override string) (checks.Scope, error) {
 	switch override {
 	case "":
-		if platform.IsRouter() {
-			return checks.ScopeRouter, nil
-		}
-		return checks.ScopeClient, nil
+		return platformScope(), nil
 	case string(checks.ScopeClient), string(checks.ScopeRouter):
 		return checks.Scope(override), nil
 	}

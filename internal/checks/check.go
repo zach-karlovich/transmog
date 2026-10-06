@@ -38,9 +38,9 @@ func Worst(statuses ...Status) Status {
 type Scope string
 
 const (
-	// ScopeClient checks only make sense on a device on the Beryl's LAN.
+	// ScopeClient checks only make sense on a device on the router's LAN.
 	ScopeClient Scope = "client"
-	// ScopeRouter checks only make sense on the Beryl itself.
+	// ScopeRouter checks only make sense on the router itself.
 	ScopeRouter Scope = "router"
 	// ScopeBoth checks are valid anywhere.
 	ScopeBoth Scope = "both"

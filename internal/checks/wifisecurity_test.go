@@ -9,7 +9,7 @@ import (
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
-// The Beryl's wireless config as GL fw 4.8.1 writes it (trimmed, dummy keys).
+// The router's wireless config as GL fw 4.8.1 writes it (trimmed, dummy keys).
 const berylWireless = `
 config wifi-device 'mt798111'
 	option disabled '0'
@@ -49,7 +49,7 @@ func runWiFi(t *testing.T, text string) Outcome {
 func TestWiFiSecurity(t *testing.T) {
 	// The uplink (sta) to an open hotel network is not the router's own Wi-Fi.
 	if o := runWiFi(t, berylWireless); o.Status != Pass || o.Value != "2 access points secured" {
-		t.Fatalf("Beryl defaults: %+v", o)
+		t.Fatalf("router defaults: %+v", o)
 	}
 	tests := []struct {
 		name, from, to string

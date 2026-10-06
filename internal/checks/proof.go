@@ -13,7 +13,7 @@ import (
 // NASProof establishes, once per run, that the NAS address really belongs to
 // our NAS, by fetching Plex's /identity and comparing machineIdentifier.
 //
-// Routing tells us where packets go next, not where they end up: a Beryl that
+// Routing tells us where packets go next, not where they end up: a router that
 // is not on the tailnet forwards 100.x addresses out to the hotel or carrier,
 // and a subnet route (192.168.50.x) can collide with a hotel LAN. A matching
 // machine identifier proves the path really reaches home, so every other
@@ -60,7 +60,7 @@ func (p *NASProof) Identity(ctx context.Context) (plexIdentity, error) {
 // identifier. Without a pinned identifier nothing can be proven.
 func (p *NASProof) Verify(ctx context.Context) error {
 	if p.MachineID == "" {
-		return errors.New("nas.plex_machine_id is not set, so the NAS identity cannot be proven")
+		return errors.New("plex_machine_id not set; transmog proves it reached home before probing")
 	}
 	id, err := p.Identity(ctx)
 	if err != nil {

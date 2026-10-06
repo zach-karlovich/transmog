@@ -36,7 +36,8 @@ type LeakWatch struct {
 	primed  bool // prev holds a sample to compare with
 	since   time.Time
 	samples int
-	paused  int // samples skipped because the profile was direct
+	paused  int    // samples not judged (see LeakSample.Pause)
+	pause   string // the latest reason for not judging
 	control bool
 	leaks   map[string]leakSeen
 }
@@ -52,9 +53,19 @@ type LeakSample struct {
 	LANs    []LANSide
 	WAN     []platform.LocalAddr
 	Carried func(key string) bool // flows carried over from direct mode or an outage
-	Direct  bool                  // the profile is direct: do not judge
-	At      time.Time
+	// Pause, when set, is why this sample is not judged (one of the Pause
+	// reasons): leaving via the WAN is expected, or the intent is unknown.
+	Pause string
+	At    time.Time
 }
+
+// Reasons the watcher does not judge a sample.
+const (
+	PauseDirect   = "direct profile: LAN traffic is meant to leave via the WAN"
+	PauseNoTunnel = "no tunnel configured: LAN traffic leaves via the WAN by design"
+	PauseUnknown  = "the exit node setting could not be read, so nothing was judged"
+	PauseSettling = "the exit node was being applied after a switch to home"
+)
 
 // Sample compares a new snapshot with the previous one and records LAN
 // flows that moved while masqueraded to the WAN. It returns the leaks not
@@ -67,8 +78,9 @@ func (w *LeakWatch) Sample(s LeakSample) []string {
 	}
 	prev, primed := w.prev, w.primed
 	w.prev, w.primed = s.Flows, true
-	if s.Direct {
+	if s.Pause != "" {
 		w.paused++
+		w.pause = s.Pause
 		return nil
 	}
 	if !primed {
@@ -94,6 +106,7 @@ func (w *LeakWatch) Sample(s LeakSample) []string {
 type LeakSummary struct {
 	Since           time.Time
 	Samples, Paused int
+	Pause           string // the latest reason for a pause
 	Control         bool
 	Leaks           []string // "192.168.8.20 > 198.51.100.10:443/tcp at 17:32:05"
 }
@@ -102,7 +115,7 @@ type LeakSummary struct {
 func (w *LeakWatch) Take(now time.Time) LeakSummary {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	s := LeakSummary{Since: w.since, Samples: w.samples, Paused: w.paused, Control: w.control}
+	s := LeakSummary{Since: w.since, Samples: w.samples, Paused: w.paused, Pause: w.pause, Control: w.control}
 	var all []leakSeen
 	for _, l := range w.leaks {
 		all = append(all, l)
@@ -111,7 +124,7 @@ func (w *LeakWatch) Take(now time.Time) LeakSummary {
 	for _, l := range all {
 		s.Leaks = append(s.Leaks, l.desc+" at "+l.first.Local().Format("15:04:05"))
 	}
-	w.since, w.samples, w.paused, w.control, w.leaks = now, 0, 0, false, nil
+	w.since, w.samples, w.paused, w.pause, w.control, w.leaks = now, 0, 0, "", false, nil
 	return s
 }
 
@@ -145,7 +158,7 @@ func (c LeakWatchCheck) Run(context.Context) Outcome {
 			Detail: joinDetail(fmt.Sprintf("LAN traffic left outside the tunnel %s (%d samples): %s", span, s.Samples, summarize(s.Leaks, 6)),
 				"usually while Tailscale restarted after a WAN reconnect with the kill switch off; the journal lists each flow")}
 	case s.Samples == 0 && s.Paused > 0:
-		return skipped("direct profile " + span + ": LAN traffic is meant to leave via the WAN")
+		return skipped("paused " + span + ": " + orDefault(s.Pause, PauseDirect))
 	case s.Samples == 0:
 		return skipped("the watcher has not sampled yet (the service just started)")
 	case !s.Control:
@@ -154,7 +167,7 @@ func (c LeakWatchCheck) Run(context.Context) Outcome {
 	}
 	detail := fmt.Sprintf("%d samples %s, no LAN flow masqueraded to the WAN moved", s.Samples, span)
 	if s.Paused > 0 {
-		detail = joinDetail(detail, fmt.Sprintf("paused for %d samples in direct mode", s.Paused))
+		detail = joinDetail(detail, fmt.Sprintf("paused for %d samples (%s)", s.Paused, orDefault(s.Pause, PauseDirect)))
 	}
 	return Outcome{Status: Pass, Value: fmt.Sprintf("0 leaks in %d samples", s.Samples), Expected: expected, Detail: detail}
 }
