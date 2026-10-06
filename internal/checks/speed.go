@@ -228,7 +228,10 @@ func (c Speed) fetch(ctx context.Context, target string, phase time.Duration, bo
 
 // upload POSTs growing chunks until the time box ends and returns Mbps.
 // Only completed requests count: bytes still in flight are not proof of
-// delivery, so the estimate errs low rather than high.
+// delivery, so the estimate errs low rather than high. The time is up to
+// the last counted chunk's completion, not the end of the box: the chunk
+// cut off by the box carried bytes that are not counted, so its time is
+// not counted either.
 func (c Speed) upload(parent context.Context, phase time.Duration) float64 {
 	ctx, cancel := context.WithTimeout(parent, phase)
 	defer cancel()
@@ -237,6 +240,7 @@ func (c Speed) upload(parent context.Context, phase time.Duration) float64 {
 	chunk := uploadStartChunk
 	var total int64
 	start := time.Now()
+	done := start // when the last counted chunk completed
 	for ctx.Err() == nil {
 		began := time.Now()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/__up", bytes.NewReader(zeros[:chunk]))
@@ -254,12 +258,13 @@ func (c Speed) upload(parent context.Context, phase time.Duration) float64 {
 			break // a chunk whose reply did not arrive whole is not counted
 		}
 		total += int64(chunk)
-		c.report("speed · upload %.1fs of %.0fs · %.0f Mbps", time.Since(start).Seconds(), phase.Seconds(), mbps(total, time.Since(start)))
+		done = time.Now()
+		c.report("speed · upload %.1fs of %.0fs · %.0f Mbps", done.Sub(start).Seconds(), phase.Seconds(), mbps(total, done.Sub(start)))
 		if time.Since(began) < time.Second && chunk < uploadMaxChunk {
 			chunk *= 2
 		}
 	}
-	return mbps(total, time.Since(start))
+	return mbps(total, done.Sub(start))
 }
 
 // medianLatency takes n handshake samples and returns the median, skipping
