@@ -8,7 +8,7 @@ The config is a JSON file:
 
 | Where | File |
 |---|---|
-| On the router | `/etc/transmog/config.json` (mode 600). The installer never overwrites it. |
+| On the router | `/etc/transmog/config.json` (mode 600). The installer never overwrites it unless you pass `CONFIG=file`, and then it keeps a `.bak`. |
 | On a laptop | `config.local.json` in the current directory, or `--config <file>`. `transmog run` falls back to `/etc/transmog/config.json` when there is no `config.local.json` (handy over SSH on the router). |
 
 Change it in any of three ways:
