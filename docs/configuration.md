@@ -1,50 +1,181 @@
 # Configuration
 
-Setup writes `/etc/transmog/config.json` on the router. Change it in any of three ways:
+transmog needs no configuration. With none, it checks the router's own security, reports where
+traffic leaves, and every check that needs a value you have not set skips and names it. This page
+covers what you can set, and why you might.
+
+The config is a JSON file:
+
+| Where | File |
+|---|---|
+| On the router | `/etc/transmog/config.json` (mode 600). The installer never overwrites it. |
+| On a laptop | `config.local.json` in the current directory, or `--config <file>`. `transmog run` falls back to `/etc/transmog/config.json` when there is no `config.local.json` (handy over SSH on the router). |
+
+Change it in any of three ways:
 
 | Way | When |
 |---|---|
 | **Settings** on the status page | Most changes. Sign in with the router admin password. |
-| `transmog setup` over SSH | Rediscover the exit node, home IP and NAS. |
+| `transmog setup` over SSH on the router | Discover the exit node, home IP, Plex server, LAN address and MAC, and confirm each one. `--yes` accepts them all. |
 | Edit the file, then `/etc/init.d/transmog restart` | Anything, by hand. |
+
+`config.local.json.example` in the repository shows a complete file.
 
 ## The Settings page
 
-Open **settings** in the page header. Anyone on the router's Wi-Fi can view it (masked like the page);
-saving needs the router admin password.
+Open **settings** in the page header. It shows the running config as a form.
 
-- The password never crosses the network: the page answers a one-time challenge with a hash of it.
-- Five wrong attempts lock sign-in for five minutes. Sign-ins and saves appear in Recent changes.
-- **Test services** runs your service probes before you save.
-- A save is checked exactly as at startup, so an invalid config is never written. The previous file is
-  kept, and **Restore the previous version** brings it back.
-- Changes apply without a restart, except the LAN address.
+- **Anyone who can open the page can read it**, masked like the status page when `page.mask_ips` is
+  on. Saving, restoring and **Test services** need the router admin password (root's password; on
+  GL.iNet, the admin page password).
+- **The password never crosses the network.** The page fetches a one-time challenge and answers it
+  with an HMAC keyed with the password's hash. The router's stored hash never leaves it.
+- **Sessions** live in memory only, end after 15 idle minutes (12 hours at most), and work only from
+  the address that signed in. Five wrong passwords from one address lock it out for five minutes;
+  30 failures from many addresses lock sign-in for everyone for a while.
+- **A save is validated exactly as at startup,** so the page can never write a config the service
+  would refuse. The previous file is kept as `config.json.bak`, and **Restore the previous version**
+  brings it back. Changes apply at once, without a restart, except `router_lan_ip`.
+- **Suggestions:** when a run detects a value, such as a Plex machine ID or a changed home IP,
+  Settings offers it.
+- **Plain HTTP has limits.** The page is plain HTTP, so someone watching a shared LAN could capture
+  a sign-in and guess passwords against it offline. If the router stores its password as md5-crypt
+  (`$1$`), which is quick to guess, the page says so. Sign in over the tailnet, or only on a LAN you
+  trust. Details are in [SECURITY.md](../SECURITY.md).
+
+Off the router (a laptop, or plain Linux), Settings is view-only: edit the file and restart.
+
+## Traffic mode
+
+`expected_egress` says where traffic should leave. It decides what the egress checks expect and
+what the headline may claim.
+
+| Value | Meaning |
+|---|---|
+| `""` (empty, the default), or `auto` | Decided on every run; see below. |
+| `home` | Traffic should exit at home through a Tailscale exit node. The public address must equal `home_ip`. |
+| `direct` | A tunnel exists, but the exit node is off. Traffic leaving directly is expected, and the headline says "Not protected: direct mode". |
+| `none` | No tunnel is expected. Tunnel checks skip; everything else still runs. Always honored, wherever transmog runs. |
+
+**How auto resolves**, in order:
+
+1. The `--expect` flag, when given (`home`, `direct` or `none`; `auto` means as if no flag).
+2. `expected_egress: "none"`, when set.
+3. **On a GL.iNet router:** GL's exit node setting, which is your intent (the admin page or the side
+   switch). An exit node is set: `home`. Tailscale is on but no exit node is set: `direct`. Tailscale
+   is off: `none`, or `direct` when `expected_egress` says `home` or `direct`. GL's setting wins over
+   `home` and `direct` in the config, and over what Tailscale is doing right now: if Tailscale quietly
+   lost the exit node, the run expects home and the egress check fails, as it should.
+4. **On another router:** Tailscale's own state. Running with an exit node: `home`. Running without
+   one: `direct`. Not running: `expected_egress` if set, otherwise `none`.
+5. **On a laptop:** `expected_egress` if set. Otherwise the laptop's own Tailscale, if it runs (and
+   `client-tunnel` warns, since results then describe the laptop). Otherwise `none` when the config
+   names no `home_ip`, `exit_node.host` or `nas.host`, and unset when it does: a laptop cannot read
+   the router's exit node setting, so the headline reads "Not verified" until you set
+   `expected_egress` or pass `--expect`.
+
+The report records the resolved mode and where it came from (for example
+`router: exit node 100.64.0.20, switch on`).
 
 ## Options
 
-Every option has a working default except the ones setup fills in.
+Every option is optional. Lists left out get their defaults; an empty list (`[]`) means none.
+Unknown keys are an error, so a typo never silently falls back to a default.
 
-| Option | What it does |
-|---|---|
-| `expected_egress` | `home` or `direct`. On the router, the exit node setting and switch decide; this is the fallback. |
-| `home_ip`, `home_ipv6_prefix` | Where traffic must exit under the home profile. |
-| `router_lan_ip`, `router_mac` | The router, as a laptop sees it. |
-| `nas.host`, `nas.plex_machine_id` | Plex server's tailnet IP and identity. The identity proves the path reaches home. |
-| `nas.blocked_ports`, `exit_node.blocked_ports`, `acl.blocked` | Ports the tailnet policy must drop. |
-| `services` | Your own gear to check. See below. |
-| `tailnet_routes` | Subnets a tailnet node advertises, as the admin console shows them. |
-| `dns.*` | Ad domains that must be blocked, and which resolvers count as yours. |
-| `egress.observers_v4`, `egress.observers_v6` | The IP echo services. At least two operators must agree. |
-| `speed.min_1080p_mbps`, `speed.min_4k_mbps` | The marks on the speed bars. |
-| `kill_switch` | Block instead of report when the tunnel drops. See below. |
-| `page.mask_ips` | Show public addresses as `203.0.x.x` and hide the Wi-Fi name. |
+### General
 
-`config.local.json.example` shows a complete file.
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `expected_egress` | string | `""` (auto) | `home`, `direct`, `none`, or empty/`auto`. See [Traffic mode](#traffic-mode). |
+| `home_ip` | IPv4 | none | Your home's public IPv4 address, as an IP literal. Under `home`, traffic must exit here. |
+| `home_ipv6_prefix` | IPv6 prefix | none | Under `home`, public IPv6 outside this prefix fails (a tunnel bypass). Example `2001:db8:1::/48`. |
+| `router_lan_ip` | private IPv4 | detected | The router's LAN address. See [The router's address](#the-routers-address). Takes effect after a restart. |
+| `router_mac` | MAC | none | The router's LAN MAC, such as `aa:bb:cc:dd:ee:ff`. Lets a laptop prove its gateway is this router. |
+| `tailnet_routes` | list of CIDR | `[]` | Private subnets a tailnet node at home advertises, exactly as the Tailscale admin console shows them (for example `192.168.50.0/24`). Only needed when the home server is reached by a subnet route. Must not overlap the router's LAN. |
+| `kill_switch` | bool | `false` | GL.iNet routers only. Drop LAN traffic while the tunnel is down. See [Kill switch](#kill-switch). |
+| `page.mask_ips` | bool | `false` | Mask public addresses and the Wi-Fi name on the page. See [Lending the router](#lending-the-router). |
+| `services` | list | `[]` | Your own gear to check. See [Your own services](#your-own-services). |
+
+### Home server (`nas`)
+
+A Plex server at home. Its identity proves the path really reaches your home before anything else on
+the tailnet is probed.
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `nas.host` | IP | none | The server's tailnet address (100.64.0.0/10), or an address inside `tailnet_routes`. |
+| `nas.plex_port` | int | `32400` | Plex's port. Also the positive control for `acl-blocked`. |
+| `nas.plex_machine_id` | string | none | Plex's `machineIdentifier`, from `http://<server>:32400/identity`. Optional: without it, `plex-identity` reads the ID and Settings offers it, and every probe that needs proof of home skips until it is set. |
+| `nas.blocked_ports` | list of int | `[22, 445, 5000, 5001]` | Ports that listen on the server (SSH, SMB, NAS admin) that your Tailscale access rules must drop. A real listener that times out is strong proof the rules filter. |
+
+### Exit node and access rules
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `exit_node.host` | tailnet IP | none | The exit node's tailnet address. Must be in 100.64.0.0/10 or Tailscale's IPv6 range. |
+| `exit_node.blocked_ports` | list of int | `[22]` | Ports on the exit node the access rules must drop. |
+| `acl.blocked` | list of `ip:port` | `[]` | Extra targets the router must not reach, such as `100.64.0.40:22` (IPv6 as `[addr]:port`). Tailnet addresses, the router, or addresses inside a `tailnet_routes` subnet that `nas.host` shares. |
+
+On the router, SSH on up to 12 other online tailnet devices is added automatically, so a device
+joined later is covered without a config change.
+
+### DNS (`dns`)
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `dns.ad_domains` | list | `doubleclick.net`, `pagead2.googlesyndication.com` | Names the router's DNS must block (`dns-sinkhole`). Empty skips the check. |
+| `dns.control_domain` | string | `example.com` | A name that must resolve, proving DNS works at all. |
+| `dns.resolver_cidrs` | list of CIDR | Quad9's `74.63.16.0/20` and Cloudflare's published IPv4 ranges | Resolver addresses that count as yours (`dns-resolver`). |
+| `dns.resolver_ptr_suffixes` | list | `quad9.net`, `pch.net` | Reverse DNS names that count as yours. |
+
+If you use another upstream resolver, `dns-resolver` prints the address it saw; add its range here.
+On the router, a resolver that belongs to one of AdGuard Home's upstreams passes without this.
+
+### Public IP services (`egress`)
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `egress.observers_v4` | list | Cloudflare trace, ipify, ifconfig.me | Services that report your public IPv4 address. |
+| `egress.observers_v6` | list | Cloudflare trace, api6.ipify.org, ifconfig.me | The same for IPv6. |
+
+Each observer is `{"url": "https://...", "operator": "name", "format": "text"}`. The URL must be
+HTTPS. `format` is `text` (the body is the address) or `trace` (Cloudflare's `ip=` lines). The
+quorum counts distinct operators, so list at least two; three lets one be down. See
+[privacy.md](privacy.md#changing-who-is-contacted) for an example.
+
+### Speed (`speed`)
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `speed.url` | HTTPS URL | `https://speed.cloudflare.com` | The test server. It must speak Cloudflare's `__down` and `__up` endpoints. |
+| `speed.min_1080p_mbps` | number | `12` | The 1080p mark on the speed bars. |
+| `speed.min_4k_mbps` | number | `50` | The 4K mark. A pass needs this much download. Must be at least the 1080p mark. |
+
+## When the config has a problem
+
+`transmog serve` never stops over its config. If the file does not load, it logs why, runs with the
+defaults, and the page shows the errors in a banner that points to Settings. A save from Settings
+always loads, so saving a fixed config clears it.
+
+`transmog run` does the same with its default file. With `--config <file>` named explicitly, a file
+that does not load is an error (exit code 2). A config readable by other users gets a warning:
+`chmod 600` it.
+
+## The router's address
+
+When `router_lan_ip` is empty, transmog finds it:
+
+- **On the router:** the LAN bridge's address (`br-lan`), or OpenWrt's LAN setting. If neither is
+  found, it falls back to 192.168.8.1, the GL.iNet factory default.
+- **On a laptop:** the default gateway, but only as a guess. A gateway at the usual address could be
+  any router, so transmog does not probe anything through a guessed gateway: `on-router`,
+  `dns-reliability` and the tailnet probes skip. Set `router_lan_ip` and `router_mac` to verify the
+  router from a laptop.
 
 ## Your own services
 
-Check your own gear on every run: a Pi, Home Assistant, another NAS. Add them under **Your services**
-in Settings, or in `services`:
+Check your own gear at home on every run: a Pi, Home Assistant, another server. Add them under
+**Your services** in Settings, or in `services`:
 
 ```json
 "services": [
@@ -54,52 +185,105 @@ in Settings, or in `services`:
 ]
 ```
 
+Each service becomes a check named `svc-<name>`.
+
 | Probe | Fields | A pass means |
 |---|---|---|
-| `ping` | host | It answers a ping |
-| `tcp` | host, port | The port accepts a connection |
-| `http` | host, port, path, status, contains, https | The page answers with that status (default 200), and the text if set |
-| `blocked` | host, port | The tailnet policy drops the port. Needs a `tcp` or `http` service on the same host. |
+| `ping` | `host` | It answers a ping (ICMP, or a TCP connect to another service on the same host). |
+| `tcp` | `host`, `port` | The port accepts a connection. |
+| `http` | `host`, `port`, `path` (default `/`), `status` (default 200), `contains`, `https` | A GET answers with that status, and with `contains` (up to 64 characters) somewhere in the first 4 KB. With `https: true` the certificate is verified as usual, so it must be valid for that IP address. |
+| `blocked` | `host`, `port` | The port times out: your Tailscale access rules drop it. |
 
-**Rules** (enforced when saving):
+**Rules,** enforced when the config loads or is saved:
 
-- Hosts are IP addresses on the tailnet, the router, or inside a subnet route the Plex server shares.
-  No hostnames.
-- Probes wait until the path is proven to reach home: by Plex's identity, or without Plex, by the first
-  `http` service with a `contains` text.
-- A port you list as open is not also required to be blocked.
+- `name` is 1 to 24 lowercase letters, digits or dashes, unique. At most 16 services.
+- `host` is an IP address: a tailnet address, the router, or inside a `tailnet_routes` subnet that
+  `nas.host` shares. Never a hostname, since a DNS answer on a foreign network could be spoofed.
+- A `blocked` probe needs a `tcp` or `http` service on the same host, as its positive control: a
+  timeout alone cannot tell "blocked" from "switched off". A port cannot be both open and blocked.
+- **The path must be proven first.** With `nas.host` set, Plex's identity proves it. Without it, one
+  `http` service needs a `contains` text that only your server returns; the first such service is
+  the proof, and the others wait for it.
+- A port you list as open is dropped from the default must-be-blocked list (for example SSH on a
+  device you do want to reach).
 
-**Allow it in your tailnet policy**, for example:
+**Test services** in Settings runs the probes once before you save.
+
+## Sending traffic home
+
+The protection checks need a tunnel home. transmog is built around Tailscale:
+
+1. **An exit node at home.** Run Tailscale on an always-on machine at home, advertise it as an exit
+   node, and approve it in the admin console.
+2. **The router on your tailnet.** On GL.iNet firmware: in the admin page, Applications, Tailscale,
+   sign in, turn on **Custom Exit Node** and choose the home machine. The side switch, if the model
+   has one, then turns the exit node on (away from the dot) and off (toward the dot). On another
+   OpenWrt router, install Tailscale and run `tailscale up --exit-node=<home node>`; transmog reads
+   tailscaled's state.
+3. **Your home IP.** Set `home_ip`, or run `transmog setup` on the router while the exit node is on:
+   it measures the address and asks you to confirm it. If your ISP changes it later and traffic still
+   exits through the exit node, `egress-ipv4` warns and Settings offers the new address.
+4. **Optional:** `nas.host` and `nas.plex_machine_id`, or `services`, to check what is reachable at
+   home and what is not.
+
+**Tag the router and limit it.** Give the router's Tailscale node a tag, and allow that tag only the
+exit node and the services you check. A Tailscale policy with grants, for example:
 
 ```json
-{ "src": ["tag:beryl"], "dst": ["hassbox"], "ip": ["tcp:8123"] }
+"grants": [
+  { "src": ["tag:travel-router"], "dst": ["autogroup:internet"], "ip": ["*"] },
+  { "src": ["tag:travel-router"], "dst": ["100.64.0.10"], "ip": ["tcp:32400"] },
+  { "src": ["tag:travel-router"], "dst": ["100.64.0.30"], "ip": ["tcp:8123"] }
+]
 ```
 
-**If a check says "router only"**, the service answers the router but not devices on its Wi-Fi. The
-host does not route replies back to the router's LAN. Fix it once on the router by adding this to
-`/etc/firewall.user`:
+`acl-blocked` and the `blocked` probes then prove the rest really is blocked. A tagged node's key also
+does not expire, which keeps `tailscale-key` quiet.
+
+### Router-only services
+
+A check that says **router only** means the service answers the router but not devices on its
+Wi-Fi: the host at home does not route replies back to the router's LAN (a host without
+`--accept-routes`, for example). Fix it once on the router by masquerading LAN traffic to the
+tailnet. On GL.iNet firmware 4.x, add this to `/etc/firewall.user` (adjust the subnet if your LAN is
+not GL's default 192.168.8.0/24):
 
 ```sh
 iptables -t nat -C postrouting_rule -s 192.168.8.0/24 -d 100.64.0.0/10 -o tailscale0 -j MASQUERADE 2>/dev/null ||
   iptables -t nat -A postrouting_rule -s 192.168.8.0/24 -d 100.64.0.0/10 -o tailscale0 -j MASQUERADE
 ```
 
-It only affects traffic to tailnet addresses. Your tailnet policy still decides what is reachable,
-and internet traffic through the exit node is untouched.
+It only affects traffic to tailnet addresses. Your access rules still decide what is reachable, and
+internet traffic through the exit node is untouched. The installer does not add it.
 
 ## Kill switch
 
-GL firmware fails open: while Tailscale restarts (on every uplink reconnect), LAN traffic briefly uses
-the local network. HTTPS stays encrypted, but that network sees which sites you visit.
+GL.iNet firmware fails open: whenever Tailscale restarts (GL restarts it on every uplink reconnect),
+LAN traffic briefly leaves through the upstream network. HTTPS stays encrypted, but that network can
+see which sites you visit.
 
 | Setting | While the tunnel is down |
 |---|---|
-| `"kill_switch": false` (default) | Internet keeps working. `fail-closed` and `lan-leak` report it loudly. |
-| `"kill_switch": true` | No internet at all, which looks like broken Wi-Fi, until the tunnel is back. |
+| `"kill_switch": false` (default) | Internet keeps working. `fail-closed`, `lan-leak` and `leak-watch` report it loudly. |
+| `"kill_switch": true` | No internet at all until the tunnel is back, which looks like broken Wi-Fi. |
 
-`transmog failtest` proves either behavior with live traffic.
+It is off by default on purpose: a kill switch that silently cuts the internet during a tunnel
+outage is worse than a loud report. When on, it follows GL's exit node setting: it applies only
+while an exit node is set, so turning the exit node off (side switch toward the dot) restores the
+internet. It needs GL.iNet firmware, since it reads GL's exit node setting; elsewhere it is not
+applied and the service log says why.
+
+`transmog failtest` stops Tailscale briefly while you browse and shows which behavior you get.
 
 ## Lending the router
 
-Set `"page": {"mask_ips": true}`. Anyone on its Wi-Fi can open the page; this hides your home IP and
-the networks it has joined.
+Set `"page": {"mask_ips": true}` when other people use the router's Wi-Fi. Anyone on it can open the
+page; masking hides your home IP and the networks the router has joined:
+
+- public IPv4 addresses show as `203.0.x.x`, public IPv6 addresses as their first two groups;
+- the uplink's Wi-Fi name shows only its first letter;
+- Settings is masked the same way unless the admin is signed in.
+
+Runs stored before you turned it on are masked on the page too. Journal entries from before then
+keep any Wi-Fi name they recorded. The command line always shows full values.
+[privacy.md](privacy.md#lending-the-router-pagemask_ips) has the details.

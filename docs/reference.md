@@ -1,92 +1,261 @@
 # Reference
 
-## Commands on the router
+Commands, the status page, the installer and building. For settings see
+[configuration.md](configuration.md); for what is contacted and stored, see [privacy.md](privacy.md).
 
-Over `ssh root@192.168.8.1`:
+## Commands
 
-| Command | What it does |
-|---|---|
-| `transmog run -v` | Run every check now, with all details |
-| `transmog setup` | Rediscover and update the config |
-| `transmog failtest` | Stop Tailscale for 20 s while you browse, and report anything that leaks |
-| `transmog killswitch` | Apply the kill switch setting now |
-| `/etc/init.d/transmog kick` | Ask for a run now (`restart` restarts the service) |
-| `logread -e transmog` | Service log since boot |
-| `cat /etc/transmog/journal.log` | Recent changes, kept across reboots |
+| Command | Where | What it does |
+|---|---|---|
+| `transmog run` | Anywhere | Run every check once, print a table, save the JSON report |
+| `transmog serve` | Router (any Linux) | Run on a schedule and serve the status page. The installed service runs this. |
+| `transmog demo` | Anywhere | The status page with a made-up router; nothing is probed |
+| `transmog setup [--yes]` | Router | Discover settings and write the config, confirming each value |
+| `transmog killswitch` | GL.iNet router | Apply the kill switch setting now |
+| `transmog failtest` | GL.iNet router | Stop Tailscale briefly while you browse, and report anything that leaks |
+| `transmog version` | Anywhere | Print the version |
 
-## The demo
+`transmog` with no arguments prints a short usage. Each command takes `-h` for its flags. Flags are
+written `--flag` or `-flag`.
 
-`transmog demo` serves the status page with a made-up router behind it: a day of history, a speed
-history across three networks, and a view-only Settings page. Runs and speed tests are simulated, so
-nothing is probed. Use it to try transmog, to work on the page without a router, or for screenshots
-that contain nothing personal.
+### `transmog run`
 
-```sh
-go run ./cmd/transmog demo            # then open http://127.0.0.1:8088
-```
+| Flag | Default | Purpose |
+|---|---|---|
+| `--config file` | `config.local.json`, else `/etc/transmog/config.json` | Config file. A named file that does not load is an error. |
+| `--expect mode` | from the config | `home`, `direct`, `none` or `auto`. Overrides the config, and on a laptop is the way to say what the router should be doing. |
+| `--scope client\|router` | detected | Force laptop or router behavior. The router is detected by `/etc/openwrt_release`. |
+| `--speed` | off | Also run the speed test (about 15 s, 50 to 150 MB). |
+| `-v` | off | Every detail line, including for passing checks. |
+| `--json` | off | Print the JSON report instead of the table. It is saved to a file only with `--out`. |
+| `--out dir` | `runs/`, or `/tmp/transmog` on the router | Where the JSON report is saved. |
 
-## Running from a laptop
+Exit code: `0` nothing failed, `1` something failed, `2` usage or config error.
 
-A laptop on the router's Wi-Fi adds checks only a client can make: its gateway, its own VPN, its DNS.
+**From a laptop.** A laptop on the router's LAN adds checks only a client can make: its gateway,
+its own VPN, its DNS. Copy the router's config, then run with it:
 
 ```sh
 make build
 scp -O root@192.168.8.1:/etc/transmog/config.json config.local.json
-./bin/transmog run --config config.local.json
+./bin/transmog run --config config.local.json --expect home
 ```
 
-| Flag | Purpose |
-|---|---|
-| `--expect home\|direct` | Expected egress (a laptop cannot see the switch) |
-| `--speed` | Also measure speed (about 15 s and 50 to 150 MB) |
-| `-v` | Every detail, and the router-only checks |
-| `--config`, `--out`, `--scope` | Config file, report directory, force client or router |
+Set `router_lan_ip` and `router_mac` in that file, or the laptop treats its gateway as a guess and
+does not probe through it (see [configuration.md](configuration.md#the-routers-address)). A laptop
+cannot see the router's exit node setting, so pass `--expect`.
 
-Exit code: `0` nothing failed, `1` something failed, `2` usage or config error.
+### `transmog serve`
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--config file` | `config.local.json`, else `/etc/transmog/config.json` | Config file. One that does not load never stops the service; see [configuration.md](configuration.md#when-the-config-has-a-problem). |
+| `--expect mode` | auto | `home`, `direct`, `none` or `auto`. Overrides the config and Tailscale. |
+| `--scope client\|router` | detected | As for `run`. |
+| `--listen addr:port` | the router's LAN and tailnet addresses on the router, `127.0.0.1:8088` elsewhere | Where to serve the page. Repeatable; when given, it replaces the defaults. |
+| `--interval d` | `15m` | Time between scheduled runs, at least `1m`. Raise it if data is metered. |
+| `--keep n` | `96` | Runs kept in history (a day at 15 minutes). |
+| `--out dir` | `runs/`, or `/tmp/transmog` on the router | Where reports are kept. |
+| `--journal file` | `/etc/transmog/journal.log` on the router, memory elsewhere | The Recent changes journal. |
+
+`--listen` takes only specific loopback, private or tailnet addresses; a wildcard such as `0.0.0.0`
+or a public address is refused. Each address is checked against the interface that holds it, before
+binding and every 30 seconds after: a 100.64.0.0/10 address is served only from a Tailscale
+interface (hotels and phone hotspots hand out addresses from that range too), and on the router an
+address on an uplink is never served. If an address moves onto an uplink, the page stops serving it.
+An address not up yet (the LAN at boot, Tailscale still connecting) is retried every 30 seconds.
+
+### `transmog demo`
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--listen addr:port` | `127.0.0.1:8088` | Where to serve the demo page. |
+| `--scenario name` | `home` | `home`: a tunnel home, everything configured. `direct`: the same router with the side switch toward the dot for the last two hours. `unconfigured`: fresh out of the box, no config and no Tailscale. |
+
+It serves the real page and API with a day of made-up history. Runs and speed tests are simulated.
+`kill -USR1 <pid>` flips the simulated side switch.
+
+### `transmog setup`
+
+Runs on the router. It discovers the LAN address and MAC, and with Tailscale up the exit node, your
+home IP (while the exit node is on) and a Plex server (by asking online tailnet devices for Plex's
+identity), then asks you to confirm each one. An existing config is the starting point, and
+anything setup does not manage is kept. The result must load before it replaces the file.
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--config file` | `/etc/transmog/config.json` | The file to create or update. |
+| `--yes` | off | Ask nothing: accept every discovered value. |
+
+`sh install.sh --setup` runs it for you after installing.
+
+### `transmog killswitch` and `transmog failtest`
+
+`killswitch` makes the router's kill switch rules match `kill_switch` and GL's exit node setting.
+The service does this on its own (at start, and whenever the setting changes), and so does the side
+switch, so you rarely need it by hand. Flag: `--config file`.
+
+`failtest` proves what happens when the tunnel drops, with real traffic. It stops Tailscale the way
+GL does on every uplink reconnect, watches the routing and the connection table every second while
+you browse on a device, then starts Tailscale again. It needs an exit node set and in use. For the
+length of the test, devices have either no internet (the kill switch held) or unprotected internet
+(it did not), which is why it asks first and never runs on a schedule.
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--seconds n` | `20` | How long Tailscale stays down, 5 to 120. |
+| `--yes` | off | Do not ask for confirmation. |
+| `--config file` | `/etc/transmog/config.json` | Config file. |
+
+### On the router
+
+| Command | What it does |
+|---|---|
+| `/etc/init.d/transmog kick` | Ask the running service for a run now |
+| `/etc/init.d/transmog restart` | Restart the service (also `start`, `stop`, `enable`, `disable`) |
+| `logread -e transmog` | The service log since boot |
+| `cat /etc/transmog/journal.log` | Recent changes, kept across reboots |
+| `transmog run -v` | A run in the terminal, with every detail |
 
 ## The status page
 
-- **Where:** port 8088 on the router's LAN address and its tailnet address. Never on the network it
-  joins. On the LAN it is also **http://transmog/**: `install.sh` adds the names `transmog` and
-  `transmog.lan` to the router's /etc/hosts (AdGuard and dnsmasq both answer from it) and a server block to GL's
-  web server that forwards only those names to port 8088, so the GL admin UI is unchanged. A browser
-  may treat a bare `transmog` as a search; type `transmog/` or the full `http://transmog/`.
+- **Where:** port 8088 on the router's LAN address and its own tailnet address, never on the network
+  it joins. On GL.iNet routers it is also **http://transmog/**: the installer adds the names
+  `transmog` and `transmog.lan` to `/etc/hosts` (dnsmasq and AdGuard Home answer from it) and a block
+  to GL's web server that forwards only those names to port 8088, leaving the GL admin page as it
+  was. A browser may treat a bare `transmog` as a search; type `transmog/`. On other routers,
+  http://transmog:8088/ works when the router's DNS reads `/etc/hosts`.
+- **When it runs:** at start, every 15 minutes, when the uplink or the tunnel changes, when the exit
+  node setting changes, after a settings save, every 30 seconds while a login page is in the way,
+  and when you press **Run checks**. Runs never overlap.
+- **Run checks** can be pressed again 30 seconds after the last run ends; sooner, the page shows how
+  long to wait (the API answers `429 Too Many Requests`). **Speed test** has a 2 minute cooldown.
 - **What the headline claims:** only what a finished run proved for the router's current setting.
-  The page reads GL's exit node setting and the side switch every 2 s, so a flip toward the dot reads
-  "Not protected: direct mode" at once, and a flip back reads "Checking protection…" until a run
-  proves it. During any run the headline says "Checking…" with the last result underneath.
-- **When it runs:** at start, every 15 minutes, when the uplink or tunnel changes, every 30 s behind a
-  login page, and from the page.
-- **Safe in a browser:** unknown Host headers are refused (DNS rebinding), changes need a custom header
-  (cross-site forgery), and a strict content policy loads nothing from elsewhere. The browser's address
-  forwarded by the router's web server (`X-Real-IP`) is believed only on connections from the router
-  itself.
-- **Storage:** run history lives in RAM (`/tmp/transmog`, lost on reboot). Recent changes live on flash
-  (`/etc/transmog/journal.log`, about 32 KB) as evidence after an outage.
-- **Cost on a Beryl AX:** about 0.25 s of CPU and 50 KB of traffic per run (5 MB a day), 15 MB of RAM,
-  a 7.5 MB binary.
+  On GL.iNet the page reads the exit node setting and the side switch every 2 seconds, so a flip
+  toward the dot reads "Not protected: direct mode" at once, and a flip back reads "Checking
+  protection…" until a run proves it.
+- **Storage:** reports in RAM, the journal on flash. [privacy.md](privacy.md#what-is-stored-on-the-device)
+  lists every file.
 
-`transmog serve` flags, for the init script:
+### How the page stays safe
 
-| Flag | Default |
+The page has no login for reading, so the server guards every request:
+
+- **Host allowlist.** Only the addresses it serves (and, on the router, `transmog`, `transmog.lan`
+  and its MagicDNS name) are accepted in the `Host` header. This defeats DNS rebinding, where a
+  hostile web page points its own name at the router and reads the answers.
+- **Changes need a custom header and a matching Origin.** Every POST must carry `X-Transmog: 1` and,
+  when the browser sends `Origin`, the page's own origin. This defeats cross-site request forgery
+  from another tab. No CORS preflight is ever granted.
+- **A strict Content Security Policy.** The page loads scripts, styles and data only from itself,
+  cannot be framed, and sends no referrer.
+- **The browser's address** forwarded by the router's web server (`X-Real-IP`, for http://transmog/)
+  is believed only on connections from the router itself.
+
+Sign-in and its limits over plain HTTP are covered in [configuration.md](configuration.md#the-settings-page)
+and [SECURITY.md](../SECURITY.md).
+
+### Cost
+
+The binary is about 8.5 MB on arm64 (from 8.5 to 10.1 MB across the five router CPUs). Measured on
+a GL-MT3000, a run takes about 0.25 s of CPU and 50 KB of traffic (about 5 MB a day at 15 minute
+intervals), and the service uses about 15 MB of RAM. A speed test adds 50 to 150 MB.
+
+## install.sh
+
+Run from an unpacked release (`sh transmog/install.sh`) or from the repository (`make deploy`).
+POSIX sh; works from macOS and Linux.
+
+```sh
+sh install.sh [options] [target]
+```
+
+| Option | Meaning |
 |---|---|
-| `--listen addr:port` | the LAN and tailnet addresses, repeatable |
-| `--interval` | `15m` (raise it if data is metered) |
-| `--keep` | `96` runs |
-| `--journal` | `/etc/transmog/journal.log` |
+| `target` | The ssh destination: `user@host`, an alias from `~/.ssh/config`, or `ssh://root@host:port`. Default `root@192.168.8.1`. |
+| `--setup` | After installing, run `transmog setup` on the router to confirm discovered values interactively. |
+| `--uninstall` | Remove transmog. Keeps `/etc/transmog` (config and journal). |
+| `-h`, `--help` | Show the help. |
+| `CONFIG=file` | Copy this file to `/etc/transmog/config.json`, **replacing** the router's config. The old one is kept as `config.json.bak`. Without it, an existing config is never touched. |
+| `BIN=file` | Install this binary instead of picking one. |
+| `SSH_OPTS=...` | Extra ssh options, such as `-F path/to/ssh_config`. |
+
+- **One password prompt.** One ssh connection is opened and shared, so a router with a password asks
+  for it once.
+- **One archive for every router.** The release holds a binary for each CPU in `bin/`; the installer
+  reads the router's CPU (`uname -m` and the ELF header of `/bin/busybox`) and copies only the one it
+  needs: arm64, armv7, mipsle, mips or amd64.
+- **What it installs:** `/usr/bin/transmog`, `/etc/transmog/`, the procd service
+  `/etc/init.d/transmog`, and an uplink hotplug script that asks for a run when the uplink changes.
+  All are listed in `/etc/sysupgrade.conf`, so a firmware upgrade keeps them.
+- **GL.iNet extras, skipped elsewhere:** the side switch script (`/etc/gl-switch.d/transmog.sh`, when
+  the model has a switch and it is not already given another function) and the web server block
+  for http://transmog/ (only after `nginx -t` accepts it; otherwise it is removed again).
+- **Config:** a first install copies `config.local.json` when there is one next to the script.
+  Otherwise there is none, and transmog runs with defaults.
+- After installing, it restarts the service, waits for the page to listen, and prints its address.
+
+## Makefile
+
+Works with GNU make 3.81 (macOS's own).
+
+| Target | What it does |
+|---|---|
+| `make build` | `bin/transmog` for this machine |
+| `make build-router` | `dist/transmog-linux-<arch>` for every router CPU. One CPU: `ARCHS=arm64` |
+| `make deploy ROUTER=root@<router>` | Build the router binaries and install with `install.sh`. Also takes `ARCHS=` and `INSTALL_FLAGS=--setup` |
+| `make uninstall ROUTER=root@<router>` | Remove it from the router (keeps `/etc/transmog`) |
+| `make release` | Run the tests, then build `dist/release/transmog.tar.gz` (every router binary, the installer, docs and example config) and `SHA256SUMS` |
+| `make demo` | Build and run the demo on http://127.0.0.1:8088/ |
+| `make demo-gif` | Re-record the README animation in light and dark (needs Chrome, Node 22+ and ffmpeg) |
+| `make test` | `go vet` (this machine and linux/arm64), the style lint, gofmt, and `go test -race` |
+| `make lint` | The style lint alone: no em dashes or emoji anywhere, no en dashes in prose |
+| `make shellcheck` | shellcheck on the shell scripts (skipped, with a note, when it is not installed) |
+| `make clean` | Remove `bin/` and `dist/` |
+
+`ROUTER` defaults to `root@192.168.8.1`. The old names `deploy-beryl`, `uninstall-beryl` and
+`build-beryl` (and `BERYL=`) still work.
 
 ## Building
 
-Needs Go 1.27+. Works with macOS's make 3.81.
+Needs Go (the version in `go.mod`) and make. Every build is `CGO_ENABLED=0`, trimmed and stripped,
+with the version from `git describe`. Dependencies are the standard library plus `golang.org/x/net`
+and `golang.org/x/sys`. The binary never runs other programs.
+
+Measured sizes for this release:
+
+| CPU | Size |
+|---|---|
+| arm64 | 8.5 MB |
+| armv7 | 8.9 MB |
+| amd64 | 9.2 MB |
+| mips, mipsle | 10.1 MB |
+
+## Plain Linux
+
+transmog also runs on an ordinary Linux machine (amd64 or arm64), for example a small server on the
+travel LAN:
 
 ```sh
-make test            # vet (darwin and linux/arm64), gofmt, go test -race
-make build           # this machine
-make deploy-beryl    # build and install on BERYL=root@192.168.8.1
-make release         # archives per architecture and SHA256SUMS in dist/release
-make demo            # the demo page
-make demo-gif        # re-record the README animation (needs Chrome, Node 22+, ffmpeg)
+transmog serve --listen 192.168.8.20:8088
 ```
 
-One CGO-free binary; dependencies are the standard library plus `golang.org/x/net` and
-`golang.org/x/sys`. Changes are in [CHANGELOG.md](../CHANGELOG.md).
+There is no init script for it: run it from your own service manager. Without `/etc/openwrt_release`
+it behaves as a client on the LAN, so it runs the laptop checks, keeps the journal in memory and
+reports in `runs/` (use `--journal` and `--out` to keep them elsewhere), and Settings is view-only.
+
+## Testing on a stock OpenWrt router
+
+`tools/openwrt-vm.sh` boots a throwaway OpenWrt x86_64 router under qemu, with its LAN reachable on
+127.0.0.1 only, for testing `install.sh` and the page without hardware:
+
+```sh
+tools/openwrt-vm.sh start                  # first start downloads and verifies the image
+make build-router ARCHS=amd64
+tools/openwrt-vm.sh install                # deploy/install.sh against the VM
+tools/openwrt-vm.sh page                   # fetch the status page
+tools/openwrt-vm.sh reset                  # back to factory state
+```
+
+`tools/openwrt-vm.sh --help` describes the network layout and the other commands.
+[CONTRIBUTING.md](../CONTRIBUTING.md) has the rest of the contributor workflow.
