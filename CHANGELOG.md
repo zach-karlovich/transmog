@@ -18,7 +18,8 @@ runs with the old names still load. `make deploy-beryl` and friends are now `mak
 - **Works without a tunnel:** with no Tailscale exit node and no config, transmog checks the
   router's own security and privacy settings and reports the public IP traffic leaves from. The
   tunnel checks skip, saying what they need, until a tunnel is configured.
-- **No config needed:** the router's LAN address is found automatically, and a missing or broken
+- **No config needed:** on the router its LAN address is found automatically (a laptop assumes the
+  GL.iNet address 192.168.8.1 unless `router_lan_ip` says otherwise), and a missing or broken
   config no longer stops the service: it runs with defaults and the page says what to fix.
 - **Install on any OpenWrt router:** `sh install.sh` opens one ssh connection (one password
   prompt), picks the binary for the router's CPU (arm64, armv7, mipsle, mips or amd64), and adds
