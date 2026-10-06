@@ -74,8 +74,6 @@ func (w wiring) checks() []checks.Check {
 		// ask: dnsmasq on the LAN address, which forwards to AdGuard.
 		system = routerDNS
 		dnsResolvers = []checks.NamedResolver{{Name: routerName, Resolver: system}}
-	case network.RouterGuessed:
-		skippedRouter = "direct query to the router skipped: router_lan_ip is not set"
 	case network.OnRouterLAN():
 		dnsResolvers = append(dnsResolvers, checks.NamedResolver{Name: routerName, Resolver: routerDNS})
 	default:
@@ -132,7 +130,6 @@ func (w wiring) checks() []checks.Check {
 		checks.DNSPath{
 			Router:         cfg.RouterAddr,
 			ReadResolvConf: func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") },
-			Guessed:        network.RouterGuessed,
 		},
 		w.resolverIdentity(system),
 		checks.Sinkhole{

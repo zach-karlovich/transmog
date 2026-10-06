@@ -244,15 +244,16 @@ func TestProfiles(t *testing.T) {
 	}
 }
 
-// An empty router_lan_ip is detected; a configured one is used as is.
+// An empty router_lan_ip is detected on the router; a configured one is
+// used as is.
 func TestRouterLANAuto(t *testing.T) {
 	defer SetRouterDetector(nil)
 	detected := netip.MustParseAddr("192.168.50.1")
-	SetRouterDetector(func() (netip.Addr, string, bool) { return detected, "br-lan", false })
+	SetRouterDetector(func() (netip.Addr, string) { return detected, "br-lan" })
 
 	cfg, _, _, err := Load(writeConfig(t, `{}`))
-	if err != nil || cfg.RouterAddr != detected || cfg.RouterFrom != "br-lan" || cfg.RouterGuessed {
-		t.Fatalf("auto: %v %q %v %v", cfg.RouterAddr, cfg.RouterFrom, cfg.RouterGuessed, err)
+	if err != nil || cfg.RouterAddr != detected || cfg.RouterFrom != "br-lan" {
+		t.Fatalf("auto: %v %q %v", cfg.RouterAddr, cfg.RouterFrom, err)
 	}
 	if cfg.RouterLANIP != "" {
 		t.Fatalf("the detected address must not be written back: %q", cfg.RouterLANIP)
@@ -263,14 +264,24 @@ func TestRouterLANAuto(t *testing.T) {
 		t.Fatalf("configured: %v %q %v", cfg.RouterAddr, cfg.RouterFrom, err)
 	}
 
-	// A laptop's gateway is only a guess, and a public one is no router.
-	SetRouterDetector(func() (netip.Addr, string, bool) { return netip.MustParseAddr("10.20.0.1"), "default gateway", true })
-	if cfg, _, _, _ = Load(writeConfig(t, `{}`)); !cfg.RouterGuessed || cfg.RouterAddr.String() != "10.20.0.1" {
-		t.Fatalf("guessed: %+v", cfg)
+	// A detector that finds no private address falls back.
+	SetRouterDetector(func() (netip.Addr, string) { return netip.MustParseAddr("203.0.113.1"), "br-lan" })
+	if cfg, _, _, _ = Load(writeConfig(t, `{}`)); cfg.RouterAddr.String() != FallbackRouterLANIP || cfg.RouterFrom != FallbackRouterFrom {
+		t.Fatalf("public address: %v %q", cfg.RouterAddr, cfg.RouterFrom)
 	}
-	SetRouterDetector(func() (netip.Addr, string, bool) { return netip.MustParseAddr("203.0.113.1"), "default gateway", true })
-	if cfg, _, _, _ = Load(writeConfig(t, `{}`)); cfg.RouterAddr.String() != FallbackRouterLANIP || cfg.RouterGuessed {
-		t.Fatalf("public gateway: %+v", cfg)
+}
+
+// A laptop installs no detector: an empty router_lan_ip is the GL.iNet
+// factory address wherever the laptop is, so a file validates the same on
+// any network.
+func TestRouterLANLaptopIsDeterministic(t *testing.T) {
+	SetRouterDetector(nil)
+	cfg, _, _, err := Load(writeConfig(t, `{"tailnet_routes": ["192.168.50.0/24"]}`))
+	if err != nil || cfg.RouterAddr.String() != FallbackRouterLANIP || cfg.RouterFrom != FallbackRouterFrom {
+		t.Fatalf("laptop: %v %q %v", cfg.RouterAddr, cfg.RouterFrom, err)
+	}
+	if _, _, _, err := Load(writeConfig(t, `{"tailnet_routes": ["192.168.8.0/24"]}`)); err == nil {
+		t.Fatal("a route over the factory LAN must fail")
 	}
 }
 

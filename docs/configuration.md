@@ -89,7 +89,7 @@ Unknown keys are an error, so a typo never silently falls back to a default.
 | `expected_egress` | string | `""` (auto) | `home`, `direct`, `none`, or empty/`auto`. See [Traffic mode](#traffic-mode). |
 | `home_ip` | IPv4 | none | Your home's public IPv4 address, as an IP literal. Under `home`, traffic must exit here. |
 | `home_ipv6_prefix` | IPv6 prefix | none | Under `home`, public IPv6 outside this prefix fails (a tunnel bypass). Example `2001:db8:1::/48`. |
-| `router_lan_ip` | private IPv4 | detected | The router's LAN address. See [The router's address](#the-routers-address). Takes effect after a restart. |
+| `router_lan_ip` | private IPv4 | detected on the router, 192.168.8.1 on a laptop | The router's LAN address. See [The router's address](#the-routers-address). Takes effect after a restart. |
 | `router_mac` | MAC | none | The router's LAN MAC, such as `aa:bb:cc:dd:ee:ff`. Lets a laptop prove its gateway is this router. |
 | `tailnet_routes` | list of CIDR | `[]` | Private subnets a tailnet node at home advertises, exactly as the Tailscale admin console shows them (for example `192.168.50.0/24`). Only needed when the home server is reached by a subnet route. Must not overlap the router's LAN. |
 | `kill_switch` | bool | `false` | GL.iNet routers only. Drop LAN traffic while the tunnel is down. See [Kill switch](#kill-switch). |
@@ -167,9 +167,11 @@ When `router_lan_ip` is empty, transmog finds it:
 
 - **On the router:** the LAN bridge's address (`br-lan`), or OpenWrt's LAN setting. If neither is
   found, it falls back to 192.168.8.1, the GL.iNet factory default.
-- **On a laptop:** the default gateway, but only as a guess. A gateway at the usual address could be
-  any router, so transmog does not probe anything through a guessed gateway: `on-router`,
-  `dns-reliability` and the tailnet probes skip. Set `router_lan_ip` and `router_mac` to verify the
+- **On a laptop:** 192.168.8.1, the GL.iNet factory address. A laptop never takes its default
+  gateway as the router: that would make any network look like the travel router, and the same
+  config would validate differently on each network. On a GL.iNet router at the factory address
+  this works with no config. Behind any other router (or a GL.iNet router on another address), set
+  `router_lan_ip`, or every run reports "Not on the travel router". Set `router_mac` too to verify the
   router from a laptop.
 
 ## Your own services

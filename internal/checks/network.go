@@ -14,13 +14,9 @@ import (
 type Network struct {
 	Gateway    platform.Gateway
 	GatewayErr error
-	RouterAddr netip.Addr // configured router_lan_ip
+	RouterAddr netip.Addr // router_lan_ip, detected on the router, or 192.168.8.1
 	OnRouter   bool       // running on the router itself (scope router)
-	// RouterGuessed: RouterAddr is only this laptop's default gateway
-	// (router_lan_ip not set), not known to be the travel router. Nothing
-	// is probed through it.
-	RouterGuessed bool
-	Locals        []platform.LocalAddr
+	Locals     []platform.LocalAddr
 	// SourceAddr is platform.SourceAddr in production.
 	SourceAddr func(netip.Addr) (netip.Addr, error)
 }
@@ -129,9 +125,6 @@ type probeGate struct {
 func (n Network) guardOwnGear(dst netip.Addr) probeGate {
 	p := n.PathTo(dst)
 	switch {
-	case p.Kind == PathRouter && n.RouterGuessed:
-		return probeGate{reason: fmt.Sprintf(
-			"router_lan_ip is not set, so the gateway %s is not known to be your router; refusing to probe %s through it", n.RouterAddr, dst)}
 	case p.Kind == PathRouter:
 		return probeGate{allowed: true}
 	case p.Kind == PathLocalTunnel && p.Tunnel == "Tailscale":

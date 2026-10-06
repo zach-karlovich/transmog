@@ -34,9 +34,9 @@ These run only on a laptop (or any client on the LAN), and describe that device.
 
 | Name | ID | Runs on | Impact | A pass needs | Skips when |
 |---|---|---|---|---|---|
-| Connected to the router | `on-router` | Laptop | Protection | The default gateway has `router_lan_ip` and the MAC in `router_mac` | `router_lan_ip` is not set (the gateway is only a guess). Without `router_mac` it warns: every GL.iNet router uses 192.168.8.1 |
+| Connected to the router | `on-router` | Laptop | Protection | The default gateway has `router_lan_ip` and the MAC in `router_mac` | Never. A gateway at another address warns (not on the travel router). Without `router_mac` it warns: every GL.iNet router uses 192.168.8.1 |
 | VPN on this device | `client-tunnel` | Laptop | Protection | Public IPv4, public IPv6 and the home server are all routed outside any VPN or Tailscale on this device | Never. A tunnel on the laptop is a warning: results then describe the laptop, not the router |
-| DNS goes to the router | `dns-path` | Laptop | Protection | Every nameserver in `/etc/resolv.conf` is the router | It points elsewhere and `router_lan_ip` is not set, so there is nothing to compare with |
+| DNS goes to the router | `dns-path` | Laptop | Protection | Every nameserver in `/etc/resolv.conf` is the router | Never. DNS pointing elsewhere is a warning |
 
 ## Where traffic exits
 
@@ -63,7 +63,7 @@ is changed. `transmog failtest` proves the same thing with real traffic (see
 | DNS resolver | `dns-resolver` | Both | Protection | The resolver that answers (`whoami.akamai.net`) is inside `dns.resolver_cidrs`, has a reverse name ending in `dns.resolver_ptr_suffixes`, or belongs to one of AdGuard Home's upstreams. With no tunnel and no AdGuard upstreams, the local network's resolver passes. On the router, a resolver in the same range as the upstream network's own fails | No internet |
 | Ad blocking | `dns-sinkhole` | Both | Health | `dns.control_domain` resolves (the positive control) and every `dns.ad_domains` name is blocked, through the system resolver and the router | `dns.ad_domains` is empty |
 | iCloud Private Relay | `private-relay` | Both | Health | `mask.icloud.com` and `mask-h2.icloud.com` are blocked, so Apple devices use the router's DNS | No internet |
-| DNS reliability | `dns-reliability` | Both | Health | A burst of 40 lookups and 12 uncached ones all get an answer, with no SERVFAIL, and uncached answers are not slow | Not on the router's LAN, or `router_lan_ip` is not set on a laptop |
+| DNS reliability | `dns-reliability` | Both | Health | A burst of 40 lookups and 12 uncached ones all get an answer, with no SERVFAIL, and uncached answers are not slow | Not on the router's LAN |
 | AdGuard settings | `dns-adguard` | Router | Health; a plain-DNS upstream is protection | AdGuard Home's rate limit is off or high enough, there is more than one upstream or a fallback, and no upstream sends DNS in plain text | AdGuard Home is not installed |
 | Plex direct names | `plex-direct` | Both | Health | The `plex.direct` name for the home server resolves to its address, so Plex connects directly instead of relaying | No tunnel, no `nas.host`, or an IPv6 `nas.host` |
 
@@ -121,7 +121,7 @@ A speed test moves 50 to 150 MB, so it never runs on a schedule, and the page al
   skip with "no tunnel configured". Everything else runs, and the egress checks report the public
   address instead of judging it.
 - **No config:** checks that need a value you did not set skip and name it. `router_lan_ip` is found
-  automatically on the router.
+  automatically on the router; a laptop assumes 192.168.8.1, the GL.iNet factory address.
 - **Not GL.iNet firmware:** `remote-access` and `firmware` skip. The traffic mode comes from Tailscale
   instead of GL's exit node setting, and there is no side switch.
 

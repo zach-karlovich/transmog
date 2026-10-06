@@ -41,8 +41,9 @@ scp -O root@192.168.8.1:/etc/transmog/config.json config.local.json
 ./bin/transmog run --config config.local.json --expect home
 ```
 
-Set `router_lan_ip` and `router_mac` in that file, or the laptop treats its gateway as a guess and
-does not probe through it (see [configuration.md](configuration.md#the-routers-address)). A laptop
+Set `router_lan_ip` in that file if the router is not at 192.168.8.1, or the laptop reports "Not on
+the travel router"; set `router_mac` to verify which router it is (see
+[configuration.md](configuration.md#the-routers-address)). A laptop
 cannot see the router's exit node setting, so pass `--expect`.
 
 ### `transmog serve`

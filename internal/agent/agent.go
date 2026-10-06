@@ -135,13 +135,12 @@ func (a *Agent) Network(cfg *config.Config) checks.Network {
 	gw, gwErr := platform.DefaultGateway()
 	locals, _ := platform.LocalAddrs() // an empty list only weakens interface names in the report
 	return checks.Network{
-		Gateway:       gw,
-		GatewayErr:    gwErr,
-		RouterAddr:    cfg.RouterAddr,
-		RouterGuessed: cfg.RouterGuessed && a.scope != checks.ScopeRouter,
-		OnRouter:      a.scope == checks.ScopeRouter,
-		Locals:        locals,
-		SourceAddr:    platform.SourceAddr,
+		Gateway:    gw,
+		GatewayErr: gwErr,
+		RouterAddr: cfg.RouterAddr,
+		OnRouter:   a.scope == checks.ScopeRouter,
+		Locals:     locals,
+		SourceAddr: platform.SourceAddr,
 	}
 }
 

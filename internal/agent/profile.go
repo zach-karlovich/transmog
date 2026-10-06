@@ -162,23 +162,19 @@ func readInputs(scope checks.Scope, cfg *config.Config, ts platform.TailscaleSta
 var errNotRouter = fmt.Errorf("not on the router")
 
 // RouterDetector finds the router's LAN address for an empty
-// router_lan_ip. On the router it is br-lan's (or the UCI setting); on a
-// laptop only the default gateway, marked as a guess.
+// router_lan_ip: br-lan's (or the UCI setting) on the router. A laptop gets
+// none, so config falls back to the GL.iNet factory address: the default
+// gateway would make any network look like the travel router, and config
+// validation would depend on where the laptop happens to be.
 func RouterDetector(scope checks.Scope) config.RouterDetector {
-	if scope == checks.ScopeRouter {
-		return func() (netip.Addr, string, bool) {
-			a, from, err := platform.RouterLANAddr()
-			if err != nil {
-				return netip.Addr{}, "", false
-			}
-			return a, from, false
-		}
+	if scope != checks.ScopeRouter {
+		return nil
 	}
-	return func() (netip.Addr, string, bool) {
-		gw, err := platform.DefaultGateway()
+	return func() (netip.Addr, string) {
+		a, from, err := platform.RouterLANAddr()
 		if err != nil {
-			return netip.Addr{}, "", false
+			return netip.Addr{}, ""
 		}
-		return gw.IP, "default gateway", true
+		return a, from
 	}
 }

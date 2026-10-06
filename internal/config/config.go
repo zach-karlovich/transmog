@@ -99,18 +99,17 @@ type Config struct {
 	// Assistant box, a second NAS. See Service.
 	Services []Service `json:"services"`
 
-	Profile    Profile      `json:"-"`
-	HomeAddr   netip.Addr   `json:"-"` // zero if unset
-	HomeV6     netip.Prefix `json:"-"` // zero if unset
-	RouterAddr netip.Addr   `json:"-"` // router_lan_ip, or detected (see SetRouterDetector)
-	RouterFrom string       `json:"-"` // "config", or how RouterAddr was detected
-	// RouterGuessed is set when router_lan_ip is empty and the detected
-	// address is not known to be the router (on a laptop it is only the
-	// default gateway). Probes through it are then refused.
-	RouterGuessed bool             `json:"-"`
-	ACLBlocked    []netip.AddrPort `json:"-"`
-	ResolverNet   []netip.Prefix   `json:"-"`
-	RoutedNets    []netip.Prefix   `json:"-"`
+	Profile  Profile      `json:"-"`
+	HomeAddr netip.Addr   `json:"-"` // zero if unset
+	HomeV6   netip.Prefix `json:"-"` // zero if unset
+	// RouterAddr is router_lan_ip; when that is empty, the router's own
+	// LAN address on the router (see SetRouterDetector), else the GL.iNet
+	// factory address. A laptop never guesses it from the network it is on.
+	RouterAddr  netip.Addr       `json:"-"`
+	RouterFrom  string           `json:"-"` // "config", or where RouterAddr came from
+	ACLBlocked  []netip.AddrPort `json:"-"`
+	ResolverNet []netip.Prefix   `json:"-"`
+	RoutedNets  []netip.Prefix   `json:"-"`
 }
 
 // NAS is a home server running Plex, reached over the tailnet.
@@ -265,19 +264,24 @@ var (
 )
 
 // FallbackRouterLANIP is the GL.iNet factory LAN address, used when
-// router_lan_ip is empty and detection finds nothing.
+// router_lan_ip is empty and no detector is installed (a laptop) or it
+// finds nothing.
 const FallbackRouterLANIP = "192.168.8.1"
 
-// RouterDetector finds the router's LAN address when router_lan_ip is
-// empty. from says how ("br-lan", "default gateway"); guessed is set when
-// the address could not be confirmed to be the router.
-type RouterDetector func() (addr netip.Addr, from string, guessed bool)
+// FallbackRouterFrom is RouterFrom for FallbackRouterLANIP.
+const FallbackRouterFrom = "default (GL.iNet factory address)"
+
+// RouterDetector finds the router's own LAN address when router_lan_ip is
+// empty; from says how ("br-lan", "uci network.lan.ipaddr"). It is only
+// installed on the router: a laptop's default gateway says nothing about
+// which router it is, and validation must not depend on where a laptop is.
+type RouterDetector func() (addr netip.Addr, from string)
 
 var routerDetector atomic.Pointer[RouterDetector]
 
 // SetRouterDetector installs the detector used for an empty router_lan_ip.
-// main sets it once at start, for the scope it runs in. Without one, the
-// fallback address is used.
+// main sets it for the router scope and clears it (nil) for a laptop.
+// Without one, the fallback address is used.
 func SetRouterDetector(d RouterDetector) {
 	if d == nil {
 		routerDetector.Store(nil)
@@ -518,17 +522,17 @@ func (c *Config) applyDefaults() {
 }
 
 // detectRouter fills RouterAddr for an empty router_lan_ip: from the
-// detector when it finds a private IPv4 address, else the GL.iNet factory
-// address.
+// detector (router only) when it finds a private IPv4 address, else the
+// GL.iNet factory address.
 func (c *Config) detectRouter() {
 	if d := routerDetector.Load(); d != nil {
-		if a, from, guessed := (*d)(); a.Is4() && a.IsPrivate() {
-			c.RouterAddr, c.RouterFrom, c.RouterGuessed = a, from, guessed
+		if a, from := (*d)(); a.Is4() && a.IsPrivate() {
+			c.RouterAddr, c.RouterFrom = a, from
 			return
 		}
 	}
 	c.RouterAddr = netip.MustParseAddr(FallbackRouterLANIP)
-	c.RouterFrom = "GL.iNet factory default"
+	c.RouterFrom = FallbackRouterFrom
 }
 
 // checkServices validates services; see Service for the rules.

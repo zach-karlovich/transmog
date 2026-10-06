@@ -124,3 +124,14 @@ func TestSmokeRunWithoutConfig(t *testing.T) {
 		t.Errorf("report JSON lacks verdict or posture")
 	}
 }
+
+// A laptop never guesses the router from its gateway: there is no detector,
+// so config falls back to the GL.iNet factory address.
+func TestRouterDetectorRouterOnly(t *testing.T) {
+	if RouterDetector(checks.ScopeClient) != nil {
+		t.Fatal("a laptop must not detect the router")
+	}
+	if RouterDetector(checks.ScopeRouter) == nil {
+		t.Fatal("the router must detect its own LAN address")
+	}
+}

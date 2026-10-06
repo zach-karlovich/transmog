@@ -45,10 +45,6 @@ func (c OnRouterCheck) Run(context.Context) Outcome {
 
 	gw := c.Net.Gateway
 	value := gw.IP.String() + " via " + orDash(gw.Interface)
-	if c.Net.RouterGuessed {
-		return Outcome{Status: Skip, Value: value, Expected: expected,
-			Detail: "router_lan_ip is not set, so the default gateway is taken as the router; set router_lan_ip and router_mac to verify it"}
-	}
 	if !c.Net.OnRouterLAN() {
 		return Outcome{Status: Warn, Value: value, Expected: expected,
 			Detail: "not on the travel router: the default gateway is another router, so results describe this network, not the travel setup"}
