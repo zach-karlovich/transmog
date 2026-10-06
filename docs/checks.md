@@ -56,6 +56,12 @@ tunnel, they pass and report the address, since there is nothing to compare it w
 is changed. `transmog failtest` proves the same thing with real traffic (see
 [reference.md](reference.md#commands)).
 
+`lan-leak` and `leak-watch` judge the LAN devices' traffic. Connections the router opens itself,
+from any of its own addresses including its LAN address, are left out. `leak-watch` hears new
+connections through the kernel's connection tracking events, which need the `nf_conntrack_netlink`
+module (OpenWrt package `kmod-nf-conntrack-netlink`). Without it the 10 second table read is the
+whole feed, and the system log says so.
+
 ## DNS
 
 | Name | ID | Runs on | Impact | A pass needs | Skips when |

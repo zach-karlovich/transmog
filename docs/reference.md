@@ -95,8 +95,8 @@ anything setup does not manage is kept. The result must load before it replaces 
 ### `transmog killswitch` and `transmog failtest`
 
 `killswitch` makes the router's kill switch rules match `kill_switch` and GL's exit node setting.
-The service does this on its own (at start, and whenever the setting changes), and so does the side
-switch, so you rarely need it by hand. Flag: `--config file`.
+The service does this on its own (at start, and whenever the setting changes, trying again every 5
+seconds after a failure), and so does the side switch, so you rarely need it by hand. Flag: `--config file`.
 
 `failtest` proves what happens when the tunnel drops, with real traffic. It stops Tailscale the way
 GL does on every uplink reconnect, watches the routing and the connection table every second while
