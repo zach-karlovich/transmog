@@ -169,7 +169,6 @@ listens only on the router's LAN address and its tailnet address, never on the n
 | [Privacy](docs/privacy.md) | What transmog contacts and what it keeps |
 | [Contributing](CONTRIBUTING.md) | Building, testing, a stock OpenWrt VM, the style rules |
 | [Security](SECURITY.md) | Threat model and reporting a vulnerability |
-| [Review](docs/review.md) | The October 2026 review: each finding, why it matters on a hotel network, what changed |
 | [Changelog](CHANGELOG.md) | What changed in each release |
 
 ## Why the name

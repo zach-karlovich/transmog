@@ -41,8 +41,9 @@ root. It is gitignored and never committed.
 ## Rules
 - Only probe your own gear: the router and the tailnet. Never scan the upstream (hotel, cafe)
   network. Every tailnet probe beyond the single proof request (Plex `/identity`, or the first
-  `http` service with `contains` set) waits until the proof matches, because routing through the
-  router alone does not prove the path reaches home. Without a pinned proof those probes skip.
+  `http` service on a tailnet address with `contains` set; never one on the router itself) waits
+  until the proof matches, because routing through the router alone does not prove the path
+  reaches home. Without a pinned proof those probes skip.
 - Probe targets must be tailnet addresses, inside `tailnet_routes`, or the router itself.
 - No pass without a positive control proving the measurement worked. Otherwise warn.
 - Egress quorum: at least 2 distinct operators must report the same public IP. Disagreement or too

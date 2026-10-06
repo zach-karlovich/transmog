@@ -5,18 +5,48 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
-A review of the whole repository and its fixes; [docs/review.md](docs/review.md) explains each
-one. Existing configs load unchanged.
+## v0.2.0 (unreleased: prepared 2026-10-05, dated when tagged)
+
+The first public release. transmog now installs on any OpenWrt router, not only the GL.iNet Beryl
+AX, and is useful without a tunnel or a config.
+
+**Moving over:** existing configs load unchanged, and an update never touches the router's config.
+The check `on-beryl` is now `on-router` (and the report key `off_beryl` is `off_router`); stored
+runs with the old names still load. `make deploy-beryl` and friends are now `make deploy`,
+`make uninstall` and `make build-router` (the old names still work).
+
+- **Works without a tunnel:** with no Tailscale exit node and no config, transmog checks the
+  router's own security and privacy settings and reports the public IP traffic leaves from. The
+  tunnel checks skip, saying what they need, until a tunnel is configured.
+- **No config needed:** on the router its LAN address is found automatically (a laptop assumes the
+  GL.iNet address 192.168.8.1 unless `router_lan_ip` says otherwise), and a missing or broken
+  config no longer stops the service: it runs with defaults and the page says what to fix.
+- **Install on any OpenWrt router:** `sh install.sh` opens one ssh connection (one password
+  prompt), picks the binary for the router's CPU (arm64, armv7, mipsle, mips or amd64), and adds
+  the GL.iNet extras (side switch, http://transmog/) only on GL firmware. It no longer prompts
+  during install (`--setup` runs the guided setup) and no longer needs a recent scp.
+- **One release archive** holds every router binary and the installer, with SHA256SUMS.
+- **Security fixes** in the page's web server block and the installer's handling of temporary
+  files. See SECURITY.md for how to report a problem.
+- **For contributors:** CI on Linux and macOS, CONTRIBUTING.md, a style lint in `make test`, and
+  `tools/openwrt-vm.sh`, a throwaway stock OpenWrt router under qemu for testing installs.
+
+Hardening from a review of the whole repository before the first release:
 
 - **The side switch restores the exit node:** flipping off saves the current exit node, flipping
-  on brings it back when `exit_node.host` is not set, and refuses to act when it has neither. The
-  report suggests `exit_node.host` under Settings when the router has an exit node the config
+  on brings it back when `exit_node.host` is not set (an exit node chosen in the GL UI since is
+  kept), and refuses to act when it has neither. If the save fails, the log says so before the
+  exit node is cleared. The report suggests `exit_node.host` under Settings when the router has an exit node the config
   does not name.
 - **HTTPS on the tailnet address:** `serve` uses tailscaled's Let's Encrypt certificate for the
   router's tailnet name when HTTPS is enabled in the tailnet; sessions signed in over HTTPS are
-  never accepted over plain HTTP. The LAN address stays HTTP.
+  never accepted over plain HTTP. A certificate near expiry or for another name is dropped and the
+  address falls back to HTTP; plain HTTP to the tailnet port is redirected to the HTTPS name. The
+  LAN address stays HTTP.
 - **Leaks seen as they happen:** between runs the router judges every new connection from the
-  kernel's connection tracking events, with the 10 second table read kept as a catch-up pass.
+  kernel's connection tracking events, with the 10 second table read kept as a catch-up pass. The
+  router's own connections are not judged. Events need `kmod-nf-conntrack-netlink`; without it the
+  log says so and the table read is the whole feed.
 - **The speed test needs a sign-in on the router:** it moves 50 to 150 MB over the uplink, so it
   is no longer open to everyone on the Wi-Fi; a router with no admin password asks you to set one.
   Running the checks stays open, and on a laptop the speed test does too.
@@ -45,8 +75,12 @@ one. Existing configs load unchanged.
   a proof service on the router) are shown under the headline and logged, without stopping
   anything.
 - **The uplink's gateway is masked** in the journal like the uplink name.
-- **`--keep 0` keeps every run,** the default off the router; the router still keeps 96.
-- **The installer notes a missing CA bundle** and names the package.
+- **`--keep 0` keeps every run,** the default off the router; the router still keeps 96. Only the
+  newest 96 full reports stay in memory and the page loads the last 500 summaries.
+- **The kill switch retries:** a rule that fails to apply is retried every 5 seconds and logged,
+  and one failed bridge no longer stops the others from being protected.
+- **The installer notes a missing CA bundle** (a bundle file or certificates in `/etc/ssl/certs/`
+  both count) and names the package for `opkg` and `apk`.
 - **Page and names:** "Firewall to the WAN" (was "Open ports"), "Public IP and leaks" and "Router
   security" everywhere, verdict titles without config keys, the kill switch as a vital (under `home` only, read from
   the routing rules that `fail-closed` checks, or labeled "setting" when it could not tell), speed as
@@ -55,32 +89,6 @@ one. Existing configs load unchanged.
   words next to the button, and error messages that say what to do next.
 - **SECURITY.md** states what the stored hash means, what plain HTTP on the LAN does and does not
   protect, and what the installer trusts.
-
-## v0.2.0 (unreleased: prepared 2026-10-05, dated when tagged)
-
-The first public release. transmog now installs on any OpenWrt router, not only the GL.iNet Beryl
-AX, and is useful without a tunnel or a config.
-
-**Moving over:** existing configs load unchanged, and an update never touches the router's config.
-The check `on-beryl` is now `on-router` (and the report key `off_beryl` is `off_router`); stored
-runs with the old names still load. `make deploy-beryl` and friends are now `make deploy`,
-`make uninstall` and `make build-router` (the old names still work).
-
-- **Works without a tunnel:** with no Tailscale exit node and no config, transmog checks the
-  router's own security and privacy settings and reports the public IP traffic leaves from. The
-  tunnel checks skip, saying what they need, until a tunnel is configured.
-- **No config needed:** on the router its LAN address is found automatically (a laptop assumes the
-  GL.iNet address 192.168.8.1 unless `router_lan_ip` says otherwise), and a missing or broken
-  config no longer stops the service: it runs with defaults and the page says what to fix.
-- **Install on any OpenWrt router:** `sh install.sh` opens one ssh connection (one password
-  prompt), picks the binary for the router's CPU (arm64, armv7, mipsle, mips or amd64), and adds
-  the GL.iNet extras (side switch, http://transmog/) only on GL firmware. It no longer prompts
-  during install (`--setup` runs the guided setup) and no longer needs a recent scp.
-- **One release archive** holds every router binary and the installer, with SHA256SUMS.
-- **Security fixes** in the page's web server block and the installer's handling of temporary
-  files. See SECURITY.md for how to report a problem.
-- **For contributors:** CI on Linux and macOS, CONTRIBUTING.md, a style lint in `make test`, and
-  `tools/openwrt-vm.sh`, a throwaway stock OpenWrt router under qemu for testing installs.
 
 Also in this release, from before the public preparation:
 
