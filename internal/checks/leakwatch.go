@@ -24,6 +24,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"sort"
 	"sync"
 	"time"
@@ -56,6 +57,7 @@ type LeakSample struct {
 	Flows   []platform.Flow
 	LANs    []LANSide
 	WAN     []platform.LocalAddr
+	Own     []netip.Addr          // the router's own addresses (OwnAddrs): its flows are not leaks
 	Carried func(key string) bool // flows carried over from direct mode or an outage
 	// Pause, when set, is why this sample is not judged (one of the Pause
 	// reasons): leaving via the WAN is expected, or the intent is unknown.
@@ -91,7 +93,7 @@ func (w *LeakWatch) Sample(s LeakSample) []string {
 		return nil // the first sample only sets the baseline
 	}
 	w.samples++
-	fr := ClassifyFlowsExcept(prev, s.Flows, s.LANs, s.WAN, s.Carried)
+	fr := ClassifyFlowsExcept(prev, s.Flows, s.LANs, s.WAN, s.Own, s.Carried)
 	w.control = w.control || fr.Control
 	if w.leaks == nil {
 		w.leaks = map[string]leakSeen{}
@@ -121,7 +123,7 @@ func (w *LeakWatch) Observe(s LeakSample) []string {
 		return nil
 	}
 	w.events += len(s.Flows)
-	fr := ClassifyFlowsExcept(nil, s.Flows, s.LANs, s.WAN, s.Carried)
+	fr := ClassifyFlowsExcept(nil, s.Flows, s.LANs, s.WAN, s.Own, s.Carried)
 	w.control = w.control || fr.Control
 	if w.leaks == nil {
 		w.leaks = map[string]leakSeen{}

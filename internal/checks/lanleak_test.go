@@ -64,6 +64,24 @@ func TestLanLeakActiveWANFlowFails(t *testing.T) {
 	}
 }
 
+// The router's own probes, sent from its LAN address, leave via the WAN
+// when the tunnel is down; they are not a LAN device's traffic.
+func TestLanLeakRouterOwnFlowIsNotALeak(t *testing.T) {
+	probe := flow(routerIP, farHost, 443, wanIP, 10)
+	moved := probe
+	moved.Packets = 12
+	tunnel := flow(lanHost, farHost, 443, lanHost, 10)
+	tmoved := tunnel
+	tmoved.Packets = 20
+	o := runLeak([]platform.Flow{tsFlow, probe, tunnel}, []platform.Flow{tsFlow, moved, tmoved})
+	if o.Status != Pass || o.Value != "0 of 1 flows via WAN" {
+		t.Fatalf("got %+v", o)
+	}
+	if fr := ClassifyFlows(nil, []platform.Flow{moved}, LANInterfaces(leakNetwork()), WANAddrs(leakNetwork())); len(fr.Leaks) != 1 {
+		t.Fatalf("without the router's addresses the probe should count: %+v", fr)
+	}
+}
+
 func TestLanLeakIdleWANFlowIsNotALeak(t *testing.T) {
 	// Left over from direct mode: masqueraded, but no packets since.
 	old := flow(lanHost, farHost, 443, wanIP, 10)

@@ -99,6 +99,22 @@ func TestLeakWatch(t *testing.T) {
 	if o := check(w); o.Status != Pass || o.Value != "0 leaks in 1 new connections and 1 samples" {
 		t.Fatalf("paused event: %+v", o)
 	}
+	// The router's own flows from its LAN address are not leaks, as an
+	// event or in a sample.
+	w = &LeakWatch{}
+	own := OwnAddrs(n)
+	probe := flow(routerIP, farHost, 443, wanIP, 0)
+	if fresh := w.Observe(LeakSample{Flows: []platform.Flow{probe}, LANs: lans, WAN: wan, Own: own, At: t0}); len(fresh) != 0 {
+		t.Fatalf("the router's own probe reported as an event: %v", fresh)
+	}
+	w.Sample(LeakSample{Flows: []platform.Flow{tsFlow, tun}, LANs: lans, WAN: wan, Own: own, At: t0})
+	probe.Packets = 3
+	if fresh := w.Sample(LeakSample{Flows: []platform.Flow{tsFlow, tun, probe}, LANs: lans, WAN: wan, Own: own, At: t0.Add(10 * time.Second)}); len(fresh) != 0 {
+		t.Fatalf("the router's own probe reported in a sample: %v", fresh)
+	}
+	if fresh := w.Observe(LeakSample{Flows: []platform.Flow{probe}, LANs: lans, WAN: wan, At: t0}); len(fresh) != 1 {
+		t.Fatalf("control: without Own the probe is a leak, got %v", fresh)
+	}
 	// Carried-over flows are not leaks when they open either.
 	w = &LeakWatch{}
 	sample(w, 0, false, tun)

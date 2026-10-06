@@ -135,7 +135,7 @@ func (c LanLeak) Run(ctx context.Context) Outcome {
 		return Outcome{Status: Warn, Value: "table unreadable", Expected: expected, Detail: err.Error()}
 	}
 
-	fr := ClassifyFlowsExcept(before, after, lans, wan, c.Carried.Has)
+	fr := ClassifyFlowsExcept(before, after, lans, wan, OwnAddrs(c.Net), c.Carried.Has)
 	active, leaks, local, stale, control, counters := fr.Active, len(fr.Leaks), len(fr.Local), fr.Stale, fr.Control, fr.Counters
 	leakList, localList := fr.Leaks, fr.Local
 
@@ -213,17 +213,40 @@ func WANAddrs(n Network) []platform.LocalAddr {
 	return wan
 }
 
+// OwnAddrs lists the router's own addresses: every address on its
+// interfaces, and the LAN address it is known by.
+func OwnAddrs(n Network) []netip.Addr {
+	var own []netip.Addr
+	for _, l := range n.Locals {
+		own = append(own, l.Addr)
+	}
+	if n.RouterAddr.IsValid() {
+		own = append(own, n.RouterAddr)
+	}
+	return own
+}
+
 // ClassifyFlows compares two connection table snapshots.
 func ClassifyFlows(before, after []platform.Flow, lans []LANSide, wan []platform.LocalAddr) FlowReport {
-	return ClassifyFlowsExcept(before, after, lans, wan, nil)
+	return ClassifyFlowsExcept(before, after, lans, wan, nil, nil)
 }
 
 // ClassifyFlowsExcept is ClassifyFlows with flows opened in direct mode
-// (carried reports true for their keys) counted apart, not as leaks.
-func ClassifyFlowsExcept(before, after []platform.Flow, lans []LANSide, wan []platform.LocalAddr, carried func(key string) bool) FlowReport {
+// (carried reports true for their keys) counted apart, not as leaks, and
+// flows from the router's own addresses (own) left out: a probe the router
+// itself sends from its LAN address is not a LAN device's traffic.
+func ClassifyFlowsExcept(before, after []platform.Flow, lans []LANSide, wan []platform.LocalAddr, own []netip.Addr, carried func(key string) bool) FlowReport {
 	prev := map[string]uint64{}
 	for _, f := range before {
 		prev[f.Key()] = f.Packets
+	}
+	isOwn := func(a netip.Addr) bool {
+		for _, o := range own {
+			if o == a {
+				return true
+			}
+		}
+		return false
 	}
 	isWAN := func(a netip.Addr) bool {
 		for _, w := range wan {
@@ -255,7 +278,7 @@ func ClassifyFlowsExcept(before, after []platform.Flow, lans []LANSide, wan []pl
 		if isWAN(f.OrigSrc) {
 			r.Control = true
 		}
-		if !inLAN(f.OrigSrc) || inLAN(f.OrigDst) {
+		if !inLAN(f.OrigSrc) || inLAN(f.OrigDst) || isOwn(f.OrigSrc) {
 			continue
 		}
 		r.Counters = r.Counters || f.HasCounters
