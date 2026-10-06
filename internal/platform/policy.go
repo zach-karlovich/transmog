@@ -295,7 +295,17 @@ func eachMessage(b []byte, want uint16, fn func([]byte) error) error {
 				return err
 			}
 		}
-		b = b[align4(n):]
+		b = nextMessage(b, n)
+	}
+	return nil
+}
+
+// nextMessage drops the message of length n (already checked to be at most
+// len(b)) and its padding. The last message may lack the padding, so the
+// step never goes past the end.
+func nextMessage(b []byte, n int) []byte {
+	if a := align4(n); a < len(b) {
+		return b[a:]
 	}
 	return nil
 }

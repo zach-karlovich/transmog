@@ -9,9 +9,14 @@ package platform
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net/netip"
 )
+
+// ErrConntrackMalformed means a datagram did not parse in full. The flows
+// before the damage are still returned, and the subscription is still good.
+var ErrConntrackMalformed = errors.New("conntrack events: malformed message")
 
 // nfnetlink conntrack constants (linux/netfilter/nfnetlink.h and
 // nfnetlink_conntrack.h).
@@ -46,21 +51,22 @@ const (
 // ParseConntrackEvents decodes one datagram from the conntrack event
 // socket, which may carry several messages, and returns a Flow for each
 // new connection in it. Other message kinds and messages that do not parse
-// are skipped.
+// are skipped. A damaged datagram returns the flows before the damage with
+// an error wrapping ErrConntrackMalformed.
 func ParseConntrackEvents(b []byte) ([]Flow, error) {
 	var out []Flow
 	for len(b) >= nlmsgHeaderLen {
 		n := int(binary.NativeEndian.Uint32(b[0:4]))
 		typ := binary.NativeEndian.Uint16(b[4:6])
 		if n < nlmsgHeaderLen || n > len(b) {
-			return out, fmt.Errorf("netlink: bad message length %d", n)
+			return out, fmt.Errorf("%w: bad length %d", ErrConntrackMalformed, n)
 		}
 		if typ == ctEventNew {
 			if f, ok := parseConntrackEvent(b[nlmsgHeaderLen:n]); ok {
 				out = append(out, f)
 			}
 		}
-		b = b[align4(n):]
+		b = nextMessage(b, n)
 	}
 	return out, nil
 }
@@ -153,7 +159,9 @@ func parseTuple(b []byte) (src, dst netip.Addr, proto string, sport, dport uint1
 }
 
 // protoName matches the names /proc/net/nf_conntrack uses, so a flow from
-// an event and the same flow from the table share a Key.
+// an event and the same flow from the table share a Key. The kernel tracks
+// any other protocol with its generic tracker, which the table calls
+// "unknown".
 func protoName(n byte) string {
 	switch n {
 	case 1:
@@ -162,10 +170,16 @@ func protoName(n byte) string {
 		return "tcp"
 	case 17:
 		return "udp"
+	case 33:
+		return "dccp"
+	case 47:
+		return "gre"
 	case 58:
 		return "icmpv6"
 	case 132:
 		return "sctp"
+	case 136:
+		return "udplite"
 	}
-	return fmt.Sprintf("unknown%d", n)
+	return "unknown"
 }

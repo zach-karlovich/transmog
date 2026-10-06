@@ -12,6 +12,20 @@ import (
 // nfnlgrpConntrackNew is the multicast group for new connections.
 const nfnlgrpConntrackNew = 1
 
+// ctnetlinkModule is where the kernel lists nf_conntrack_netlink once it is
+// loaded.
+const ctnetlinkModule = "/sys/module/nf_conntrack_netlink"
+
+// ConntrackEventsModuleMissing reports whether the kernel module that sends
+// conntrack events (nf_conntrack_netlink, OpenWrt package
+// kmod-nf-conntrack-netlink) is absent. Without it the subscription still
+// succeeds but no event ever arrives. A module built into the kernel may not
+// be listed either, so this is a hint for the log, not a verdict.
+func ConntrackEventsModuleMissing() bool {
+	_, err := os.Stat(ctnetlinkModule)
+	return errors.Is(err, os.ErrNotExist)
+}
+
 // ErrConntrackOverrun means the kernel dropped events because the socket
 // buffer was full: the table should be read in full to catch up.
 var ErrConntrackOverrun = errors.New("conntrack events: buffer overrun, some events were lost")
@@ -55,6 +69,8 @@ func (c *ConntrackEvents) Next() ([]Flow, error) {
 	case err != nil:
 		return nil, fmt.Errorf("conntrack events: %w", err)
 	}
+	// A parse error (ErrConntrackMalformed) comes with the flows before the
+	// damage; the subscription is still good.
 	return ParseConntrackEvents(c.buf[:n])
 }
 

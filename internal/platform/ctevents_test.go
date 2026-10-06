@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/binary"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -141,4 +142,75 @@ func TestParseConntrackEvents(t *testing.T) {
 	if flows, err := ParseConntrackEvents(nil); err != nil || len(flows) != 0 {
 		t.Errorf("empty: %+v %v", flows, err)
 	}
+}
+
+// Damaged or truncated datagrams never panic: every prefix of a good
+// datagram, and a last message whose length is unaligned and runs exactly
+// to the end of the buffer (the kernel pads, but a parser must not trust
+// it). The flows before the damage still come back.
+func TestParseConntrackEventsDamaged(t *testing.T) {
+	good := append(nlmsg(ctEventNew, 2, tuple(ctaTupleOrig, ctLAN, ctFar, 6, 1000, 443)),
+		nlmsg(ctEventNew, 2, tuple(ctaTupleOrig, ctLAN, ctFar, 17, 1001, 53))...)
+	for i := 0; i <= len(good); i++ {
+		flows, err := ParseConntrackEvents(good[:i])
+		if err != nil && !errors.Is(err, ErrConntrackMalformed) {
+			t.Errorf("prefix %d: unexpected error %v", i, err)
+		}
+		if len(flows) > 2 {
+			t.Errorf("prefix %d: %d flows", i, len(flows))
+		}
+		_ = eachMessage(good[:i], ctEventNew, func([]byte) error { return nil })
+	}
+
+	first := nlmsg(ctEventNew, 2, tuple(ctaTupleOrig, ctLAN, ctFar, 6, 1000, 443))
+	for _, extra := range []int{1, 2, 3, 5} {
+		// A second message of 16+extra bytes, its length field saying so,
+		// with no padding after it.
+		last := make([]byte, nlmsgHeaderLen+extra)
+		binary.NativeEndian.PutUint32(last[0:4], uint32(len(last)))
+		binary.NativeEndian.PutUint16(last[4:6], ctDelet)
+		b := append(append([]byte{}, first...), last...)
+		flows, err := ParseConntrackEvents(b)
+		if err != nil || len(flows) != 1 {
+			t.Errorf("unaligned last message (+%d): %d flows, %v", extra, len(flows), err)
+		}
+		calls := 0
+		if err := eachMessage(b, ctDelet, func([]byte) error { calls++; return nil }); err != nil || calls != 1 {
+			t.Errorf("eachMessage, unaligned last message (+%d): %d calls, %v", extra, calls, err)
+		}
+	}
+
+	// A length past the end keeps the flows before it.
+	bad := append(append([]byte{}, first...), 40, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	if flows, err := ParseConntrackEvents(bad); !errors.Is(err, ErrConntrackMalformed) || len(flows) != 1 {
+		t.Errorf("length past the end: %d flows, %v", len(flows), err)
+	}
+}
+
+// Every protocol the kernel tracks gets the name /proc/net/nf_conntrack
+// prints, so event and table keys match.
+func TestProtoName(t *testing.T) {
+	for n, want := range map[byte]string{1: "icmp", 6: "tcp", 17: "udp", 33: "dccp", 47: "gre", 58: "icmpv6", 132: "sctp", 136: "udplite", 41: "unknown", 0: "unknown", 255: "unknown"} {
+		if got := protoName(n); got != want {
+			t.Errorf("protocol %d: %q, want %q", n, got, want)
+		}
+	}
+	gre := nlmsg(ctEventNew, 2, tuple(ctaTupleOrig, ctLAN, ctFar, 47, 0, 0))
+	flows, err := ParseConntrackEvents(gre)
+	if err != nil || len(flows) != 1 {
+		t.Fatalf("gre: %+v %v", flows, err)
+	}
+	table, err := ParseConntrack(strings.NewReader("ipv4 2 gre 47 179 src=192.168.8.20 dst=198.51.100.10 srckey=0x0 dstkey=0x0 src=198.51.100.10 dst=10.20.0.5 srckey=0x0 dstkey=0x0 mark=0 zone=0 use=2\n"))
+	if err != nil || len(table) != 1 || table[0].Key() != flows[0].Key() {
+		t.Errorf("gre table flow %+v %v does not match the event %q", table, err, flows[0].Key())
+	}
+}
+
+func FuzzParseConntrackEvents(f *testing.F) {
+	f.Add(nlmsg(ctEventNew, 2, tuple(ctaTupleOrig, ctLAN, ctFar, 6, 1000, 443)))
+	f.Add([]byte{17, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	f.Fuzz(func(t *testing.T, b []byte) {
+		_, _ = ParseConntrackEvents(b)
+		_ = eachMessage(b, ctEventNew, func([]byte) error { return nil })
+	})
 }
