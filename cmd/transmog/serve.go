@@ -218,7 +218,9 @@ func serveMain(args []string, stderr io.Writer) int {
 		WriteTimeout:      30 * time.Second, // the event stream lifts it for itself
 		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    16 << 10,
-		ErrorLog:          logger,
+		// Scanners on the tailnet port would fill the log with TLS
+		// handshake errors; those reach it at most once every 10 minutes.
+		ErrorLog: log.New(serve.QuietHandshakes(stderr), "", log.LstdFlags),
 	}
 	// Never the WAN: see serve.NewListeners and internal/serve/bind.go.
 	listeners := serve.NewListeners(srv, hosts, servePort, scope == checks.ScopeRouter, cfg.RouterAddr, listen)

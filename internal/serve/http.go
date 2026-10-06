@@ -411,13 +411,17 @@ func (h *Handler) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The speed test moves 50 to 150 MB through the uplink (and the home
-	// connection, with the exit node on): where there is an admin to ask,
-	// only the admin may start it. Plain runs stay open to the LAN.
-	if req.Speed && !h.auth.Session(r) {
-		if ok, _ := h.auth.Available(); ok {
-			writeJSON(w, http.StatusUnauthorized, apiError{"sign in to run the speed test: it moves 50 to 150 MB through this connection"})
+	// connection, with the exit node on): on the router only the admin may
+	// start it, and without an admin password nobody can until one is set.
+	// Elsewhere (a laptop, the demo) there is no admin and it stays open.
+	// Plain runs stay open to the LAN.
+	if req.Speed && h.auth != nil && !h.auth.Session(r) {
+		if ok, _ := h.auth.Available(); !ok {
+			writeJSON(w, http.StatusForbidden, apiError{"Set a router admin password to enable the speed test"})
 			return
 		}
+		writeJSON(w, http.StatusUnauthorized, apiError{"sign in to run the speed test: it moves 50 to 150 MB through this connection"})
+		return
 	}
 
 	err = h.runner.Request(req.Speed)

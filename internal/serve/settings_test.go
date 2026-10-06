@@ -151,6 +151,24 @@ func TestSpeedTestNeedsSignInOnTheRouter(t *testing.T) {
 	}
 }
 
+// On a router with no admin password nobody can sign in, so nobody may
+// start the speed test: the answer says what to do. Off the router there
+// is no admin (Auth is nil) and it stays open.
+func TestSpeedTestNeedsAPasswordOnTheRouter(t *testing.T) {
+	e := newSettingsEnvHash(t, "!")
+	code, out := e.post(t, "/api/run", `{"speed": true}`)
+	if code != http.StatusForbidden || out["error"] != "Set a router admin password to enable the speed test" {
+		t.Fatalf("speed without a password: %d %v", code, out)
+	}
+	if code, _ := e.post(t, "/api/run", `{"speed": false}`); code != http.StatusAccepted {
+		t.Fatalf("plain run without a password: %d", code)
+	}
+	laptop := newSettingsEnv(t, func(s *Site) { s.Auth = nil })
+	if code, out := laptop.post(t, "/api/run", `{"speed": true}`); code != http.StatusAccepted {
+		t.Fatalf("speed without Auth: %d %v", code, out)
+	}
+}
+
 func TestSpeedTestNeedsSignInSignedIn(t *testing.T) {
 	e := newSettingsEnv(t)
 	e.signIn(t, testHash)
@@ -168,9 +186,9 @@ func TestSettingsNeedSignIn(t *testing.T) {
 		t.Fatalf("wrong password: %d", code)
 	}
 	if code := e.signIn(t, testHash); code != http.StatusTooManyRequests {
-		t.Fatalf("right password straight after a failure must wait a second: %d", code)
+		t.Fatalf("right password straight after a failure must wait: %d", code)
 	}
-	e.advance(failThrottle)
+	e.advance(holdFirst)
 	if code := e.signIn(t, testHash); code != http.StatusOK {
 		t.Fatalf("right password: %d", code)
 	}
@@ -189,12 +207,12 @@ func TestSettingsNeedSignIn(t *testing.T) {
 func TestSignInLocksAfterFailures(t *testing.T) {
 	e := newSettingsEnv(t)
 	for range maxFailures {
-		e.advance(failThrottle)
+		e.advance(holdMax)
 		if code := e.signIn(t, "nope"); code != http.StatusUnauthorized {
 			t.Fatalf("wrong password: %d", code)
 		}
 	}
-	e.advance(failThrottle)
+	e.advance(holdMax)
 	if code := e.signIn(t, testHash); code != http.StatusTooManyRequests {
 		t.Fatalf("after %d failures the right password must wait: %d", maxFailures, code)
 	}

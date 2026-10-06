@@ -163,17 +163,18 @@ func TestListenersFollowTheCheck(t *testing.T) {
 	waitFor(t, func() bool { return listening(ap) })
 }
 
-// selfSignedPEM is a throwaway key and certificate for 127.0.0.1, as the
-// pair tailscaled hands out: key and chain in one PEM.
-func selfSignedPEM(t *testing.T) []byte {
+// selfSignedPEM is a throwaway key and certificate for name (and
+// 127.0.0.1), valid until notAfter, as the pair tailscaled hands out: key
+// and chain in one PEM.
+func selfSignedPEM(t *testing.T, name string, notAfter time.Time) []byte {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature,
+		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: notAfter,
+		DNSNames: []string{name}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -193,7 +194,7 @@ func selfSignedPEM(t *testing.T) []byte {
 func TestListenersUpgradeToTLSWhenACertificateArrives(t *testing.T) {
 	ap := freeLoopbackPort(t)
 	var haveCert atomic.Bool
-	pemPair := selfSignedPEM(t)
+	pemPair := selfSignedPEM(t, "beryl.tail1234.ts.net", time.Now().Add(90*24*time.Hour))
 	var fetches atomic.Int32
 	tt := &TailnetTLS{Refresh: 30 * time.Millisecond, Fetch: func(context.Context) (string, []byte, error) {
 		fetches.Add(1)
@@ -222,7 +223,8 @@ func TestListenersUpgradeToTLSWhenACertificateArrives(t *testing.T) {
 	if tt.Config() != nil {
 		t.Fatal("a config without a certificate")
 	}
-	plain := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	plain := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if resp, err := plain.Get("http://" + ap.String() + "/"); err != nil || resp.StatusCode != 204 || sawTLS.Load() {
 		t.Fatalf("plain http before the certificate: %v %v", resp, err)
 	}
@@ -236,8 +238,8 @@ func TestListenersUpgradeToTLSWhenACertificateArrives(t *testing.T) {
 	if !sawTLS.Load() || tt.Domain() != "beryl.tail1234.ts.net" {
 		t.Fatalf("not served over TLS: saw %v, domain %q", sawTLS.Load(), tt.Domain())
 	}
-	if resp, err := plain.Get("http://" + ap.String() + "/"); err == nil && resp.StatusCode == 204 {
-		t.Fatal("plain http still served on the TLS listener")
+	if resp, err := plain.Get("http://" + ap.String() + "/"); err != nil || resp.StatusCode != http.StatusMovedPermanently {
+		t.Fatalf("plain http on the TLS listener: %v %v", resp, err)
 	}
 	// Read again every Refresh (30 ms here), not every tick (20 ms).
 	n := fetches.Load()
@@ -369,6 +371,30 @@ func TestSessionIssuedOverTLSStaysOnTLS(t *testing.T) {
 	}
 }
 
+// Logout follows Session's rules: a session issued over TLS is not ended
+// by its cookie replayed over plain HTTP, even from the same address.
+func TestLogoutOfASecureSessionNeedsTLS(t *testing.T) {
+	a := newTestAuth(t, testHash)
+	_, n, err := a.Challenge("100.64.0.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := a.Login(n, proofFor(testHash, n), "100.64.0.9", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Logout(requestFrom("100.64.0.9", token))
+	secure := requestFrom("100.64.0.9", token)
+	secure.TLS = &tls.ConnectionState{}
+	if !a.Session(secure) {
+		t.Fatal("a plain-HTTP Logout ended a TLS session")
+	}
+	a.Logout(secure)
+	if a.Session(secure) {
+		t.Fatal("still signed in after Logout over TLS")
+	}
+}
+
 func TestSessionExpires(t *testing.T) {
 	a := newTestAuth(t, testHash)
 	now := t0
@@ -399,12 +425,12 @@ func TestLockoutIsPerAddress(t *testing.T) {
 	now := t0
 	a.Now = func() time.Time { return now }
 	for range maxFailures {
-		now = now.Add(failThrottle)
+		now = now.Add(holdMax)
 		if _, err := signInAs(t, a, "wrong", "192.168.8.66"); !errors.Is(err, ErrBadLogin) {
 			t.Fatalf("wrong password: %v", err)
 		}
 	}
-	now = now.Add(failThrottle)
+	now = now.Add(holdMax)
 	if _, err := signInAs(t, a, testHash, "192.168.8.66"); !errors.Is(err, ErrLocked) {
 		t.Fatalf("the guessing address is not locked: %v", err)
 	}
@@ -417,10 +443,10 @@ func TestLockoutIsPerAddress(t *testing.T) {
 	}
 }
 
-// A failure from anywhere holds every attempt for a second, so guessing
-// from many addresses is capped at one try per second; nobody is locked
-// out by someone else's failures.
-func TestFailureThrottlesEveryoneBriefly(t *testing.T) {
+// A failure holds every attempt on its path, from any address, so
+// guessing from many addresses is slowed; nobody is locked out by someone
+// else's failures, and the held attempt keeps its nonce.
+func TestFailureHoldsThePathAndKeepsTheNonce(t *testing.T) {
 	a := newTestAuth(t, testHash)
 	now := t0
 	a.Now = func() time.Time { return now }
@@ -431,41 +457,178 @@ func TestFailureThrottlesEveryoneBriefly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Login(nonce, proofFor(testHash, nonce), "192.168.8.23", false); !errors.Is(err, ErrThrottled) {
+	_, err = a.Login(nonce, proofFor(testHash, nonce), "192.168.8.23", false)
+	var hold HoldError
+	if !errors.As(err, &hold) || !errors.Is(err, ErrThrottled) || hold.Wait != holdFirst {
 		t.Fatalf("right after a failure elsewhere: %v", err)
 	}
-	now = now.Add(failThrottle)
+	now = now.Add(hold.Wait)
 	if _, err := a.Login(nonce, proofFor(testHash, nonce), "192.168.8.23", false); err != nil {
-		t.Fatalf("a second later, with the same nonce: %v", err)
+		t.Fatalf("after the wait, with the same nonce: %v", err)
 	}
-	for i := range 3 * maxFailures {
-		now = now.Add(failThrottle)
+}
+
+// The hold grows with recent failures on the path (1, 2, 4, 8, 16 s, then
+// 30 s) and falls back as failures leave the 5 minute window.
+func TestHoldGrowsAndDecays(t *testing.T) {
+	a := newTestAuth(t, testHash)
+	now := t0
+	a.Now = func() time.Time { return now }
+	want := []time.Duration{1, 2, 4, 8, 16, 30, 30, 30}
+	for i, w := range want {
+		// A different address each time: cycling addresses does not help.
+		if _, err := signInAs(t, a, "wrong", fmt.Sprintf("192.168.8.%d", 100+i)); !errors.Is(err, ErrBadLogin) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+		if got := a.holdLeft(pathLAN); got != w*time.Second {
+			t.Fatalf("after %d failures the hold is %v, want %v", i+1, got, w*time.Second)
+		}
+		_, err := signInAs(t, a, testHash, "192.168.8.23")
+		if !errors.Is(err, ErrThrottled) {
+			t.Fatalf("attempt during the hold: %v", err)
+		}
+		now = now.Add(w * time.Second)
+	}
+	// Twelve minutes of quiet: the failures have left the window, and one
+	// new failure holds for a second again.
+	now = now.Add(12 * time.Minute)
+	if got := a.holdLeft(pathLAN); got != 0 {
+		t.Fatalf("still held after the window: %v", got)
+	}
+	if _, err := signInAs(t, a, "wrong", "192.168.8.66"); !errors.Is(err, ErrBadLogin) {
+		t.Fatal(err)
+	}
+	if got := a.holdLeft(pathLAN); got != holdFirst {
+		t.Fatalf("after the window, one failure holds %v", got)
+	}
+	// Steady guessing gets about one try per holdMax.
+	tries := 0
+	for end := now.Add(failWindow); now.Before(end); now = now.Add(time.Second) {
+		if _, err := signInAs(t, a, "wrong", fmt.Sprintf("192.168.9.%d", tries)); errors.Is(err, ErrBadLogin) {
+			tries++
+		}
+	}
+	if tries < 5 || tries > 16 {
+		t.Fatalf("%d guesses in %v", tries, failWindow)
+	}
+	// The admin still gets in once the hold is over.
+	now = now.Add(holdMax)
+	if _, err := signInAs(t, a, testHash, "192.168.8.23"); err != nil {
+		t.Fatalf("the admin after the hold: %v", err)
+	}
+}
+
+// Failures on the LAN never hold sign-in over the tailnet, which is where
+// the page suggests signing in; the tailnet has its own hold.
+func TestLANHoldDoesNotBlockTailnetSignIn(t *testing.T) {
+	a := newTestAuth(t, testHash)
+	now := t0
+	a.Now = func() time.Time { return now }
+	for i := range holdSteps {
+		now = now.Add(holdMax)
 		if _, err := signInAs(t, a, "wrong", fmt.Sprintf("192.168.8.%d", 100+i)); !errors.Is(err, ErrBadLogin) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 	}
-	now = now.Add(failThrottle)
-	if _, err := signInAs(t, a, testHash, "192.168.8.200"); err != nil {
-		t.Fatalf("failures from many addresses locked out the admin: %v", err)
+	if a.holdLeft(pathLAN) != holdMax {
+		t.Fatalf("LAN hold %v", a.holdLeft(pathLAN))
+	}
+	// A LAN device talking to the router's tailnet listener is still on
+	// the LAN path: the source address decides.
+	if _, err := signInAs(t, a, testHash, "192.168.8.23"); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("the LAN is not held: %v", err)
+	}
+	if _, err := signInAs(t, a, testHash, "100.64.0.9"); err != nil {
+		t.Fatalf("a LAN hold blocked a tailnet sign-in: %v", err)
+	}
+	if _, err := signInAs(t, a, testHash, "fd7a:115c:a1e0::9"); err != nil {
+		t.Fatalf("a LAN hold blocked a tailnet IPv6 sign-in: %v", err)
+	}
+	if _, err := signInAs(t, a, "wrong", "100.64.0.10"); !errors.Is(err, ErrBadLogin) {
+		t.Fatal(err)
+	}
+	if got := a.holdLeft(pathTailnet); got != holdFirst {
+		t.Fatalf("tailnet hold after its first failure: %v", got)
+	}
+	if pathOf("::ffff:100.64.0.9") != pathTailnet || pathOf("192.168.8.23") != pathLAN || pathOf("bogus") != pathLAN {
+		t.Fatal("pathOf")
 	}
 }
 
-// The tracked addresses are bounded; past the cap the quietest is forgotten.
+// The tracked addresses are bounded; past the cap the quietest is
+// forgotten. Forgetting an address does not shorten the path's hold.
 func TestFailedAddressesAreBounded(t *testing.T) {
 	a := newTestAuth(t, testHash)
 	now := t0
 	a.Now = func() time.Time { return now }
+	a.mu.Lock()
 	for i := range maxClients + 5 {
-		now = now.Add(failThrottle)
-		if _, err := signInAs(t, a, "wrong", fmt.Sprintf("10.%d.%d.1", i/256, i%256)); !errors.Is(err, ErrBadLogin) {
-			t.Fatalf("attempt %d: %v", i, err)
-		}
+		now = now.Add(10 * time.Millisecond)
+		a.fail(fmt.Sprintf("10.%d.%d.1", i/256, i%256), pathLAN)
 	}
+	a.mu.Unlock()
 	if len(a.clients) > maxClients {
 		t.Fatalf("%d addresses tracked, cap %d", len(a.clients), maxClients)
 	}
 	if _, ok := a.clients["10.0.0.1"]; ok {
 		t.Fatal("the oldest address was kept over newer ones")
+	}
+	if got := a.holdLeft(pathLAN); got != holdMax {
+		t.Fatalf("hold after many failures: %v", got)
+	}
+}
+
+// When a path's pool of open challenges is full, a newcomer still gets
+// one: the oldest challenge of the address holding the most makes room.
+// The tailnet's pool is separate.
+func TestChallengeCapEvictsTheBusiest(t *testing.T) {
+	a := newTestAuth(t, testHash)
+	now := t0
+	a.Now = func() time.Time { return now }
+	tick := func() { now = now.Add(time.Millisecond) }
+	first := map[string]string{} // address -> its first nonce
+	for i := range maxNoncesAll / maxNoncesPer {
+		addr := fmt.Sprintf("192.168.8.%d", 100+i)
+		for j := range maxNoncesPer {
+			tick()
+			_, n, err := a.Challenge(addr)
+			if err != nil {
+				t.Fatalf("challenge %d from %s: %v", j, addr, err)
+			}
+			if j == 0 {
+				first[addr] = n
+			}
+		}
+	}
+	if len(a.nonces) != maxNoncesAll {
+		t.Fatalf("%d open", len(a.nonces))
+	}
+	tick()
+	_, mine, err := a.Challenge("192.168.8.23")
+	if err != nil {
+		t.Fatalf("a newcomer was refused for the global cap: %v", err)
+	}
+	if len(a.nonces) != maxNoncesAll {
+		t.Fatalf("%d open after eviction", len(a.nonces))
+	}
+	if _, ok := a.nonces[first["192.168.8.100"]]; ok {
+		t.Fatal("the oldest challenge of the busiest address was kept")
+	}
+	// The flood goes on from new addresses; the newcomer's one challenge
+	// is never the busiest, so it survives.
+	for i := range 64 {
+		tick()
+		if _, _, err := a.Challenge(fmt.Sprintf("192.168.7.%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick()
+	if _, err := a.Login(mine, proofFor(testHash, mine), "192.168.8.23", false); err != nil {
+		t.Fatalf("the newcomer's challenge was evicted: %v", err)
+	}
+	// The LAN's full pool takes nothing from the tailnet's.
+	if _, err := signInAs(t, a, testHash, "100.64.0.9"); err != nil {
+		t.Fatalf("tailnet sign-in with the LAN pool full: %v", err)
 	}
 }
 
@@ -933,12 +1096,12 @@ func TestSignInClearsOnlyItsOwnAddress(t *testing.T) {
 	now := t0
 	a.Now = func() time.Time { return now }
 	for range maxFailures {
-		now = now.Add(failThrottle)
+		now = now.Add(holdMax)
 		if _, err := signInAs(t, a, "wrong", "192.168.8.66"); !errors.Is(err, ErrBadLogin) {
 			t.Fatalf("wrong password: %v", err)
 		}
 	}
-	now = now.Add(failThrottle)
+	now = now.Add(holdMax)
 	if _, err := signInAs(t, a, testHash, "192.168.8.23"); err != nil {
 		t.Fatal(err)
 	}
@@ -947,8 +1110,8 @@ func TestSignInClearsOnlyItsOwnAddress(t *testing.T) {
 	}
 }
 
-// A throttled attempt answers 429 with Retry-After, so the page can wait
-// a second and send the same nonce again.
+// A held attempt answers 429 with Retry-After, so the page can wait and
+// send the same nonce again.
 func TestThrottledLoginRepliesRetryAfter(t *testing.T) {
 	e := newSettingsEnv(t)
 	if code := e.signIn(t, "wrong"); code != http.StatusUnauthorized {

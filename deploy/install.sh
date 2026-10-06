@@ -437,11 +437,20 @@ for f in $files; do
 	grep -qxF "$f" /etc/sysupgrade.conf || echo "$f" >>/etc/sysupgrade.conf
 done
 /etc/init.d/transmog enable
-# The egress observers and the firmware check speak HTTPS. Without a CA
-# bundle every certificate fails and those checks warn (never pass falsely),
-# so say so now. GL firmware ships the bundle; a plain OpenWrt build may not.
-if [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/ssl/cert.pem ]; then
-	echo "note: no CA bundle (/etc/ssl/certs/ca-certificates.crt); the public IP and firmware checks will warn until one is installed: opkg install ca-bundle"
+# The egress observers and the firmware check speak HTTPS. Without CA
+# certificates every certificate fails and those checks warn (never pass
+# falsely), so say so now. transmog reads a bundle file or every file in
+# /etc/ssl/certs/, where OpenWrt's ca-certificates package puts them one
+# per file. GL firmware ships them; a plain OpenWrt build may not.
+cas=no
+for c in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem /etc/ssl/certs/*; do
+	if [ -f "$c" ] && [ -s "$c" ]; then
+		cas=yes
+		break
+	fi
+done
+if [ "$cas" = no ]; then
+	echo "note: no CA certificates in /etc/ssl/certs/; the public IP and firmware checks will warn until they are installed: opkg install ca-bundle (apk add ca-bundle on OpenWrt 25 and later)"
 fi
 echo "installed: $(/usr/bin/transmog version)"
 echo "$lan $name" >&3
