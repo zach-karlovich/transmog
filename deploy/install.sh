@@ -96,11 +96,14 @@ ldir=$(mktemp -d /tmp/transmog-install.XXXXXX) || die "cannot create a temporary
 sock=$ldir/ssh
 rdir=
 cleanup() {
+	rc=$?
 	if [ -S "$sock" ]; then
 		[ -z "$rdir" ] || remote "rm -rf '$rdir'" >/dev/null 2>&1 || true
-		ssh -o ControlPath="$sock" -O exit "$DEST" >/dev/null 2>&1 || true
+		# shellcheck disable=SC2086
+		ssh ${SSH_OPTS:-} -o ControlPath="$sock" -O exit "$DEST" >/dev/null 2>&1 || true
 	fi
 	rm -rf "$ldir"
+	exit "$rc"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -161,7 +164,7 @@ fi
 # ---------------------------------------------------------------------------
 # Look at the router: its CPU and whether it already has a config.
 
-probe=$(remote 'sh -s' <<'EOF'
+cat >"$ldir/probe.sh" <<'EOF'
 umask 077
 # The ELF header of the router's own userland: byte 4 is the class (1: 32
 # bit, 2: 64 bit), byte 5 the byte order (1: little endian, 2: big endian).
@@ -179,7 +182,7 @@ configured=no
 [ -f /etc/transmog/config.json ] && configured=yes
 echo "$(uname -m) $class $endian $configured"
 EOF
-) || die "could not read the router's details"
+probe=$(remote 'sh -s' <"$ldir/probe.sh") || die "could not read the router's details"
 # shellcheck disable=SC2086 # four words
 set -- $probe
 machine=${1:-} class=${2:-} endian=${3:-} configured=${4:-no}
@@ -221,6 +224,7 @@ else
 		for f in "$ROOT"/bin/transmog-linux-* "$ROOT"/dist/transmog-linux-*; do
 			[ -f "$f" ] && have="$have ${f##*transmog-linux-}"
 		done
+		have=${have# }
 		die "this router needs transmog-linux-$arch ($machine), which is not here (found: ${have:-none}). In the repository: make build-router ARCHS=$arch"
 	fi
 fi
@@ -260,7 +264,7 @@ done
 # none).
 
 echo "installing"
-result=$(remote "sh -s -- '$rdir' $seedmode" <<'EOF'
+cat >"$ldir/install.sh" <<'EOF'
 set -eu
 dir=$1
 seedmode=$2
@@ -305,9 +309,11 @@ replace)
 	if [ -f "$conf" ]; then
 		cp "$conf" "$conf.bak"
 		chmod 600 "$conf.bak"
+		echo "config: replaced by CONFIG (previous one in $conf.bak)"
+	else
+		echo "config: installed from CONFIG"
 	fi
 	cp "$dir/config.json" "$conf.new" && chmod 600 "$conf.new" && mv -f "$conf.new" "$conf"
-	echo "config: replaced (previous one in $conf.bak)"
 	;;
 first)
 	if [ -f "$conf" ]; then
@@ -430,7 +436,7 @@ done
 echo "installed: $(/usr/bin/transmog version)"
 echo "$lan $name" >&3
 EOF
-) || die "install failed on the router"
+result=$(remote "sh -s -- '$rdir' $seedmode" <"$ldir/install.sh") || die "install failed on the router"
 lan=${result% *}
 name=${result#* }
 rdir=
