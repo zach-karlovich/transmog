@@ -43,7 +43,7 @@ func TestRenderPlainHasNoColorCodes(t *testing.T) {
 		t.Fatal("plain output must not contain ANSI escapes")
 	}
 	for _, want := range []string{
-		"THIS DEVICE", "TUNNEL", "DNS", "HOME & TAILNET", // grouped sections
+		"THIS DEVICE", "WHERE TRAFFIC EXITS", "DNS", "HOME OVER TAILSCALE", // grouped sections
 		"✓  on-beryl", "✗  dns-resolver", "!  acl-blocked", "–  nas-ping",
 		"expected: 74.63.16.0/20", // failures show what a pass needs
 		"2 passed", "1 warning", "1 failed", "1 skipped",
