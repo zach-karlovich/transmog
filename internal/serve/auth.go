@@ -12,10 +12,19 @@ package serve
 // hash therefore never leaves the router, and a captured HMAC is useless
 // once its nonce is spent.
 //
+// Plain http still has limits, documented in SECURITY.md: someone who can
+// watch the exchange (an open Wi-Fi LAN, a shared network) can try
+// passwords against the captured salt, nonce and HMAC offline, at the speed
+// the crypt(3) format allows; md5-crypt ($1$) is fast to guess, so the page
+// says so (editState.WeakHash). Over the tailnet the exchange is encrypted.
+//
 // Sessions are random tokens held in memory only (a restart signs everyone
-// out), sent as an HttpOnly, SameSite=Strict cookie. Too many failures lock
-// sign-in for a while, for everyone: the LAN is small, and a lockout is a
-// cheaper annoyance than a guessed password.
+// out), sent as an HttpOnly, SameSite=Strict cookie, and valid only from the
+// address that signed in: a cookie copied off the wire is no use elsewhere.
+// Nonces are tied to the address that asked for them. Too many failures
+// lock sign-in for that address for a while; many failures from many
+// addresses lock it for everyone, since a LAN client can claim several
+// addresses and a lockout is a cheaper annoyance than a guessed password.
 
 import (
 	"bufio"
@@ -34,13 +43,17 @@ import (
 )
 
 const (
-	sessionCookie = "transmog_admin"
-	nonceTTL      = 2 * time.Minute
-	sessionIdle   = 15 * time.Minute
-	sessionMax    = 12 * time.Hour
-	maxFailures   = 5
-	failWindow    = 5 * time.Minute
-	lockFor       = 5 * time.Minute
+	sessionCookie  = "transmog_admin"
+	nonceTTL       = 2 * time.Minute
+	sessionIdle    = 15 * time.Minute
+	sessionMax     = 12 * time.Hour
+	maxFailures    = 5  // per address, within failWindow
+	maxFailuresAll = 30 // from all addresses together
+	failWindow     = 5 * time.Minute
+	lockFor        = 5 * time.Minute
+	maxNoncesPer   = 8    // open challenges per address
+	maxNoncesAll   = 256  // open challenges in all
+	maxClients     = 1024 // addresses with recent failures kept in memory
 )
 
 // Errors a sign-in can end with.
@@ -61,15 +74,27 @@ type Auth struct {
 	OnEvent func(text string)
 
 	mu          sync.Mutex
-	nonces      map[string]time.Time // nonce -> expiry
-	sessions    map[string]*session  // token -> session
-	failures    []time.Time          // recent failed attempts
-	lockedUntil time.Time
+	nonces      map[string]nonce    // nonce -> issue
+	sessions    map[string]*session // token -> session
+	clients     map[string]*client  // address -> recent failures
+	failures    []time.Time         // recent failed attempts, all addresses
+	lockedUntil time.Time           // sign-in locked for everyone
+}
+
+type nonce struct {
+	expires time.Time
+	addr    string
 }
 
 type session struct {
 	created, used time.Time
 	addr          string
+}
+
+// client is one address's failed sign-ins.
+type client struct {
+	failures    []time.Time
+	lockedUntil time.Time
 }
 
 func (a *Auth) now() time.Time {
@@ -108,11 +133,25 @@ func (a *Auth) storedHash() (string, error) {
 	return "", fmt.Errorf("%w: no %s entry", ErrNoAuth, a.User)
 }
 
+// hashKind names a crypt(3) format by its prefix ("$6$"); a hash without
+// one is traditional DES.
 func hashKind(h string) string {
-	if i := strings.Index(h[1:], "$"); strings.HasPrefix(h, "$") && i > 0 {
+	if !strings.HasPrefix(h, "$") {
+		return "DES"
+	}
+	if i := strings.Index(h[1:], "$"); i > 0 {
 		return h[:i+2]
 	}
 	return "DES"
+}
+
+// WeakHash reports whether the admin password is stored as md5-crypt
+// ($1$), which a captured sign-in lets an eavesdropper guess against
+// quickly. The page suggests signing in over the tailnet, or changing the
+// password so the router stores a stronger hash.
+func (a *Auth) WeakHash() bool {
+	h, err := a.storedHash()
+	return err == nil && hashKind(h) == "$1$"
 }
 
 // saltSpec is everything but the hash itself: "$6$rounds=5000$salt".
@@ -128,54 +167,60 @@ func (a *Auth) Available() (bool, string) {
 	return true, ""
 }
 
-// Challenge returns the salt spec and a fresh one-time nonce.
-func (a *Auth) Challenge() (spec, nonce string, err error) {
+// Challenge returns the salt spec and a fresh one-time nonce for addr.
+func (a *Auth) Challenge(addr string) (spec, nonceHex string, err error) {
 	h, err := a.storedHash()
 	if err != nil {
 		return "", "", err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.locked() {
+	if a.locked(addr) {
 		return "", "", ErrLocked
 	}
 	if a.nonces == nil {
-		a.nonces = map[string]time.Time{}
+		a.nonces = map[string]nonce{}
 	}
 	now := a.now()
-	for n, exp := range a.nonces {
-		if now.After(exp) {
+	mine := 0
+	for n, x := range a.nonces {
+		switch {
+		case now.After(x.expires):
 			delete(a.nonces, n)
+		case x.addr == addr:
+			mine++
 		}
 	}
-	if len(a.nonces) > 64 { // nobody legitimate needs this many open
+	// Nobody legitimate needs this many open.
+	if mine >= maxNoncesPer || len(a.nonces) >= maxNoncesAll {
 		return "", "", ErrLocked
 	}
-	nonce = randomHex(16)
-	a.nonces[nonce] = now.Add(nonceTTL)
-	return saltSpec(h), nonce, nil
+	nonceHex = randomHex(16)
+	a.nonces[nonceHex] = nonce{expires: now.Add(nonceTTL), addr: addr}
+	return saltSpec(h), nonceHex, nil
 }
 
 // Login checks proof = hex(HMAC-SHA256(key: crypt hash, msg: nonce)) and
-// returns a session token. The nonce is spent whatever the outcome.
-func (a *Auth) Login(nonce, proof, addr string) (string, error) {
+// returns a session token. The nonce must have been issued to addr, and is
+// spent whatever the outcome.
+func (a *Auth) Login(nonceHex, proof, addr string) (string, error) {
 	h, err := a.storedHash()
 	if err != nil {
 		return "", err
 	}
 	want := hmac.New(sha256.New, []byte(h))
-	want.Write([]byte(nonce))
+	want.Write([]byte(nonceHex))
 	got, decErr := hex.DecodeString(proof)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.locked() {
+	if a.locked(addr) {
 		return "", ErrLocked
 	}
-	exp, ok := a.nonces[nonce]
-	delete(a.nonces, nonce)
+	n, ok := a.nonces[nonceHex]
+	delete(a.nonces, nonceHex)
 	switch {
-	case !ok || a.now().After(exp):
+	case !ok || a.now().After(n.expires) || n.addr != addr:
 		return "", errBadNonce
 	case decErr != nil || len(got) != sha256.Size:
 		return "", errBadFormat
@@ -183,7 +228,7 @@ func (a *Auth) Login(nonce, proof, addr string) (string, error) {
 		a.fail(addr)
 		return "", ErrBadLogin
 	}
-	a.failures = nil
+	delete(a.clients, addr)
 	if a.sessions == nil {
 		a.sessions = map[string]*session{}
 	}
@@ -194,25 +239,65 @@ func (a *Auth) Login(nonce, proof, addr string) (string, error) {
 	return token, nil
 }
 
-// fail records a failed attempt and locks sign-in after too many. Callers hold mu.
+// fail records a failed attempt and locks sign-in after too many: for addr
+// after maxFailures, for everyone after maxFailuresAll. Callers hold mu.
 func (a *Auth) fail(addr string) {
 	now := a.now()
-	recent := a.failures[:0]
-	for _, t := range a.failures {
-		if now.Sub(t) < failWindow {
-			recent = append(recent, t)
-		}
-	}
-	a.failures = append(recent, now)
 	a.event("failed admin sign-in from " + addr)
-	if len(a.failures) >= maxFailures {
+
+	a.failures = append(recentOnly(a.failures, now), now)
+	if len(a.failures) >= maxFailuresAll {
 		a.lockedUntil = now.Add(lockFor)
 		a.failures = nil
-		a.event(fmt.Sprintf("admin sign-in locked for %v after %d failures", lockFor, maxFailures))
+		a.event(fmt.Sprintf("admin sign-in locked for everyone for %v after %d failures from several addresses", lockFor, maxFailuresAll))
+	}
+
+	if a.clients == nil {
+		a.clients = map[string]*client{}
+	}
+	for k, c := range a.clients { // forget addresses that went quiet
+		if c.failures = recentOnly(c.failures, now); len(c.failures) == 0 && !now.Before(c.lockedUntil) {
+			delete(a.clients, k)
+		}
+	}
+	c := a.clients[addr]
+	if c == nil {
+		if len(a.clients) >= maxClients {
+			// Failures from this many addresses at once are an attack.
+			a.lockedUntil = now.Add(lockFor)
+			return
+		}
+		c = &client{}
+		a.clients[addr] = c
+	}
+	c.failures = append(c.failures, now)
+	if len(c.failures) >= maxFailures {
+		c.lockedUntil = now.Add(lockFor)
+		c.failures = nil
+		a.event(fmt.Sprintf("admin sign-in locked for %s for %v after %d failures", addr, lockFor, maxFailures))
 	}
 }
 
-func (a *Auth) locked() bool { return a.now().Before(a.lockedUntil) }
+// recentOnly keeps the times within failWindow of now.
+func recentOnly(ts []time.Time, now time.Time) []time.Time {
+	out := ts[:0]
+	for _, t := range ts {
+		if now.Sub(t) < failWindow {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// locked reports whether addr may not sign in now. Callers hold mu.
+func (a *Auth) locked(addr string) bool {
+	now := a.now()
+	if now.Before(a.lockedUntil) {
+		return true
+	}
+	c := a.clients[addr]
+	return c != nil && now.Before(c.lockedUntil)
+}
 
 // event reports outside the lock's critical work; OnEvent must not call back.
 func (a *Auth) event(text string) {
@@ -221,7 +306,10 @@ func (a *Auth) event(text string) {
 	}
 }
 
-// Session reports whether r carries a live session, refreshing it.
+// Session reports whether r carries a live session from the address that
+// signed in, refreshing it. The same cookie from another address is
+// refused but leaves the session alone, so a copied cookie cannot sign
+// the admin out either.
 func (a *Auth) Session(r *http.Request) bool {
 	if a == nil {
 		return false
@@ -230,24 +318,39 @@ func (a *Auth) Session(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
+	addr := peerAddr(r)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, ok := a.sessions[c.Value]
+	if !ok {
+		return false
+	}
 	now := a.now()
-	if !ok || now.Sub(s.used) > sessionIdle || now.Sub(s.created) > sessionMax {
+	if now.Sub(s.used) > sessionIdle || now.Sub(s.created) > sessionMax {
 		delete(a.sessions, c.Value)
+		return false
+	}
+	if s.addr != addr {
 		return false
 	}
 	s.used = now
 	return true
 }
 
-// Logout ends the session r carries.
+// Logout ends the session r carries, when r comes from its address.
 func (a *Auth) Logout(r *http.Request) {
-	if c, err := r.Cookie(sessionCookie); err == nil && a != nil {
-		a.mu.Lock()
+	if a == nil {
+		return
+	}
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return
+	}
+	addr := peerAddr(r)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s, ok := a.sessions[c.Value]; ok && s.addr == addr {
 		delete(a.sessions, c.Value)
-		a.mu.Unlock()
 	}
 }
 

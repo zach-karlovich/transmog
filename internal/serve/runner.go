@@ -46,11 +46,19 @@ func (p *Progress) clone() Progress {
 // in flight. (A plain request during any run simply joins it.)
 var ErrBusy = errors.New("a run is in progress")
 
-// CooldownError is returned when a speed test was run too recently.
-type CooldownError struct{ Retry time.Duration }
+// CooldownError is returned when a speed test, or a run asked for from the
+// page, comes too soon after the last one.
+type CooldownError struct {
+	Retry time.Duration
+	Speed bool // the speed test's cooldown, not the plain run's
+}
 
 func (e CooldownError) Error() string {
-	return fmt.Sprintf("speed test ran recently; try again in %s", e.Retry.Round(time.Second))
+	wait := max(e.Retry.Round(time.Second), time.Second)
+	if e.Speed {
+		return fmt.Sprintf("speed test ran recently; try again in %s", wait)
+	}
+	return fmt.Sprintf("the checks just ran; try again in %s", wait)
 }
 
 // Runner makes sure only one run happens at a time and tells the hub about
@@ -64,22 +72,34 @@ type Runner struct {
 	// SpeedCooldown is the minimum gap between speed tests, which each move
 	// 50-150 MB: protection against a double click burning hotel data.
 	SpeedCooldown time.Duration
+	// RunCooldown is the minimum gap between the end of one run and a
+	// plain run asked for from the page (Request), so the button cannot
+	// keep the router probing nonstop.
+	RunCooldown time.Duration
 
 	mu        sync.Mutex
 	cur       *Progress
 	done      chan struct{} // closed when cur finishes
 	lastSpeed time.Time
+	lastEnd   time.Time
 }
 
 // NewRunner returns a runner. ctx bounds every run.
 func NewRunner(ctx context.Context, run RunFunc, store *Store, hub *Hub) *Runner {
-	return &Runner{run: run, store: store, hub: hub, base: ctx, now: time.Now, SpeedCooldown: 2 * time.Minute}
+	return &Runner{run: run, store: store, hub: hub, base: ctx, now: time.Now,
+		SpeedCooldown: 2 * time.Minute, RunCooldown: 30 * time.Second}
 }
+
+// Request starts a run for the page's button. It is Trigger("button",
+// speed), except that a plain run also waits out RunCooldown.
+func (r *Runner) Request(speed bool) error { return r.trigger("button", speed, true) }
 
 // Trigger starts a run unless one is already going, in which case a plain
 // request joins it. trigger names the cause for the report and the page
 // ("schedule", "button", "wan-up", "start").
-func (r *Runner) Trigger(trigger string, speed bool) error {
+func (r *Runner) Trigger(trigger string, speed bool) error { return r.trigger(trigger, speed, false) }
+
+func (r *Runner) trigger(trigger string, speed, button bool) error {
 	r.mu.Lock()
 	if r.cur != nil {
 		busy := speed && !r.cur.Speed
@@ -92,9 +112,14 @@ func (r *Runner) Trigger(trigger string, speed bool) error {
 	if speed {
 		if wait := r.lastSpeed.Add(r.SpeedCooldown).Sub(r.now()); !r.lastSpeed.IsZero() && wait > 0 {
 			r.mu.Unlock()
-			return CooldownError{Retry: wait}
+			return CooldownError{Retry: wait, Speed: true}
 		}
 		r.lastSpeed = r.now()
+	} else if button && !r.lastEnd.IsZero() {
+		if wait := r.lastEnd.Add(r.RunCooldown).Sub(r.now()); wait > 0 {
+			r.mu.Unlock()
+			return CooldownError{Retry: wait}
+		}
 	}
 	r.cur = &Progress{Running: true, Speed: speed, Trigger: trigger, StartedAt: r.now().UTC()}
 	r.done = make(chan struct{})
@@ -134,6 +159,7 @@ func (r *Runner) execute(speed bool) {
 	}
 	r.mu.Lock()
 	r.cur = nil
+	r.lastEnd = r.now()
 	close(r.done)
 	r.mu.Unlock()
 	var point *SpeedPoint

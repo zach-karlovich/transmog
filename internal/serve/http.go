@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -229,6 +230,18 @@ func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	if latest, ok := h.store.Latest(); ok {
 		b.Latest = &latest
 	}
+	if h.masking() {
+		if b.Latest != nil {
+			m := maskReport(*b.Latest)
+			b.Latest = &m
+		}
+		for i := range b.Journal {
+			b.Journal[i].Text = checks.MaskPublicIPs(b.Journal[i].Text)
+		}
+		for i := range b.SpeedHistory {
+			b.SpeedHistory[i].Uplink = maskUplink(b.SpeedHistory[i].Uplink)
+		}
+	}
 	// json.Marshal escapes <, > and &, so the data cannot close the script
 	// element it is placed in.
 	data, err := json.Marshal(b)
@@ -298,11 +311,51 @@ func (h *Handler) serveRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{"no such run"})
 		return
 	}
+	if h.masking() {
+		report = maskReport(report)
+	}
 	writeJSON(w, http.StatusOK, report)
+}
+
+// masking reports whether page.mask_ips is on now. Runs are masked when
+// they are made; masking again on the way out also covers runs kept from
+// before it was turned on (masking is idempotent).
+func (h *Handler) masking() bool {
+	return h.site.Config.Current != nil && h.site.Config.Current().Page.MaskIPs
+}
+
+// maskReport returns a masked copy of r; the stored report is unchanged.
+func maskReport(r checks.Report) checks.Report {
+	r.Results = append([]checks.Result(nil), r.Results...)
+	r.ConfigErrors = append([]string(nil), r.ConfigErrors...)
+	if r.Uplink != nil {
+		u := *r.Uplink
+		r.Uplink = &u
+	}
+	checks.MaskReport(&r)
+	return r
+}
+
+// maskUplink returns a masked copy of u: the network name, and the
+// gateway in case it is a public address.
+func maskUplink(u *checks.Uplink) *checks.Uplink {
+	if u == nil {
+		return nil
+	}
+	c := *u
+	checks.MaskUplink(&c)
+	return &c
 }
 
 type apiError struct {
 	Error string `json:"error"`
+}
+
+// cooldownReply answers a run asked for too soon: the page shows Error and
+// may count down RetryS.
+type cooldownReply struct {
+	Error  string `json:"error"`
+	RetryS int    `json:"retry_s"`
 }
 
 func (h *Handler) startRun(w http.ResponseWriter, r *http.Request) {
@@ -321,12 +374,13 @@ func (h *Handler) startRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	err = h.runner.Trigger("button", req.Speed)
+	err = h.runner.Request(req.Speed)
 	var cool CooldownError
 	switch {
 	case errors.As(err, &cool):
-		w.Header().Set("Retry-After", strconv.Itoa(int(cool.Retry.Seconds()+0.5)))
-		writeJSON(w, http.StatusTooManyRequests, apiError{err.Error()})
+		retry := max(1, int(math.Ceil(cool.Retry.Seconds())))
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		writeJSON(w, http.StatusTooManyRequests, cooldownReply{Error: err.Error(), RetryS: retry})
 	case errors.Is(err, ErrBusy):
 		writeJSON(w, http.StatusConflict, apiError{"checks are running; start the speed test when they finish"})
 	case err != nil:

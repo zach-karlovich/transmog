@@ -34,11 +34,17 @@ type settingsEnv struct {
 	events  []string
 }
 
-func newSettingsEnv(t *testing.T) *settingsEnv {
+// newSettingsEnv serves a router-scope handler with sign-in against a
+// shadow file holding testHash. opts adjust the Site before it is used.
+func newSettingsEnv(t *testing.T, opts ...func(*Site)) *settingsEnv {
+	return newSettingsEnvHash(t, testHash, opts...)
+}
+
+func newSettingsEnvHash(t *testing.T, hash string, opts ...func(*Site)) *settingsEnv {
 	t.Helper()
 	dir := t.TempDir()
 	shadow := filepath.Join(dir, "shadow")
-	os.WriteFile(shadow, []byte("daemon:*:0:0:99999:7:::\nroot:"+testHash+":19000:0:99999:7:::\n"), 0o600)
+	os.WriteFile(shadow, []byte("daemon:*:0:0:99999:7:::\nroot:"+hash+":19000:0:99999:7:::\n"), 0o600)
 	path := filepath.Join(dir, "config.json")
 	os.WriteFile(path, []byte(`{"expected_egress": "home"}`), 0o600)
 	cur, _, _, err := config.Load(path)
@@ -49,7 +55,7 @@ func newSettingsEnv(t *testing.T) *settingsEnv {
 	e := &settingsEnv{path: path}
 	g := newGatedRun()
 	r, store, hub := newTestRunner(t, g)
-	h, err := NewHandler(testWeb, r, store, hub, Site{
+	site := Site{
 		Version: "test", Scope: checks.ScopeRouter, Interval: 15 * time.Minute,
 		Config: ConfigSource{
 			Current: func() *config.Config { return cur },
@@ -67,7 +73,11 @@ func newSettingsEnv(t *testing.T) *settingsEnv {
 			e.events = append(e.events, s)
 			e.mu.Unlock()
 		}},
-	})
+	}
+	for _, o := range opts {
+		o(&site)
+	}
+	h, err := NewHandler(testWeb, r, store, hub, site)
 	if err != nil {
 		t.Fatal(err)
 	}

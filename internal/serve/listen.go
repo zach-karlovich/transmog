@@ -17,7 +17,9 @@ import (
 
 // ValidListenAddr enforces "never WAN": a listen address must be a specific
 // loopback, private (RFC 1918 / ULA) or tailnet address. Wildcards are
-// refused, because on the router 0.0.0.0 includes the WAN interface.
+// refused, because on the router 0.0.0.0 includes the WAN interface. The
+// range is only the first test: Listeners also checks which interface
+// holds the address (bind.go), because the WAN can use these ranges too.
 func ValidListenAddr(ap netip.AddrPort) error {
 	a := ap.Addr().Unmap()
 	switch {
@@ -32,10 +34,11 @@ func ValidListenAddr(ap netip.AddrPort) error {
 }
 
 // Discover returns addresses and host names that should be served but may
-// appear later, such as the Beryl's tailnet IP once Tailscale is up.
+// appear later, such as the router's tailnet IP once Tailscale is up.
 type Discover func() (addrs []netip.Addr, names []string)
 
-// retryEvery is how often a failed bind or discovery is retried.
+// retryEvery is how often a failed bind or discovery is retried, and how
+// often bound addresses are checked against the interface table again.
 const retryEvery = 30 * time.Second
 
 // Listeners binds the HTTP server to fixed addresses and to whatever
@@ -47,16 +50,46 @@ type Listeners struct {
 	Hosts    *HostSet
 	Port     uint16
 	Discover Discover // optional
+	// Check vets an address against the live interface table before every
+	// bind and, while it is served, every retry interval: an address that
+	// fails it is closed. nil allows whatever ValidListenAddr allows.
+	Check func(netip.AddrPort) error
+	// Fixed are the addresses served from the start.
+	Fixed []netip.AddrPort
+
+	every time.Duration // retryEvery; tests shorten it
 
 	mu    sync.Mutex
-	bound map[netip.AddrPort]bool
+	bound map[netip.AddrPort]bool         // managed by a start goroutine
+	live  map[netip.AddrPort]net.Listener // listening now
 	wg    sync.WaitGroup
 }
 
+// NewListeners decides where the page is served. On the router: the LAN
+// address and, as they appear, the router's own tailnet addresses, each
+// only while it is not on an uplink. Elsewhere: loopback. listen, when not
+// empty, replaces the defaults (the same checks still apply).
+func NewListeners(srv *http.Server, hosts *HostSet, port uint16, router bool, lan netip.Addr, listen []netip.AddrPort) *Listeners {
+	l := &Listeners{Server: srv, Hosts: hosts, Port: port, Check: bindCheck(router), Fixed: listen}
+	if len(l.Fixed) == 0 {
+		if router {
+			l.Fixed = []netip.AddrPort{netip.AddrPortFrom(lan, port)}
+			l.Discover = DiscoverTailnet
+		} else {
+			l.Fixed = []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)}
+		}
+	}
+	return l
+}
+
 // Run serves until ctx is done, then shuts the server down.
-func (l *Listeners) Run(ctx context.Context, fixed []netip.AddrPort) {
+func (l *Listeners) Run(ctx context.Context) {
+	if l.every == 0 {
+		l.every = retryEvery
+	}
 	l.bound = map[netip.AddrPort]bool{}
-	for _, ap := range fixed {
+	l.live = map[netip.AddrPort]net.Listener{}
+	for _, ap := range l.Fixed {
 		l.start(ctx, ap)
 	}
 	if l.Discover != nil {
@@ -64,6 +97,13 @@ func (l *Listeners) Run(ctx context.Context, fixed []netip.AddrPort) {
 		go func() {
 			defer l.wg.Done()
 			l.discover(ctx)
+		}()
+	}
+	if l.Check != nil {
+		l.wg.Add(1)
+		go func() {
+			defer l.wg.Done()
+			l.recheck(ctx)
 		}()
 	}
 	<-ctx.Done()
@@ -82,15 +122,47 @@ func (l *Listeners) discover(ctx context.Context) {
 		for _, a := range addrs {
 			l.start(ctx, netip.AddrPortFrom(a, l.Port))
 		}
-		select {
-		case <-ctx.Done():
+		if !sleepCtx(ctx, l.every) {
 			return
-		case <-time.After(retryEvery):
 		}
 	}
 }
 
-// start binds ap in the background unless it is already bound or invalid.
+// recheck closes any listener whose address the check now refuses (the
+// interface table changed under it, say an uplink took the address). Its
+// start goroutine then waits for the address to pass again.
+func (l *Listeners) recheck(ctx context.Context) {
+	for sleepCtx(ctx, l.every) {
+		l.mu.Lock()
+		live := make(map[netip.AddrPort]net.Listener, len(l.live))
+		for ap, ln := range l.live {
+			live[ap] = ln
+		}
+		l.mu.Unlock()
+		for ap, ln := range live {
+			if err := l.Check(ap); err != nil && !errors.Is(err, errNotLocal) {
+				log.Printf("transmog: stopped serving %s: %v", ap, err)
+				l.Hosts.Remove(ap.String())
+				_ = ln.Close()
+			}
+		}
+	}
+}
+
+// vet applies ValidListenAddr and the interface check.
+func (l *Listeners) vet(ap netip.AddrPort) error {
+	if err := ValidListenAddr(ap); err != nil {
+		return err
+	}
+	if l.Check != nil {
+		return l.Check(ap)
+	}
+	return nil
+}
+
+// start serves ap in the background unless it is already managed or
+// invalid. The goroutine binds once the address passes the checks, and
+// binds again if its listener is closed by recheck.
 func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 	if err := ValidListenAddr(ap); err != nil {
 		log.Printf("transmog: %v", err)
@@ -107,28 +179,62 @@ func (l *Listeners) start(ctx context.Context, ap netip.AddrPort) {
 	l.wg.Add(1)
 	go func() {
 		defer l.wg.Done()
-		logged := false
+		last := ""
 		for {
-			ln, err := listenTCP(ctx, ap)
+			err := l.vet(ap)
+			var ln net.Listener
 			if err == nil {
-				l.allowHost(ap)
-				log.Printf("transmog: serving http://%s", ap)
-				if err := l.Server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-					log.Printf("transmog: serve %s: %v", ap, err)
+				ln, err = listenTCP(ctx, ap)
+			}
+			if err != nil {
+				if msg := err.Error(); msg != last {
+					log.Printf("transmog: not serving %s yet: %v (checking every %s)", ap, err, l.every)
+					last = msg
 				}
+				if !sleepCtx(ctx, l.every) {
+					return
+				}
+				continue
+			}
+			last = ""
+			l.setLive(ap, ln)
+			l.allowHost(ap)
+			log.Printf("transmog: serving http://%s", ap)
+			err = l.Server.Serve(ln)
+			l.setLive(ap, nil)
+			if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
 				return
 			}
-			if !logged {
-				log.Printf("transmog: listen %s: %v (retrying every %s)", ap, err, retryEvery)
-				logged = true
+			if !errors.Is(err, net.ErrClosed) {
+				log.Printf("transmog: serve %s: %v", ap, err)
 			}
-			select {
-			case <-ctx.Done():
+			if !sleepCtx(ctx, l.every) {
 				return
-			case <-time.After(retryEvery):
 			}
 		}
 	}()
+}
+
+func (l *Listeners) setLive(ap netip.AddrPort, ln net.Listener) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ln == nil {
+		delete(l.live, ap)
+	} else {
+		l.live[ap] = ln
+	}
+}
+
+// sleepCtx waits d, or returns false once ctx is done.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // listenTCP opens a plain TCP listener. Go listens with Multipath TCP by

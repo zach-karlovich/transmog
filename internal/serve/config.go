@@ -49,6 +49,10 @@ type editState struct {
 	Reason    string `json:"reason,omitempty"`
 	SignedIn  bool   `json:"signed_in"`
 	Backup    bool   `json:"backup"` // a previous version can be restored
+	// WeakHash: the admin password is stored as md5-crypt, so a sign-in
+	// captured on a shared network is quick to guess offline. The page
+	// suggests signing in over the tailnet or a trusted LAN.
+	WeakHash bool `json:"weak_hash"`
 }
 
 func (h *Handler) editState(r *http.Request) editState {
@@ -62,6 +66,7 @@ func (h *Handler) editState(r *http.Request) editState {
 		e.Reason = why
 	default:
 		e.Available = true
+		e.WeakHash = h.auth.WeakHash()
 	}
 	if _, err := os.Stat(h.site.Config.Path + ".bak"); err == nil {
 		e.Backup = true
@@ -271,8 +276,8 @@ func clientAddr(r *http.Request) string { return peerAddr(r) }
 
 // ---- sign-in ------------------------------------------------------------
 
-func (h *Handler) serveChallenge(w http.ResponseWriter, _ *http.Request) {
-	spec, nonce, err := h.auth.Challenge()
+func (h *Handler) serveChallenge(w http.ResponseWriter, r *http.Request) {
+	spec, nonce, err := h.auth.Challenge(clientAddr(r))
 	switch {
 	case errors.Is(err, ErrLocked):
 		writeJSON(w, http.StatusTooManyRequests, apiError{err.Error()})
