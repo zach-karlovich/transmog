@@ -232,3 +232,32 @@ func TestRouterDetectorRouterOnly(t *testing.T) {
 		t.Fatal("the router must detect its own LAN address")
 	}
 }
+
+// The kill switch vital is read from fail-closed, not copied from the
+// setting: a setting that is on with its rules missing shows "off".
+func TestKillSwitchState(t *testing.T) {
+	fc := func(status checks.Status, value string) []checks.Result {
+		return []checks.Result{{ID: "egress-ipv4", Status: checks.Pass, Value: "fail-closed"}, {ID: "fail-closed", Status: status, Value: value}}
+	}
+	for _, c := range []struct {
+		setting bool
+		results []checks.Result
+		want    string
+	}{
+		{true, fc(checks.Pass, "fail-closed"), "on"},
+		{false, fc(checks.Pass, "fail-closed"), "on"},
+		{true, fc(checks.Warn, "fail-closed, unmodeled mark"), "on"},
+		{true, fc(checks.Warn, "tunnel down, LAN held"), "on"},
+		{false, fc(checks.Pass, "in tunnel"), "off"},
+		{true, fc(checks.Fail, "fail-open"), "off"},
+		{false, fc(checks.Warn, "tunnel down"), "off"},
+		{true, fc(checks.Fail, "leaking now"), "on (setting)"},
+		{false, fc(checks.Warn, "rules unreadable"), "off (setting)"},
+		{true, fc(checks.Skip, "fail-closed"), "on (setting)"},
+		{false, nil, "off (setting)"},
+	} {
+		if got := killSwitchState(c.setting, c.results); got != c.want {
+			t.Errorf("setting %v, %v: got %q, want %q", c.setting, c.results, got, c.want)
+		}
+	}
+}

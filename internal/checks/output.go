@@ -44,9 +44,12 @@ type Report struct {
 	// Fixes are settings the run found out of date that belong to no one
 	// check (the router's exit node setting, read before the checks ran).
 	Fixes []Fix `json:"fixes,omitempty"`
-	// KillSwitch is the kill switch setting the run ran under, "on" or
-	// "off" (router scope only): a fact the page shows as a vital, since
-	// it decides what a tunnel drop does to the LAN.
+	// KillSwitch is what a tunnel drop does to the LAN, as fail-closed read
+	// it from the routing rules: "on" (held) or "off" (it leaks), or the
+	// setting labeled as one, "on (setting)" or "off (setting)", when
+	// fail-closed could not tell. Router scope under the home profile
+	// only; the page shows it as a vital. Runs before 2026-10 stored the
+	// setting as "on" or "off" in every mode.
 	KillSwitch string `json:"kill_switch,omitempty"`
 }
 

@@ -43,7 +43,8 @@ one. Existing configs load unchanged.
 - **`--keep 0` keeps every run,** the default off the router; the router still keeps 96.
 - **The installer notes a missing CA bundle** and names the package.
 - **Page and names:** "Firewall to the WAN" (was "Open ports"), "Public IP and leaks" and "Router
-  security" everywhere, verdict titles without config keys, the kill switch as a vital, speed as
+  security" everywhere, verdict titles without config keys, the kill switch as a vital (under `home` only, read from
+  the routing rules that `fail-closed` checks, or labeled "setting" when it could not tell), speed as
   "43 down · 36 up Mbps" with the reason for its color, health rows no longer painted red inside
   protection sections, column heads on both strips (kept on phones), the speed test's cost in
   words next to the button, and error messages that say what to do next.

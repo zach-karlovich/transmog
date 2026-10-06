@@ -524,9 +524,20 @@
       const m = ping.value.match(/^([\d.]+)\s*ms/);
       add("Home", m ? m[1] + " ms" : ping.value, "", ping.status === "pass" ? "" : ping.status);
     }
-    // What a tunnel drop does to the LAN: with the kill switch off, traffic
-    // uses the hotel network until Tailscale is back.
-    if (report.kill_switch) add("Kill switch", report.kill_switch, report.kill_switch === "off" ? "leaks if the tunnel drops" : "");
+    // What a tunnel drop does to the LAN, as fail-closed read it from the
+    // routing rules; "(setting)" when it could not tell. Only under home,
+    // and not once the router has been switched away from home.
+    const ks = report.kill_switch;
+    if (ks && report.expected_egress === "home" && (!want || want.profile === "home")) {
+      const fc = resultOf(report, "fail-closed");
+      const cls = fc && (fc.status === "fail" || fc.status === "warn") ? fc.status : "";
+      const setting = / \(setting\)$/.test(ks);
+      const on = ks.startsWith("on");
+      let note = on ? "" : "leaks if the tunnel drops";
+      if (!on && !setting && fc && fc.status === "fail") note = "set on, rules missing";
+      if (setting) note = "setting" + (note ? ", " + note : ", not verified");
+      add("Kill switch", on ? "on" : "off", note, cls);
+    }
     const sp = state.speed.length ? state.speed[state.speed.length - 1] : null;
     if (sp && sp.metrics && isNum(sp.metrics.down_mbps)) {
       const k4 = SPEED_MARKS.min_4k_mbps || 0, k1080 = SPEED_MARKS.min_1080p_mbps || 0;

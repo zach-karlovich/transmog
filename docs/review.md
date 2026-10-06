@@ -233,8 +233,11 @@ something needs attention and that every number carries a label.
   ink with a small "health" tag, the section keeps its mark and its summary says "(health)", and
   the red row appears once, in Health. Files: `internal/web/app.js`, `internal/web/app.css`.
 - **The kill switch is a vital.** It was buried in a section value that truncated at "in tunnel
-  (kill swi…". The vitals row now shows "Kill switch: off, leaks if the tunnel drops" (or "on"), and
-  the fail-closed value is just "in tunnel"; the explanation stays in its detail. Files:
+  (kill swi…". Under `home`, the vitals row now shows "Kill switch: off, leaks if the tunnel drops"
+  (or "on"), read from what `fail-closed` found in the routing rules, not copied from the setting:
+  a kill switch that is set on with its rules missing shows "off" in red. When `fail-closed` could
+  not tell, the vital shows the setting and says so. The fail-closed value is just "in tunnel"; the
+  explanation stays in its detail. Files:
   `internal/checks/output.go`, `internal/agent/agent.go`, `internal/checks/failclosed.go`.
 - **Numbers with labels.** The speed vital reads "43 down · 36 up Mbps, below 4K" instead of
   "43 / 36 Mbps" in an unexplained color. Section counts carry "6 of 7 passed" for a pointer or a
