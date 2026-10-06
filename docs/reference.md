@@ -206,9 +206,11 @@ sh install.sh [options] [target]
 - **Config:** a first install copies `config.local.json` when there is one next to the script.
   Otherwise there is none, and transmog runs with defaults.
 - After installing, it restarts the service, waits for the page to listen, and prints its address.
-- **CA bundle:** the public IP observers and the firmware check use HTTPS. GL firmware ships the
-  bundle; on a plain OpenWrt build without `/etc/ssl/certs/ca-certificates.crt` the installer says
-  so and those checks warn until `opkg install ca-bundle`.
+- **CA certificates:** the public IP observers and the firmware check use HTTPS. transmog reads
+  `/etc/ssl/certs/ca-certificates.crt` or the per-certificate files OpenWrt's `ca-certificates`
+  package puts in `/etc/ssl/certs/`. GL firmware ships them; on a plain OpenWrt build with neither,
+  the installer says so and those checks warn until `opkg install ca-bundle` (`apk add ca-bundle`
+  on OpenWrt 25 and later).
 
 ## Makefile
 
