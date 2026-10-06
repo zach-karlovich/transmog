@@ -84,6 +84,6 @@ description = "A tailnet DNS name (MagicDNS), which identifies an account"
 regex = '''(?i)\b[a-z0-9-]+\.ts\.net\b'''
 keywords = ["ts.net"]
   [[rules.allowlists]]
-  description = "example tailnet"
+  description = "example tailnets (ours and a stand-in foreign one) and Mullvad's shared domain"
   regexTarget = "match"
-  regexes = ['''(?i)\btail1234\.ts\.net$''']
+  regexes = ['''(?i)\b(tail1234|tail5678|mullvad)\.ts\.net$''']

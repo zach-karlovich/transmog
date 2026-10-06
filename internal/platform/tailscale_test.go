@@ -48,11 +48,11 @@ func TestParseTailscaleStatus(t *testing.T) {
 
 func TestParseTailscalePeers(t *testing.T) {
 	doc := `{"Peer":{"k1":{"HostName":"exit-node","DNSName":"exit-node.tail1234.ts.net.","TailscaleIPs":["100.64.0.20"],"Online":true,"ExitNode":true,"CurAddr":"203.0.113.7:41641","UserID":1,"Tags":["tag:server"]},
-	"k2":{"HostName":"air","DNSName":"air.tail5678.ts.net.","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false,"CurAddr":"","UserID":2,"ShareeNode":true,"AltSharerUserID":3},
+	"k2":{"HostName":"annex","DNSName":"annex.tail5678.ts.net.","TailscaleIPs":["100.64.0.30","fd7a:115c:a1e0::3"],"Online":false,"CurAddr":"","UserID":2,"ShareeNode":true,"AltSharerUserID":3},
 	"k3":{"HostName":"us-nyc-wg-301","DNSName":"us-nyc-wg-301.mullvad.ts.net.","TailscaleIPs":["100.64.0.40"],"Online":true,"ExitNodeOption":true,"UserID":4,"Location":{"Country":"USA","CountryCode":"US","City":"New York","CityCode":"NYC","Priority":100}},
 	"k4":{"HostName":"plain","DNSName":"plain.tail1234.ts.net.","TailscaleIPs":["100.64.0.50"],"Online":true,"UserID":1,"Location":null}}}`
 	ps, err := ParseTailscalePeers(strings.NewReader(doc))
-	if err != nil || len(ps) != 4 || ps[0].HostName != "air" || ps[0].Online || len(ps[0].Addrs) != 2 || !ps[1].Online {
+	if err != nil || len(ps) != 4 || ps[0].HostName != "annex" || ps[0].Online || len(ps[0].Addrs) != 2 || !ps[1].Online {
 		t.Fatalf("got %+v %v", ps, err)
 	}
 	if !ps[1].ExitNode || ps[1].CurAddr != netip.MustParseAddrPort("203.0.113.7:41641") || ps[0].CurAddr.IsValid() {
@@ -61,7 +61,7 @@ func TestParseTailscalePeers(t *testing.T) {
 	if ps[1].UserID != 1 || len(ps[1].Tags) != 1 || ps[1].ShareeNode || ps[1].AltSharerUserID != 0 || ps[0].UserID != 2 {
 		t.Errorf("owners: %+v", ps)
 	}
-	if !ps[0].ShareeNode || ps[0].AltSharerUserID != 3 || ps[0].DNSName != "air.tail5678.ts.net" || ps[1].DNSName != "exit-node.tail1234.ts.net" {
+	if !ps[0].ShareeNode || ps[0].AltSharerUserID != 3 || ps[0].DNSName != "annex.tail5678.ts.net" || ps[1].DNSName != "exit-node.tail1234.ts.net" {
 		t.Errorf("sharing: %+v", ps)
 	}
 	if !ps[3].Location || ps[1].Location || ps[2].Location {
