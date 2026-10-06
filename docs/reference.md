@@ -131,15 +131,20 @@ length of the test, devices have either no internet (the kill switch held) or un
 - **HTTPS over the tailnet:** when the tailnet issues HTTPS certificates (Tailscale admin console,
   DNS, **Enable HTTPS**), the router asks its own tailscaled for the certificate of its MagicDNS
   name and serves `https://<router>.<tailnet>.ts.net:8088/` on the tailnet address, re-reading the
-  certificate daily. Without one, that address stays plain HTTP (Tailscale encrypts it on the wire
-  either way). The LAN address is always plain HTTP: no name a browser trusts points at it.
+  certificate daily in the background. Over the tailnet, the bare IP (`http://100.x.y.z:8088/`)
+  and the short name (`http://<router>:8088/`) redirect to that full HTTPS name, keeping the path.
+  Without a certificate, or once the one held is within 6 hours of expiry or no longer matches the
+  router's name, that address serves plain HTTP (Tailscale encrypts it on the wire either way) and
+  moves back to HTTPS by itself when a new one arrives. The LAN address is always plain HTTP: no
+  name a browser trusts points at it.
 - **When it runs:** at start, every 15 minutes, when the uplink or the tunnel changes, when the exit
   node setting changes, after a settings save, every 30 seconds while a login page is in the way,
   and when you press **Run checks**. Runs never overlap.
 - **Run checks** can be pressed again 30 seconds after the last run ends; sooner, the page shows how
   long to wait (the API answers `429 Too Many Requests`). **Speed test** has a 2 minute cooldown
   and, on the router, needs the admin signed in (Settings): it moves 50 to 150 MB through the
-  uplink, which is not something any device on the LAN should be able to start.
+  uplink, which is not something any device on the LAN should be able to start. On a router with
+  no admin password, nobody can sign in, so the speed test asks for one to be set first.
 - **What the headline claims:** only what a finished run proved for the router's current setting.
   On GL.iNet the page reads the exit node setting and the side switch every 2 seconds, so a flip
   toward the dot reads "Not protected: direct mode" at once, and a flip back reads "Checking
@@ -163,7 +168,9 @@ The page has no login for reading, so the server guards every request:
   is believed only on connections from the router itself.
 
 Sign-in and its limits over plain HTTP are covered in [configuration.md](configuration.md#the-settings-page)
-and [SECURITY.md](../SECURITY.md).
+and [SECURITY.md](../SECURITY.md). After a failed sign-in, attempts wait 1 second, doubling with
+each further recent failure up to 30 seconds; the LAN and the tailnet are held separately, so
+someone on the Wi-Fi cannot keep you from signing in over the tailnet.
 
 ### Cost
 

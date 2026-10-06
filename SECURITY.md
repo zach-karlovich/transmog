@@ -50,10 +50,22 @@ modeled on GL.iNet's own: the browser proves it knows the password with an
 HMAC over a one-time nonce, keyed with the password's crypt(3) hash. The
 router's stored hash never leaves it. Sessions live in memory only, expire
 after 15 idle minutes (12 hours at most), and are valid only from the
-address that signed in. Failed attempts lock sign-in for that address after
-5 tries in 5 minutes, and every failure, from any address, holds sign-in
-for one second for everyone, so a flood from many addresses cannot guess
-faster than one try a second.
+address that signed in.
+
+**Guessing is slow, and the LAN cannot lock out the tailnet.** Failed
+attempts lock sign-in for that address after 5 tries in 5 minutes. Because
+one device can claim many addresses, each path into the router (the LAN,
+and the tailnet, told apart by the client's address) also has a hold shared
+by every address on it: after a failure, attempts on that path wait 1
+second, doubling with each further failure in the last 5 minutes up to 30
+seconds. Guessing from any number of addresses is therefore held to at most
+14 tries in the first 5 minutes and about 10 in every 5 minutes after that,
+on each path. The paths are separate, so failures on the LAN never hold
+sign-in over the tailnet. A held attempt answers `429` with `Retry-After`
+and keeps its challenge; the page waits and tries once more. Open
+challenges are capped at 8 per address and 256 per path; when a path's pool
+is full, the address holding the most loses its oldest challenge, so a
+newcomer is never refused.
 
 **The stored hash is the secret.** Because the proof is keyed with the
 crypt(3) hash, anyone holding the hash can sign in without knowing the
@@ -86,10 +98,14 @@ encrypted Wi-Fi with no WPS. Recommendations:
 **HTTPS on the tailnet address.** When the tailnet has HTTPS certificates
 turned on, the router asks its own tailscaled for a certificate for its
 tailnet name and serves the page over TLS on the Tailscale address. The
-certificate is renewed by tailscaled and re-read daily. Sessions issued over
-TLS are marked `Secure` and are never accepted over plain HTTP. Without a
-certificate the tailnet address stays plain HTTP, which Tailscale still
-encrypts on the wire. The LAN address is always plain HTTP.
+certificate is renewed by tailscaled and re-read daily. One within 6 hours
+of expiry, or not for the router's current tailnet name, is no longer
+served: the address falls back to plain HTTP until a new one arrives.
+Plain HTTP sent to the HTTPS address (the bare tailnet IP, the short name)
+is redirected to `https://<full name>:8088/`. Sessions issued over TLS are
+marked `Secure` and are never accepted, or signed out, over plain HTTP.
+Without a certificate the tailnet address stays plain HTTP, which Tailscale
+still encrypts on the wire. The LAN address is always plain HTTP.
 
 **The installer trusts GitHub.** `install.sh` and the release archive reach
 you over HTTPS from GitHub; that connection is the trust anchor. The
