@@ -1,9 +1,13 @@
 #!/bin/sh /etc/rc.common
-# transmog: privacy and security checks for the travel router, with a status
-# page on the LAN (192.168.8.1:8088) and the tailnet. Never bound to the WAN.
+# transmog: privacy and security checks for the router, with a status page
+# on the LAN address (port 8088) and, when there is one, the tailnet address.
+# Never bound to the WAN.
 #
 #   /etc/init.d/transmog start|stop|restart|enable|disable
 #   /etc/init.d/transmog kick     run the checks now (the WAN hotplug uses this)
+
+# rc.common reads the variables below.
+# shellcheck disable=SC2034
 
 START=99
 STOP=10
