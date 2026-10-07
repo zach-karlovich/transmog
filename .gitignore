@@ -8,6 +8,7 @@ config.local.json
 *.local.json
 !*.local.json.example
 CLAUDE.local.md
+*.local.html
 .env
 .env.*
 !.env.example
