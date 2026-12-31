@@ -4,9 +4,14 @@ BINARY  := transmog
 PKG     := ./cmd/transmog
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
+# nethttpomithttp2 leaves HTTP/2 out of net/http: nothing here uses it (the
+# page and every probe speak HTTP/1.1) and it is about 600 KB of the
+# binary. vet and the tests use the same tag, so what is tested is what ships.
+TAGS := nethttpomithttp2
+
 # Static, reproducible, stripped builds. -mod=readonly refuses to touch
 # go.mod/go.sum, so a build can never pull in an unpinned dependency.
-GOFLAGS_BUILD := -trimpath -mod=readonly
+GOFLAGS_BUILD := -trimpath -mod=readonly -tags $(TAGS)
 LDFLAGS       := -s -w -X main.version=$(VERSION)
 GOBUILD       := CGO_ENABLED=0 go build $(GOFLAGS_BUILD) -ldflags "$(LDFLAGS)"
 
@@ -26,7 +31,7 @@ ARCHS        ?= $(ROUTER_ARCHS)
 OUT          ?= dist
 INSTALL_FLAGS ?=
 
-# A binary over this size gets a warning: router flash is small.
+# A release with a binary over this size (10 MiB) fails: router flash is small.
 MAX_BYTES := 10485760
 
 .PHONY: build build-router build-linux-amd64 deploy uninstall release demo demo-gif \
@@ -92,7 +97,7 @@ release: test shellcheck
 	for f in $$dir/bin/*; do \
 		size=`wc -c <$$f | tr -d ' '`; \
 		echo "  `basename $$f`  $$((size / 1024)) KB"; \
-		if [ $$size -gt $(MAX_BYTES) ]; then echo "  warning: `basename $$f` is over 10 MB; router flash is small"; fi; \
+		if [ $$size -gt $(MAX_BYTES) ]; then echo "  `basename $$f` is over 10 MiB; router flash is small"; exit 1; fi; \
 	done && \
 	COPYFILE_DISABLE=1 tar $$noxattrs -C dist/release -czf dist/release/$$name.tar.gz $$name && \
 	rm -rf $$dir
@@ -104,8 +109,8 @@ demo: build
 	./bin/$(BINARY) demo
 
 vet:
-	go vet ./...
-	GOOS=linux GOARCH=arm64 go vet ./...
+	go vet -tags $(TAGS) ./...
+	GOOS=linux GOARCH=arm64 go vet -tags $(TAGS) ./...
 
 # Style rules from CONTRIBUTING.md, checked byte by byte so BSD and GNU grep
 # agree: no em dash (U+2014) or emoji anywhere in the sources, docs and
@@ -142,7 +147,7 @@ shellcheck:
 
 test: vet lint
 	@unformatted=`gofmt -l .`; if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
-	go test -race -count=1 -mod=readonly ./...
+	go test -race -count=1 -mod=readonly -tags $(TAGS) ./...
 
 clean:
 	rm -rf bin dist

@@ -50,6 +50,10 @@ Fixes from an audit of what each check proves:
 - **Privacy page corrected:** on the router, the names of the services transmog connects to are
   looked up through the router's system resolver, which can be the upstream network's own DNS
   server. The page said every lookup went through the router's resolver.
+- **Smaller binaries:** HTTP/2, which nothing used, is left out of the build (about 600 KB on
+  each CPU). The mips and mipsle binaries were over the project's 10 MiB limit and are now under
+  it, and `make release` fails, where it used to warn, if one goes over again.
+
 
 
 

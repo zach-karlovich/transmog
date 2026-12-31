@@ -176,7 +176,7 @@ someone on the Wi-Fi cannot keep you from signing in over the tailnet.
 
 ### Cost
 
-The binary is about 8.5 MB on arm64 (from 8.5 to 10.1 MB across the five router CPUs). Measured on
+The binary is about 8.5 MB on arm64 (from 8.5 to 10.2 MB across the five router CPUs). Measured on
 a GL-MT3000, a run takes about 0.25 s of CPU and 50 KB of traffic (about 5 MB a day at 15 minute
 intervals), and the service uses about 15 MB of RAM. A speed test adds 50 to 150 MB.
 
@@ -236,7 +236,7 @@ Works with GNU make 3.81 (macOS's own).
 | `make release` | Run the tests, then build `dist/release/transmog.tar.gz` (every router binary, the installer, docs and example config) and `SHA256SUMS` |
 | `make demo` | Build and run the demo on http://127.0.0.1:8088/ |
 | `make demo-gif` | Re-record the README animation in light and dark (needs Chrome, Node 22+ and ffmpeg) |
-| `make test` | `go vet` (this machine and linux/arm64), the style lint, gofmt, and `go test -race` |
+| `make test` | `go vet` (this machine and linux/arm64), the style lint, gofmt, and `go test -race`, with the build's tag |
 | `make lint` | The style lint alone: no em dashes or emoji anywhere, no en dashes in prose |
 | `make shellcheck` | shellcheck on the shell scripts (skipped, with a note, when it is not installed) |
 | `make clean` | Remove `bin/` and `dist/` |
@@ -248,16 +248,19 @@ Works with GNU make 3.81 (macOS's own).
 
 Needs Go (the version in `go.mod`) and make. Every build is `CGO_ENABLED=0`, trimmed and stripped,
 with the version from `git describe`. Dependencies are the standard library plus `golang.org/x/net`
-and `golang.org/x/sys`. The binary never runs other programs.
+and `golang.org/x/sys`. The binary never runs other programs. It is built with the
+`nethttpomithttp2` tag, which leaves HTTP/2 out of Go's `net/http`: the page and every probe speak
+HTTP/1.1, and the tag saves about 600 KB. `make test` uses the same tag.
 
-Measured sizes for this release:
+Measured sizes for this release (1 MB is 1,000,000 bytes). `make release` fails if a binary is
+over 10 MiB (10.5 MB), because router flash is small:
 
 | CPU | Size |
 |---|---|
 | arm64 | 8.5 MB |
-| armv7 | 8.9 MB |
+| armv7 | 9.0 MB |
 | amd64 | 9.2 MB |
-| mips, mipsle | 10.1 MB |
+| mips, mipsle | 10.2 MB |
 
 ## Plain Linux
 
