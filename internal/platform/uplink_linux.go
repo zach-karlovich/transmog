@@ -4,7 +4,6 @@ package platform
 
 import (
 	"os"
-	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -23,6 +22,24 @@ type iwreq struct {
 	name [16]byte
 	data [16]byte
 }
+
+// iwreqPoint is struct iwreq with the union read as an iw_point. The
+// pointer is a real pointer on purpose: the buffer it names can be on this
+// goroutine's stack, and the runtime only keeps a typed pointer right when
+// the stack moves. Stored as an integer it was correct only as long as no
+// call between the store and the ioctl grew the stack. The padding fills
+// the 16-byte union where pointers are 4 bytes.
+type iwreqPoint struct {
+	name    [16]byte
+	pointer unsafe.Pointer
+	length  uint16
+	flags   uint16
+	_       [8]byte
+}
+
+// The kernel reads all 32 bytes of struct iwreq: fail the build if the
+// request is ever smaller.
+var _ [unsafe.Sizeof(iwreqPoint{}) - 32]byte
 
 // ReadUplink describes the default route's interface. Wi-Fi details come
 // from wireless extensions (one ioctl each, the same calls iwinfo makes)
@@ -65,15 +82,13 @@ func ioctl(fd int, op uintptr, req *iwreq) bool {
 
 func iwESSID(fd int, iface string) string {
 	buf := make([]byte, iwEssidMax+1)
-	req := newIwreq(iface)
-	*(*uintptr)(unsafe.Pointer(&req.data[0])) = uintptr(unsafe.Pointer(&buf[0]))
-	*(*uint16)(unsafe.Pointer(&req.data[unsafe.Sizeof(uintptr(0))])) = uint16(len(buf))
-	ok := ioctl(fd, siocgiwessid, &req)
-	runtime.KeepAlive(buf)
-	if !ok {
+	req := iwreqPoint{pointer: unsafe.Pointer(&buf[0]), length: uint16(len(buf))}
+	copy(req.name[:len(req.name)-1], iface)
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), siocgiwessid, uintptr(unsafe.Pointer(&req)))
+	if errno != 0 {
 		return ""
 	}
-	n := int(*(*uint16)(unsafe.Pointer(&req.data[unsafe.Sizeof(uintptr(0))])))
+	n := int(req.length)
 	if n > iwEssidMax {
 		n = iwEssidMax
 	}
