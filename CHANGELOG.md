@@ -18,6 +18,11 @@ Fixes from an audit of what each check proves:
   the kill switch means "no internet at all". The kill switch itself is unchanged.
 - **"Protected" says what was measured:** the sentence under the headline and the README now say
   the router's own traffic exits at home and no LAN traffic was seen leaving outside the tunnel.
+- **The service always comes back:** procd now restarts it a minute after any exit and never gives
+  up (it used to stop after five quick exits), because the service is also what keeps the kill
+  switch rules in step. The kill switch docs say what happens around a reboot and while the
+  service is stopped.
+
 
 
 

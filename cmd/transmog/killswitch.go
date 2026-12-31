@@ -19,6 +19,11 @@ package main
 // It follows GL's exit node setting, whoever changes it: the side switch
 // (which also calls `transmog killswitch`), the GL UI (serve notices the
 // config change), or a reboot (serve reconciles at start).
+//
+// The rules are only as current as the last reconcile. They do not exist
+// between a reboot and the start of serve, and they stay in place while
+// serve is stopped (docs/configuration.md says both). procd restarts a
+// crashed serve without limit for that reason.
 
 import (
 	"context"

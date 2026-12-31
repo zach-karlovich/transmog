@@ -294,6 +294,15 @@ while an exit node is set, so turning the exit node off (side switch toward the 
 internet. It needs GL.iNet firmware, since it reads GL's exit node setting; elsewhere it is not
 applied and the service log says why.
 
+The rules live in the kernel and are kept in step by the service, which sets two limits:
+
+- **After a reboot** they do not exist until `transmog serve` has started, a few seconds after
+  the network. Traffic that leaves in that window is reported as "carried over", not held.
+- **If the service is stopped** they stay as they were. Turning the exit node off in the GL admin
+  page then leaves the LAN blocked: move the side switch (it applies the change itself), run
+  `transmog killswitch` on the router, or start the service again. A crashed service is
+  restarted after a minute, for as long as it takes.
+
 `transmog failtest` stops Tailscale briefly while you browse and shows which behavior you get.
 
 ## Lending the router
