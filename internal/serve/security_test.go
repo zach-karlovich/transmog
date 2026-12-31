@@ -941,6 +941,11 @@ func TestStoredRunsAreMaskedWhenMaskingIsOn(t *testing.T) {
 	old.Results[0].Value = "203.0.113.7"
 	old.Uplink = &checks.Uplink{Kind: "wifi", Interface: "apclix0", SSID: "Hotel Guest", Gateway: "198.51.100.1"}
 	store.Add(old) // stored before page.mask_ips was turned on
+	// A failing run: its verdict sentence goes into the run history, which
+	// is served as stored, so it must not carry the check's value.
+	bad := report(t0.Add(time.Minute), checks.Fail)
+	bad.Results[0].Value = "203.0.113.7"
+	store.Add(bad)
 	journal := OpenJournal("", nil)
 	journal.Add("uplink", "public address 203.0.113.7")
 	cfg := config.Default()
@@ -955,7 +960,7 @@ func TestStoredRunsAreMaskedWhenMaskingIsOn(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	for _, path := range []string{"/", "/api/runs/" + RunID(old)} {
+	for _, path := range []string{"/", "/api/runs/" + RunID(old), "/api/runs"} {
 		res, err := http.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
@@ -967,8 +972,11 @@ func TestStoredRunsAreMaskedWhenMaskingIsOn(t *testing.T) {
 				t.Errorf("%s shows %q with mask_ips on", path, leak)
 			}
 		}
-		if !strings.Contains(string(b), "203.0.x.x") {
+		if path != "/api/runs" && !strings.Contains(string(b), "203.0.x.x") {
 			t.Errorf("%s: masked value missing", path)
+		}
+		if path == "/api/runs" && !strings.Contains(string(b), "Failing: check-a.") {
+			t.Errorf("%s: the failing run's sentence is missing: %s", path, b)
 		}
 	}
 	if got, _ := store.Get(RunID(old)); got.Results[0].Value != "203.0.113.7" || got.Uplink.SSID != "Hotel Guest" {

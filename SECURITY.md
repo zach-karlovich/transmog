@@ -42,8 +42,10 @@ ships a strict Content Security Policy and loads nothing from anywhere else.
 the reports, history and settings. With `page.mask_ips` on, public addresses
 and the Wi-Fi network name are masked on the status page and in the run
 history for everyone, signed in or not, including runs stored before masking
-was turned on. Only the Settings view shows full values, after sign-in. Changing settings
-requires the router's admin password.
+was turned on. The one exception is the journal: a line recorded before
+masking was turned on keeps the Wi-Fi network name it was written with
+(its addresses are masked). Only the Settings view shows full values, after
+sign-in. Changing settings requires the router's admin password.
 
 **The password never crosses the network.** Sign-in is a challenge-response
 modeled on GL.iNet's own: the browser proves it knows the password with an

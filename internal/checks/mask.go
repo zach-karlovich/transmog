@@ -15,11 +15,15 @@ import (
 
 var (
 	ipv4Pattern = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`)
-	ipv6Pattern = regexp.MustCompile(`\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4}){2,7}\b`)
+	// An IPv6 address or prefix. There is no closing word boundary: a
+	// prefix such as 2001:db8:1::/48 ends in "::", which has none, and with
+	// one the match stopped at "2001:db8:1" and the prefix was left as it was.
+	ipv6Pattern = regexp.MustCompile(`\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4}){2,7}(?:/\d{1,3})?`)
 )
 
 // MaskPublicIPs rewrites public IPv4 addresses as a.b.x.x and public IPv6
-// addresses as their first two groups followed by ":x".
+// addresses as their first two groups followed by ":x". An IPv6 prefix
+// keeps its length: 2001:db8:x/48.
 func MaskPublicIPs(s string) string {
 	s = ipv4Pattern.ReplaceAllStringFunc(s, func(m string) string {
 		a, err := netip.ParseAddr(m)
@@ -30,17 +34,33 @@ func MaskPublicIPs(s string) string {
 		return p[0] + "." + p[1] + ".x.x"
 	})
 	return ipv6Pattern.ReplaceAllStringFunc(s, func(m string) string {
-		a, err := netip.ParseAddr(m)
+		addr, bits, isPrefix := strings.Cut(m, "/")
+		tail := ""
+		a, err := netip.ParseAddr(addr)
+		if err != nil && !isPrefix && strings.HasSuffix(addr, ":") && !strings.HasSuffix(addr, "::") {
+			// "2001:db8::1: and so on": the last colon is punctuation.
+			addr, tail = addr[:len(addr)-1], ":"
+			a, err = netip.ParseAddr(addr)
+		}
 		if err != nil || !a.Is6() || !config.IsPublic(a) {
 			return m
 		}
-		p := strings.SplitN(m, ":", 3)
-		return p[0] + ":" + p[1] + ":x"
+		p := strings.SplitN(addr, ":", 3)
+		out := p[0] + ":" + p[1] + ":x"
+		if isPrefix {
+			out += "/" + bits
+		}
+		return out + tail
 	})
 }
 
 // MaskResult masks the human-readable fields of one result.
 func MaskResult(r *Result) {
+	if r.ID == "dns-resolver" {
+		// The value is "address (reverse name)", and the reverse name of a
+		// home connection spells the address out.
+		r.Value, _, _ = strings.Cut(r.Value, " (")
+	}
 	r.Value = MaskPublicIPs(r.Value)
 	r.Detail = MaskPublicIPs(r.Detail)
 	r.Expected = MaskPublicIPs(r.Expected)

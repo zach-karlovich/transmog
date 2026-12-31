@@ -208,7 +208,9 @@ func (r Report) sentence(v Verdict) string {
 	case TitleOffline:
 		return "Nothing answers through the router's uplink. Checks that need the internet are paused until it does."
 	case TitleLeak, TitleFailing:
-		return "Failing: " + r.withValues(v.IDs) + "."
+		// Check IDs only: a value here (a public address) would reach the
+		// run history, which is served without the masking pass.
+		return "Failing: " + strings.Join(v.IDs, ", ") + "."
 	case TitleOffRouter:
 		return "This device's gateway is another router, so these results describe that network, not the travel setup."
 	case TitleDirect:
@@ -292,18 +294,6 @@ func (r Report) provenSoFar() string {
 	}
 	s := joinWords(parts)
 	return strings.ToUpper(s[:1]) + s[1:] + "."
-}
-
-// withValues lists check IDs with their values: "egress-ipv4 (203.0.113.7)".
-func (r Report) withValues(ids []string) string {
-	out := make([]string, len(ids))
-	for i, id := range ids {
-		out[i] = id
-		if res, ok := r.result(id); ok && res.Value != "" {
-			out[i] += " (" + res.Value + ")"
-		}
-	}
-	return strings.Join(out, ", ")
 }
 
 // joinWords joins with commas and a final "and".
