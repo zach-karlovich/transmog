@@ -148,15 +148,20 @@ if [ -f /etc/nginx/conf.d/transmog.conf ]; then
 	nginx -s reload 2>/dev/null
 fi
 if grep -q ' # transmog$' /etc/hosts 2>/dev/null; then
-	t=$(mktemp) && grep -v ' # transmog$' /etc/hosts >"$t"
-	cat "$t" >/etc/hosts && rm -f "$t"
+	# The file is rewritten in place (it may be a bind mount), so never
+	# from an empty copy: that is a failed mktemp or a full /tmp.
+	if t=$(mktemp); then
+		grep -v ' # transmog$' /etc/hosts >"$t"
+		[ -s "$t" ] && cat "$t" >/etc/hosts
+		rm -f "$t"
+	fi
 	[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq reload 2>/dev/null
 fi
-if [ -f /etc/sysupgrade.conf ]; then
-	t=$(mktemp)
+if [ -f /etc/sysupgrade.conf ] && t=$(mktemp); then
 	grep -vxF -e /usr/bin/transmog -e /etc/init.d/transmog -e /etc/hotplug.d/iface/99-transmog \
 		-e /etc/gl-switch.d/transmog.sh -e /etc/nginx/conf.d/transmog.conf /etc/sysupgrade.conf >"$t"
-	cat "$t" >/etc/sysupgrade.conf && rm -f "$t"
+	[ -s "$t" ] && cat "$t" >/etc/sysupgrade.conf
+	rm -f "$t"
 fi
 echo "removed. Any exit node setting was left as it is. To remove the config too: rm -rf /etc/transmog"
 EOF
@@ -303,9 +308,15 @@ esac
 mkdir -p /etc/transmog
 (umask 022 && mkdir -p /etc/hotplug.d/iface)
 chmod 700 /etc/transmog
-cp "$bin" /usr/bin/transmog.new
-chmod 755 /usr/bin/transmog.new
-mv -f /usr/bin/transmog.new /usr/bin/transmog
+# The same binary again (a config-only update, a repeated install) is not
+# written to flash a second time.
+if command -v cmp >/dev/null 2>&1 && cmp -s "$bin" /usr/bin/transmog; then
+	echo "binary: unchanged"
+else
+	cp "$bin" /usr/bin/transmog.new
+	chmod 755 /usr/bin/transmog.new
+	mv -f /usr/bin/transmog.new /usr/bin/transmog
+fi
 
 conf=/etc/transmog/config.json
 case $seedmode in
@@ -403,7 +414,9 @@ if [ -f /etc/hosts ]; then
 	if ! grep -qxF "$entry" /etc/hosts; then
 		t=$(mktemp)
 		{ grep -v ' # transmog$' /etc/hosts || true; echo "$entry"; } >"$t"
-		cat "$t" >/etc/hosts && rm -f "$t"
+		# Never from an empty copy (a full /tmp): that would empty the file.
+		if [ -s "$t" ]; then cat "$t" >/etc/hosts; fi
+		rm -f "$t"
 		if [ -x /etc/init.d/dnsmasq ]; then
 			/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
 		fi
