@@ -10,12 +10,15 @@ package checks
 // so only the LAN and the tailnet can reach SSH.
 //
 // A pass proves: GoodCloud is not enabled and no rtty process runs
-// (positive control: the configs were read). Without GL's cloud settings
-// (plain OpenWrt) there is no GoodCloud to check, and the check skips.
+// (positive control: the configs were read, and the process list was not
+// empty, which it cannot be while transmog runs). Without GL's cloud
+// settings (plain OpenWrt) there is no GoodCloud to check, and the check
+// skips.
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 
@@ -47,12 +50,11 @@ func (c RemoteAccess) Run(context.Context) Outcome {
 			open = append(open, "GoodCloud is enabled: GL's cloud can manage this router")
 		}
 	}
-	if procs, err := c.Processes(); err == nil {
-		for _, p := range procs {
-			if p == "rtty" {
-				open = append(open, "rtty is running: a remote terminal into the router")
-				break
-			}
+	procs, procErr := c.Processes()
+	for _, p := range procs {
+		if p == "rtty" {
+			open = append(open, "rtty is running: a remote terminal into the router")
+			break
 		}
 	}
 	if db, err := c.ReadUCI("dropbear"); err == nil {
@@ -66,6 +68,10 @@ func (c RemoteAccess) Run(context.Context) Outcome {
 	if len(open) > 0 {
 		return Outcome{Status: Warn, Value: "vendor access on", Expected: expected,
 			Detail: strings.Join(append(open, "turn it off in the GL admin panel unless you use it"), "; ")}
+	}
+	if procErr != nil || len(procs) == 0 {
+		return Outcome{Status: Warn, Value: "unverified", Expected: expected,
+			Detail: fmt.Sprintf("GoodCloud is off, but the process list could not be read (%v), so a running rtty is not ruled out", procErr)}
 	}
 	return Outcome{Status: Pass, Value: "none", Expected: expected,
 		Detail: strings.Join(append([]string{"GoodCloud off, no rtty"}, notes...), "; ")}

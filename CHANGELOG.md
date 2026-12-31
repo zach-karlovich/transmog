@@ -56,6 +56,10 @@ Fixes from an audit of what each check proves:
 - **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
   it, not the resolver each device ends up using. They also say that the leak checks watch one
   uplink, the one holding the default route.
+- **Two passes now need proof that the measurement worked:** `private-relay` first resolves
+  `dns.control_domain`, so a resolver that answers nothing is "inconclusive", not "blocked";
+  `remote-access` warns "unverified" when the process list cannot be read, where it used to
+  report no remote terminal.
 - **Docs say how the page is kept off the uplink:** by listening address, with the firewall's WAN
   input policy doing the rest, not by interface.
 - **Probes need Tailscale's interface, not only its address range:** a route whose source is in

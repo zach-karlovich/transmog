@@ -9,12 +9,15 @@ package checks
 // is to make mask.icloud.com and mask-h2.icloud.com fail to resolve; devices
 // then turn Private Relay off for this network only and use its DNS.
 //
-// A pass proves: both relay hostnames are blocked by the network's resolver.
-// It does not prove Private Relay is off on every device (a device that
-// cached relay configuration may take a moment to notice).
+// A pass proves: both relay hostnames are blocked by the network's resolver,
+// which did resolve the control name (the positive control: without it, a
+// resolver that answers nothing would look like one that blocks). It does
+// not prove Private Relay is off on every device (a device that cached
+// relay configuration may take a moment to notice).
 
 import (
 	"context"
+	"fmt"
 	"strings"
 )
 
@@ -24,6 +27,7 @@ var relayHosts = []string{"mask.icloud.com", "mask-h2.icloud.com"}
 // PrivateRelay checks that the network blocks iCloud Private Relay.
 type PrivateRelay struct {
 	Resolver NamedResolver // the router queried directly, or the system resolver on the router
+	Control  string        // dns.control_domain: a name that must resolve
 }
 
 func (PrivateRelay) Info() Info {
@@ -32,6 +36,11 @@ func (PrivateRelay) Info() Info {
 
 func (c PrivateRelay) Run(ctx context.Context) Outcome {
 	const expected = "mask.icloud.com, mask-h2.icloud.com blocked"
+	if addrs, err := lookup(ctx, c.Resolver.Resolver, c.Control); err != nil || !hasPublicAddr(addrs) {
+		return Outcome{Status: Warn, Value: "inconclusive", Expected: expected, Detail: fmt.Sprintf(
+			"control domain %s did not resolve via %s, so a blocked name cannot be told from a resolver that answers nothing",
+			c.Control, c.Resolver.Name)}
+	}
 	var allowed, unclear []string
 	for _, host := range relayHosts {
 		switch classifyAnswer(lookup(ctx, c.Resolver.Resolver, host)) {

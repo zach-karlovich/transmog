@@ -30,4 +30,8 @@ func TestRemoteAccess(t *testing.T) {
 	if o := runRemote(t, off, pw, "rtty"); o.Status != Warn || !strings.Contains(o.Detail, "rtty") {
 		t.Fatalf("rtty: got %+v", o)
 	}
+	// An empty process list was not read: transmog itself is always in it.
+	if o := runRemote(t, off, pw); o.Status != Warn || o.Value != "unverified" {
+		t.Fatalf("no process list: got %+v", o)
+	}
 }

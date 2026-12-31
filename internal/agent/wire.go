@@ -145,7 +145,7 @@ func (w wiring) checks() []checks.Check {
 			ControlDomain: cfg.DNS.ControlDomain,
 			Skipped:       skippedRouter,
 		},
-		checks.PrivateRelay{Resolver: relayResolver},
+		checks.PrivateRelay{Resolver: relayResolver, Control: cfg.DNS.ControlDomain},
 		checks.DNSReliability{
 			Net:            network,
 			Exchange:       checks.UDPExchange(netip.AddrPortFrom(cfg.RouterAddr, 53), dnsLoadTimeout),

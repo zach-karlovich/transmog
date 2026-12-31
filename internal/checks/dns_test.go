@@ -305,17 +305,20 @@ func TestPrivateRelay(t *testing.T) {
 		r    fakeResolver
 		want Status
 	}{
-		{"both blocked (NXDOMAIN)", fakeResolver{}, Pass},
-		{"blocked with 0.0.0.0", fakeResolver{hosts: map[string][]string{
+		{"both blocked (NXDOMAIN)", fakeResolver{hosts: map[string][]string{control: {"198.51.100.9"}}}, Pass},
+		{"blocked with 0.0.0.0", fakeResolver{hosts: map[string][]string{control: {"198.51.100.9"},
 			"mask.icloud.com": {"0.0.0.0"}, "mask-h2.icloud.com": {"0.0.0.0"}}}, Pass},
-		{"allowed", fakeResolver{hosts: map[string][]string{
+		{"allowed", fakeResolver{hosts: map[string][]string{control: {"198.51.100.9"},
 			"mask.icloud.com": {"17.248.169.199"}, "mask-h2.icloud.com": {"17.248.169.165"}}}, Warn},
-		{"one allowed", fakeResolver{hosts: map[string][]string{"mask-h2.icloud.com": {"17.248.169.165"}}}, Warn},
-		{"lookup error", fakeResolver{errs: map[string]error{"mask.icloud.com": servfail}}, Warn},
+		{"one allowed", fakeResolver{hosts: map[string][]string{control: {"198.51.100.9"}, "mask-h2.icloud.com": {"17.248.169.165"}}}, Warn},
+		{"lookup error", fakeResolver{hosts: map[string][]string{control: {"198.51.100.9"}}, errs: map[string]error{"mask.icloud.com": servfail}}, Warn},
+		// No positive control: a resolver that answers nothing blocks nothing.
+		{"resolver answers nothing", fakeResolver{}, Warn},
+		{"control name is sinkholed too", fakeResolver{hosts: map[string][]string{control: {"0.0.0.0"}}}, Warn},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := PrivateRelay{Resolver: NamedResolver{"beryl", tt.r}}.Run(context.Background())
+			got := PrivateRelay{Resolver: NamedResolver{"beryl", tt.r}, Control: control}.Run(context.Background())
 			if got.Status != tt.want {
 				t.Fatalf("got %s %q", got.Status, got.Detail)
 			}
