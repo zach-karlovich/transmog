@@ -90,23 +90,6 @@ Fixes from an audit of what each check proves:
   packet counters stop while it carries traffic, so a leaking download could be read as an idle
   leftover and pass.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ## v0.2.0 (unreleased: prepared 2026-10-05, dated when tagged)
 
 The first public release. transmog now installs on any OpenWrt router, not only the GL.iNet Beryl

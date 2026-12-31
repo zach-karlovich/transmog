@@ -176,7 +176,7 @@ someone on the Wi-Fi cannot keep you from signing in over the tailnet.
 
 ### Cost
 
-The binary is about 8.3 MB on arm64 (from 8.3 to 10.1 MB across the five router CPUs). Measured on
+The binary is about 8.4 MB on arm64 (from 8.4 to 10.1 MB across the five router CPUs). Measured on
 a GL-MT3000, a run takes about 0.25 s of CPU and 50 KB of traffic (about 5 MB a day at 15 minute
 intervals), and the service uses about 15 MB of RAM. A speed test adds 50 to 150 MB.
 
@@ -257,7 +257,7 @@ over 10 MiB (10.5 MB), because router flash is small:
 
 | CPU | Size |
 |---|---|
-| arm64 | 8.3 MB |
+| arm64 | 8.4 MB |
 | armv7 | 8.9 MB |
 | amd64 | 9.1 MB |
 | mips, mipsle | 10.1 MB |
