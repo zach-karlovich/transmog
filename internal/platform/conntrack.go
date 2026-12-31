@@ -67,7 +67,9 @@ func ParseConntrack(r io.Reader) ([]Flow, error) {
 		if len(fields) < 3 {
 			continue
 		}
-		fl := Flow{Proto: fields[2]}
+		// Clone: a substring would keep the whole line alive for as long as
+		// the flow is held, about three times what the flow itself needs.
+		fl := Flow{Proto: strings.Clone(fields[2])}
 		var srcs, dsts, sports, dports int
 		ok, offloaded := true, false
 		for _, fld := range fields[3:] {

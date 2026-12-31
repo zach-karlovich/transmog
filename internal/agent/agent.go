@@ -109,8 +109,12 @@ func (a *Agent) Carried(key string) bool { return a.carried.Has(key) }
 // while the exit node was being applied. Read-only: the connection table is
 // not changed. cfg returns the running config.
 func (a *Agent) RecordCarriedFlows(cfg func() *config.Config) {
-	a.carried.Replace(a.masqueradedLAN(cfg()))
-	time.AfterFunc(SwitchSettle, func() { a.carried.Add(a.masqueradedLAN(cfg())) })
+	keys, _ := a.masqueradedLAN(cfg())
+	a.carried.Replace(keys)
+	time.AfterFunc(SwitchSettle, func() {
+		keys, _ := a.masqueradedLAN(cfg())
+		a.carried.Add(keys)
+	})
 }
 
 // RecordOutageFlows, when the tunnel is back after an outage, adds the LAN
@@ -118,18 +122,26 @@ func (a *Agent) RecordCarriedFlows(cfg func() *config.Config) {
 // they live. leak-watch reported them as they left; from now on they are
 // carried over, so one outage is not reported again each time one of them
 // sends a packet. New flows take the tunnel and are judged as usual.
+//
+// The set is replaced, not added to. A carried flow that still lives is
+// still masqueraded in the table, so the fresh list holds it; one that has
+// ended drops out, and its key can no longer excuse a later connection
+// with the same addresses and ports. An unreadable table changes nothing.
 func (a *Agent) RecordOutageFlows(cfg func() *config.Config) {
-	a.carried.Add(a.masqueradedLAN(cfg()))
+	if keys, ok := a.masqueradedLAN(cfg()); ok {
+		a.carried.Replace(keys)
+	}
 }
 
-// masqueradedLAN lists the keys of LAN flows masqueraded to the WAN now.
-func (a *Agent) masqueradedLAN(cfg *config.Config) []string {
+// masqueradedLAN lists the keys of LAN flows masqueraded to the WAN now;
+// ok is false when the connection table could not be read.
+func (a *Agent) masqueradedLAN(cfg *config.Config) (keys []string, ok bool) {
 	flows, err := platform.ReadConntrack()
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	n := a.Network(cfg)
-	return checks.ClassifyFlows(nil, flows, checks.LANInterfaces(n), checks.WANAddrs(n)).LeakKeys
+	return checks.ClassifyFlows(nil, flows, checks.LANInterfaces(n), checks.WANAddrs(n)).LeakKeys, true
 }
 
 // Network reads local routing state once.

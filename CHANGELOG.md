@@ -56,6 +56,10 @@ Fixes from an audit of what each check proves:
 - **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
   it, not the resolver each device ends up using. They also say that the leak checks watch one
   uplink, the one holding the default route.
+- **The leak watcher holds less memory, and forgets ended connections:** each tracked connection
+  kept its whole line of the kernel's table alive, about three times what it needs. The list of
+  connections carried over from an outage is now rebuilt when the tunnel returns; it only grew
+  before, and a stale entry could excuse a later connection with the same addresses and ports.
 - **The link watcher asks Tailscale for less:** every 10 seconds it read the status with every
   peer and decoded it twice to use three fields; it now asks for the status without peers.
 - **A change during a run is not lost:** saving settings, switching the exit node or the tunnel
