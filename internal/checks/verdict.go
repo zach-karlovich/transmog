@@ -12,7 +12,11 @@ package checks
 //
 // "Protected" is claimed only when a finished run proved that traffic exits
 // at home: profile home, and egress-ipv4 confirmed the home address. Direct
-// mode and "no tunnel" are never "Protected".
+// mode and "no tunnel" are never "Protected". What is measured is the
+// router's own connection (on a laptop, the laptop's). The path of the LAN
+// devices is modeled by fail-closed and watched by lan-leak and leak-watch,
+// so the sentence under the headline says "the router's traffic" and "no
+// LAN traffic was seen", not more.
 
 import (
 	"fmt"
@@ -263,10 +267,16 @@ func directWhy(source string) string {
 func (r Report) provenSoFar() string {
 	var parts []string
 	if r.status("egress-ipv4") == Pass {
-		parts = append(parts, "traffic exits at home")
+		// The probe is this machine's own connection: the router's, or a
+		// client's through the router.
+		who := "this device's"
+		if r.Scope == ScopeRouter {
+			who = "the router's"
+		}
+		parts = append(parts, who+" traffic exits at home")
 	}
 	if r.status("lan-leak") == Pass {
-		parts = append(parts, "nothing leaks around the tunnel")
+		parts = append(parts, "no LAN traffic was seen leaving outside the tunnel")
 	}
 	if r.status("dns-sinkhole") == Pass {
 		parts = append(parts, "ads are blocked")

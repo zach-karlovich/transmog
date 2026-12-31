@@ -52,6 +52,12 @@ These run only on a laptop (or any client on the LAN), and describe that device.
 Under direct mode, the egress checks warn by design, and the headline already says so. With no
 tunnel, they pass and report the address, since there is nothing to compare it with.
 
+The three egress checks measure the connection of the machine transmog runs on: the router's own,
+or the laptop's through the router. On the router, whether your devices' traffic takes the same
+path is what `fail-closed` models and `lan-leak` and `leak-watch` watch. A device sent around the
+tunnel by a rule of its own (a VPN policy, a static route) shows up there, when it has traffic,
+and not in the public IP.
+
 `fail-closed` reads the router's routing rules and models what happens without Tailscale; nothing
 is changed. `transmog failtest` proves the same thing with real traffic (see
 [reference.md](reference.md#commands)).

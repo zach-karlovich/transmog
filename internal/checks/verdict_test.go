@@ -107,8 +107,10 @@ func TestVerdictSentences(t *testing.T) {
 		has    string
 		hasnot string
 	}{
-		{"protected lists what passed", Report{ExpectedEgress: "home", Results: []Result{homeEgress, {ID: "lan-leak", Status: Pass}, {ID: "dns-sinkhole", Status: Pass}}},
-			"Traffic exits at home, nothing leaks around the tunnel and ads are blocked.", ""},
+		{"protected lists what passed", Report{Scope: ScopeRouter, ExpectedEgress: "home", Results: []Result{homeEgress, {ID: "lan-leak", Status: Pass}, {ID: "dns-sinkhole", Status: Pass}}},
+			"The router's traffic exits at home, no LAN traffic was seen leaving outside the tunnel and ads are blocked.", ""},
+		{"protected on a laptop names the laptop", Report{Scope: ScopeClient, ExpectedEgress: "home", Results: []Result{homeEgress, {ID: "dns-sinkhole", Status: Pass}}},
+			"This device's traffic exits at home and ads are blocked.", "router's"},
 		{"failing names values", Report{ExpectedEgress: "home", Results: []Result{{ID: "egress-ipv4", Status: Fail, Value: "198.51.100.4"}}},
 			"Failing: egress-ipv4 (198.51.100.4).", ""},
 		{"switch toward the dot", Report{ExpectedEgress: "direct", ExpectedSource: "router: no exit node set, switch off"},

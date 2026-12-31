@@ -16,6 +16,9 @@ Fixes from an audit of what each check proves:
   `lan-leak` already did, on a router that has an IPv6 route to the internet: the routing rules
   they read, the connections they judge and the kill switch are all IPv4. The docs no longer say
   the kill switch means "no internet at all". The kill switch itself is unchanged.
+- **"Protected" says what was measured:** the sentence under the headline and the README now say
+  the router's own traffic exits at home and no LAN traffic was seen leaving outside the tunnel.
+
 
 
 
