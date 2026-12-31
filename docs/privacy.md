@@ -11,8 +11,9 @@ update check and no crash reporting. The public services below see what any web 
 ## When it runs
 
 A *run* is one pass of all the checks. `transmog serve` (the router agent) runs at start, every 15
-minutes, when the uplink, the tunnel or the exit node setting changes, after a settings save, every
-30 seconds while a login page is in the way, and when someone presses Run checks on the page. `transmog run` on a laptop runs once.
+minutes, when the uplink, the tunnel or the exit node setting changes, after a settings save, 30
+seconds after any run that found a login page in the way or no internet on the uplink, and when
+someone presses Run checks on the page. `transmog run` on a laptop runs once.
 
 ## Public services, on every run
 
@@ -35,6 +36,14 @@ These go to your router's resolver (and, on a laptop, also to the laptop's own r
 there to whatever upstream resolver the router uses. They show up in that resolver's logs like any
 other lookup.
 
+**On the router, the first row below is the exception.** The names of the services transmog
+connects to (the connectivity checks, the IP echo services and the STUN servers) are looked up
+through the router's own system resolver (`/etc/resolv.conf`), not through AdGuard Home. On GL
+firmware that can be the DNS server the upstream network handed out. When it is, that server
+sees those names in plain DNS on every run, and the same short list of names on a schedule can
+mark a device as running transmog. The connectivity check needs that resolver, because it has to
+work before a login page lets anything else out; the other services share it.
+
 | Name | Why |
 |---|---|
 | The hostnames of the services above | To connect to them. |
@@ -49,7 +58,8 @@ other lookup.
 **On the router only,** one extra `whoami.akamai.net` query goes straight to the DNS server the
 upstream network (the hotel or cafe) handed out, outside the tunnel. Comparing the two answers is
 how transmog tells "the local network is answering your DNS" apart from "an unfamiliar resolver".
-This is the only packet transmog sends to the upstream network's own equipment; it never scans it.
+With the lookups described above, this is all transmog sends to the upstream network's own
+equipment; it never scans it.
 
 ## Your router and your tailnet, on every run
 

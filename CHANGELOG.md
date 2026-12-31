@@ -47,6 +47,10 @@ Fixes from an audit of what each check proves:
   plain DNS, which was taken as encrypted because of its prefix.
 - **`wan-identity` says "not the factory MAC", not "random MAC":** the check reads one bit that a
   cloned or hand-set address also has, and such an address is the same on every network.
+- **Privacy page corrected:** on the router, the names of the services transmog connects to are
+  looked up through the router's system resolver, which can be the upstream network's own DNS
+  server. The page said every lookup went through the router's resolver.
+
 
 
 
