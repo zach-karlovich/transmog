@@ -45,6 +45,9 @@ Fixes from an audit of what each check proves:
 - **`dns-adguard` finds two more plain-DNS upstreams:** one set for some names only
   (`[/example.org/]203.0.113.53`), which was skipped before the test, and an `sdns://` stamp for
   plain DNS, which was taken as encrypted because of its prefix.
+- **`wan-identity` says "not the factory MAC", not "random MAC":** the check reads one bit that a
+  cloned or hand-set address also has, and such an address is the same on every network.
+
 
 
 

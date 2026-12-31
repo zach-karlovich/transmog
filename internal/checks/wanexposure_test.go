@@ -172,16 +172,19 @@ func runIdentity(t *testing.T, mac string, network string) Outcome {
 func TestWANIdentity(t *testing.T) {
 	// GL's default "*" sends no hostname (netifd dhcp.sh).
 	gl := "config interface 'wwan'\n\toption proto 'dhcp'\n\toption hostname '*'\n"
-	if o := runIdentity(t, "ae:12:34:56:78:9a", gl); o.Status != Pass || o.Value != "random MAC, no hostname sent" {
+	// The bit says the address is not the factory one, not that it is
+	// random: the pass says what was not checked.
+	if o := runIdentity(t, "ae:12:34:56:78:9a", gl); o.Status != Pass || o.Value != "not the factory MAC, no hostname sent" ||
+		!strings.Contains(o.Detail, "whether it changes between networks is not checked") {
 		t.Fatalf("GL default: got %+v", o)
 	}
 	// No option at all sends the system hostname.
 	unset := "config interface 'wwan'\n\toption proto 'dhcp'\n"
 	o := runIdentity(t, "ae:12:34:56:78:9a", unset)
-	if o.Status != Warn || o.Value != "random MAC, announces GL-MT3000" || !strings.Contains(o.Detail, "hostname='*'") {
+	if o.Status != Warn || o.Value != "not the factory MAC, announces GL-MT3000" || !strings.Contains(o.Detail, "hostname='*'") {
 		t.Fatalf("unset: got %+v", o)
 	}
-	if o := runIdentity(t, "94:83:c4:01:02:46", gl); o.Status != Warn || !strings.Contains(o.Value, "factory MAC") {
+	if o := runIdentity(t, "94:83:c4:01:02:46", gl); o.Status != Warn || !strings.HasPrefix(o.Value, "factory MAC") {
 		t.Fatalf("factory MAC: got %+v", o)
 	}
 }
@@ -224,7 +227,7 @@ func TestUplinkSection(t *testing.T) {
 		ReadNetwork:  func() ([]platform.UCISection, error) { return sections[1:2], nil },
 		Hostname:     func() (string, error) { return "GL-AXT1800", nil },
 	}.Run(context.Background())
-	if o.Status != Pass || o.Value != "random MAC, no hostname sent" {
+	if o.Status != Pass || o.Value != "not the factory MAC, no hostname sent" {
 		t.Fatalf("tethered: %+v", o)
 	}
 	for _, h := range []string{"GL-AXT1800", "slate-ax", "Flint2", "OpenWrt", "mt6000"} {
@@ -278,10 +281,10 @@ func TestUplinkSectionByProto(t *testing.T) {
 			Hostname:     func() (string, error) { return "GL-MT3000", nil },
 		}.Run(context.Background())
 	}
-	if o := run("pppoe-wan", sections); o.Status != Pass || o.Value != "random MAC, no hostname sent" {
+	if o := run("pppoe-wan", sections); o.Status != Pass || o.Value != "not the factory MAC, no hostname sent" {
 		t.Errorf("pppoe: %+v", o)
 	}
-	if o := run("wwan0", sections); o.Status != Warn || o.Value != "random MAC, hostname unknown" ||
+	if o := run("wwan0", sections); o.Status != Warn || o.Value != "not the factory MAC, hostname unknown" ||
 		!strings.Contains(o.Detail, "section not found") || strings.Contains(o.Detail, "GL-MT3000") {
 		t.Errorf("modem: %+v", o)
 	}

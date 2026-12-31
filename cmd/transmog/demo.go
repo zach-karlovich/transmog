@@ -370,7 +370,7 @@ func demoHomeResults(st demoState, skipScope, egress, egressDetail string) []che
 		res("acl-blocked", "tailnet", checks.ScopeBoth, checks.Pass, "9/9 blocked", "every target was dropped by the tailnet ACL", 3157),
 		res("tailnet-routes", "tailnet", checks.ScopeRouter, checks.Pass, "WAN not shared", "10.20.0.0/24 (the WAN) is advertised by GL but not approved; approved: 192.168.8.0/24", 63),
 		res("wan-exposure", "router", checks.ScopeRouter, checks.Pass, "nothing open", "WAN input policy DROP and no rule opens a service", 9),
-		res("wan-identity", "router", checks.ScopeRouter, checks.Pass, "random MAC, no hostname sent", "", 1),
+		res("wan-identity", "router", checks.ScopeRouter, checks.Pass, "not the factory MAC, no hostname sent", "", 1),
 		res("remote-access", "router", checks.ScopeRouter, checks.Pass, "none", "GoodCloud off, no remote terminal", 79),
 		res("wifi-security", "router", checks.ScopeRouter, checks.Pass, "2 access points secured", "checked wifi2g, wifi5g", 1),
 		res("tailscale-key", "tailnet", checks.ScopeRouter, checks.Pass, "does not expire", "the router's node key has no expiry (a tagged node, or expiry disabled in the admin console)", 2),

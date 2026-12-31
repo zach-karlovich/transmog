@@ -61,7 +61,7 @@ var About = map[string]string{
 	"acl-blocked":     "Tries services your Tailscale access rules must block, while your home server (or an http service with a pinned text) proves the path works. A timeout means blocked; a refused connection means the rules let it through.",
 	"tailnet-routes":  "Checks the local network is not shared into your tailnet. GL advertises it; it must stay unapproved.",
 	"wan-exposure":    "Lists the router's services and checks the firewall keeps them closed to the upstream network. It reads the firewall config, not the live rules, so a rule added by hand on the command line is not seen.",
-	"wan-identity":    "Checks the router's MAC is randomized and it does not announce its model name.",
+	"wan-identity":    "Checks the router does not show its factory MAC to the network and does not announce its model name.",
 	"firmware":        "Names the router model and firmware, and whether transmog was verified on them.",
 	"remote-access":   "Checks GL's cloud management and remote terminal are off.",
 	"wifi-security":   "Checks the router's own Wi-Fi: WPA2 or WPA3, a strong key, WPS off, and guests kept apart, so no stranger joins your LAN.",

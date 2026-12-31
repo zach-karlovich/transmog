@@ -10,6 +10,10 @@ package checks
 //
 // A pass proves: the uplink's MAC is locally administered and the DHCP
 // hostname (from GL's network config) does not name the device model.
+//
+// A pass does NOT prove: that the MAC differs from one network to the
+// next. A cloned or hand-set address has the same bit and is the same in
+// every hotel, so the value says "not the factory MAC", never "random".
 
 import (
 	"context"
@@ -42,7 +46,7 @@ var modelNames = []string{
 }
 
 func (c WANIdentity) Run(context.Context) Outcome {
-	const expected = "random MAC, no model name in DHCP"
+	const expected = "not the factory MAC, no model name in DHCP"
 	uplink := c.Net.Gateway.Interface
 	if c.Net.GatewayErr != nil || uplink == "" {
 		return Outcome{Status: Warn, Value: "no uplink", Expected: expected, Detail: "no default route, so no uplink to inspect"}
@@ -56,7 +60,8 @@ func (c WANIdentity) Run(context.Context) Outcome {
 		status = Warn
 		values = append(values, "MAC unknown")
 	case mac[0]&0x02 != 0:
-		values = append(values, "random MAC")
+		values = append(values, "not the factory MAC")
+		notes = append(notes, "the MAC is locally administered (randomized, cloned or set by hand), which hides the factory one; whether it changes between networks is not checked")
 	default:
 		status = Warn
 		values = append(values, "factory MAC")

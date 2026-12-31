@@ -25,7 +25,7 @@ The page groups its checks into these sections. Every check is listed in [docs/c
 | Public IP and leaks | Your public IPv4, UDP and IPv6 address, agreed by independent services; whether traffic leaks around the tunnel now, between runs, or if the tunnel drops | Leak checks only |
 | DNS | Which resolver answers, ad blocking, iCloud Private Relay, dropped or failed lookups, AdGuard Home settings | No |
 | Home over Tailscale | Your home server answers, your own services answer, everything else is blocked, the router's Tailscale key is not about to expire | Yes |
-| Router security | The firewall toward the upstream network, Wi-Fi encryption and WPS, vendor remote access, a randomized MAC, the firmware | No |
+| Router security | The firewall toward the upstream network, Wi-Fi encryption and WPS, vendor remote access, the MAC address the network sees, the firmware | No |
 | This device | (laptop only) Its gateway is the travel router, its own VPN is off, its DNS goes to the router | No |
 | Speed | Download, upload and latency against 1080p and 4K marks; only when you ask | No |
 
