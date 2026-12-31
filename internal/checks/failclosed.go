@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/zach-karlovich/transmog/internal/config"
@@ -83,7 +84,7 @@ func (FailClosed) Info() Info {
 
 func (c FailClosed) Run(context.Context) (out Outcome) {
 	const expected = "LAN in the tunnel now, dropped if it goes down"
-	var unmodeled []string
+	var unmodeled, unread []string
 	defer func() {
 		if out.Status != Pass {
 			return
@@ -94,6 +95,14 @@ func (c FailClosed) Run(context.Context) (out Outcome) {
 			out.Status, out.Value = Warn, out.Value+", unmodeled mark"
 			out.Detail = joinDetail(out.Detail, "under marks LAN traffic is not known to carry: "+strings.Join(unmodeled, ", ")+
 				"; transmog cannot see whether any LAN packet is marked so (a GL VPN policy or guest rule may add one)")
+		}
+		// A rule with a selector the model does not read was applied to
+		// all traffic: the answer may be wrong for traffic it leaves out.
+		if len(unread) > 0 {
+			out.Status, out.Value = Warn, out.Value+", unread rule"
+			out.Detail = joinDetail(out.Detail, "routing rules at priority "+strings.Join(unread, ", ")+
+				" also select by something this check does not read (output interface, protocol, ports, user, tunnel id or tos); "+
+				"they were modeled as matching all traffic, so this result may be wrong for traffic they do not cover")
 		}
 		if c.V6Route != nil && c.V6Route() {
 			out.Status, out.Value = Warn, out.Value+", "+IPv4Only
@@ -116,6 +125,11 @@ func (c FailClosed) Run(context.Context) (out Outcome) {
 	pol, err := c.ReadPolicy()
 	if err != nil {
 		return Outcome{Status: Warn, Value: "rules unreadable", Expected: expected, Detail: err.Error()}
+	}
+	for _, r := range pol.Rules {
+		if r.Unread {
+			unread = append(unread, strconv.FormatUint(uint64(r.Priority), 10))
+		}
 	}
 	down := WithoutTailscale(pol)
 

@@ -57,6 +57,9 @@ Fixes from an audit of what each check proves:
 - **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
   it, not the resolver each device ends up using. They also say that the leak checks watch one
   uplink, the one holding the default route.
+- **`fail-closed` says when its model is incomplete:** a routing rule that selects by output
+  interface, protocol, ports or user was applied as if it matched all traffic, with no sign of
+  it. A pass with such a rule present is now a warning that names the rule.
 - **The installer writes less and cannot empty `/etc/hosts`:** an install with the same binary no
   longer rewrites it to flash, and the in-place edits of `/etc/hosts` and `/etc/sysupgrade.conf`
   are skipped when the temporary copy is empty (a full `/tmp` used to empty the file on uninstall).

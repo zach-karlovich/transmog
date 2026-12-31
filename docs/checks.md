@@ -62,7 +62,10 @@ and not in the public IP.
 
 `fail-closed` reads the router's routing rules and models what happens without Tailscale; nothing
 is changed. `transmog failtest` proves the same thing with real traffic (see
-[reference.md](reference.md#commands)).
+[reference.md](reference.md#commands)). The model reads a rule's priority, table, input interface,
+mark and addresses. A rule that also selects by something else (output interface, protocol,
+ports, user) is applied as if it matched all traffic, and a pass that depended on such rules
+becomes a warning ending in "unread rule". The rules Tailscale and GL firmware install have none.
 
 `fail-closed`, `lan-leak` and `leak-watch` look at IPv4 only, and the kill switch is an IPv4 rule.
 On a router that has an IPv6 route to the internet, each of the three warns where it would have

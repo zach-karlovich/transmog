@@ -130,6 +130,23 @@ func TestFailClosedWithKillSwitch(t *testing.T) {
 	}
 }
 
+// A rule with a selector the model does not read was applied as if it
+// matched everything: the pass becomes a warning that names the rule. A
+// failure stays a failure.
+func TestFailClosedUnreadRuleWarns(t *testing.T) {
+	p := glPolicy(true)
+	p.Rules[2].Unread = true // 5270, Tailscale's lookup of table 52
+	o := runFailClosed(p, nil, config.ProfileHome)
+	if o.Status != Warn || !strings.HasSuffix(o.Value, ", unread rule") || !strings.Contains(o.Detail, "priority 5270") {
+		t.Fatalf("got %+v", o)
+	}
+	open := glPolicy(false)
+	open.Rules[2].Unread = true
+	if o := runFailClosed(open, nil, config.ProfileHome); o.Status != Fail || o.Value != "fail-open" {
+		t.Fatalf("a failure must stay one: %+v", o)
+	}
+}
+
 // A rule for a mark LAN traffic is not known to carry (a GL VPN policy, for
 // example) that leads out of the WAN ahead of the tunnel is a warning: the
 // routing is modeled, but no LAN packet may ever carry that mark.

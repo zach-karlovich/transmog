@@ -40,6 +40,12 @@ type Rule struct {
 	// this or shorter ("suppress_prefixlength 0" ignores default routes).
 	// -1 when unset.
 	SuppressPrefixLen int
+	// Unread is set when the rule also selects by something this model
+	// does not read: output interface, IP protocol, ports, user, tunnel id,
+	// tos or dscp, an l3mdev, or an interface group to suppress. Resolve
+	// applies such a rule as if that part were absent, so a result that
+	// went through one may be wrong for traffic the rule does not cover.
+	Unread bool
 }
 
 // RouteType is the kind of route (RTN_* in <linux/rtnetlink.h>).
@@ -240,6 +246,15 @@ const (
 	fraSuppressPrefix  = 14
 	fraTable           = 15
 	fraFwmask          = 16
+	fraTunID           = 12 // this and the eight below are only noticed (Rule.Unread)
+	fraSuppressIfGroup = 13
+	fraOIFName         = 17
+	fraL3mdev          = 19
+	fraUIDRange        = 20
+	fraIPProto         = 22
+	fraSportRange      = 23
+	fraDportRange      = 24
+	fraDSCP            = 25
 	fibRuleInvert      = 0x2
 	rtaDst             = 1
 	rtaOIF             = 4
@@ -386,6 +401,15 @@ func parseRule(b []byte) (Rule, error) {
 	}
 	if v, ok := a[fraSrc]; ok {
 		r.Src = prefixAttr(v, srcLen)
+	}
+	// The kernel sends each of these only when the rule sets it; b[3] is
+	// the header's tos.
+	r.Unread = b[3] != 0
+	for _, typ := range []uint16{fraTunID, fraSuppressIfGroup, fraOIFName, fraL3mdev, fraUIDRange,
+		fraIPProto, fraSportRange, fraDportRange, fraDSCP} {
+		if _, ok := a[typ]; ok {
+			r.Unread = true
+		}
 	}
 	return r, nil
 }

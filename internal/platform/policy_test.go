@@ -172,8 +172,53 @@ func TestParsePolicy(t *testing.T) {
 	if len(p.Routes) != 1 || p.Routes[0].Table != 52 || p.Routes[0].Dev != "tailscale0" || p.Routes[0].Dst.Bits() != 0 {
 		t.Errorf("routes: %+v", p.Routes)
 	}
+	for _, r := range p.Rules {
+		if r.Unread {
+			t.Errorf("rule %d has only selectors the model reads: %+v", r.Priority, r)
+		}
+	}
 
 	if _, err := ParsePolicy(nlMsg(nlmsgError, []byte{0, 0, 0, 0}), nil, nil); err == nil {
 		t.Error("an error message must fail the parse")
+	}
+}
+
+// A rule that also selects by something the model does not read is
+// marked, so a result that depends on it is not reported as certain.
+func TestParseRuleMarksUnreadSelectors(t *testing.T) {
+	hdr := []byte{2, 0, 0, 0, 254, 0, 0, byte(ActLookup), 0, 0, 0, 0}
+	rule := func(extra ...[]byte) Rule {
+		b := append(append([]byte{}, hdr...), nlAttr(fraPriority, nlU32(100))...)
+		for _, e := range extra {
+			b = append(b, e...)
+		}
+		r, err := parseRule(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if rule(nlAttr(fraFwmark, nlU32(1)), nlAttr(fraSuppressPrefix, nlU32(noSuppressPrefixes))).Unread {
+		t.Error("a mark rule with the kernel's always-present suppress attribute is fully read")
+	}
+	for name, attr := range map[string][]byte{
+		"ipproto udp":    nlAttr(fraIPProto, []byte{17}),
+		"oif":            nlAttr(fraOIFName, []byte("eth1\x00")),
+		"dport range":    nlAttr(fraDportRange, []byte{0, 53, 0, 53}),
+		"sport range":    nlAttr(fraSportRange, []byte{0, 53, 0, 53}),
+		"uid range":      nlAttr(fraUIDRange, append(nlU32(0), nlU32(0)...)),
+		"l3mdev":         nlAttr(fraL3mdev, []byte{1}),
+		"tunnel id":      nlAttr(fraTunID, make([]byte, 8)),
+		"dscp":           nlAttr(fraDSCP, []byte{8}),
+		"suppress group": nlAttr(fraSuppressIfGroup, nlU32(1)),
+	} {
+		if !rule(attr).Unread {
+			t.Errorf("%s: not marked", name)
+		}
+	}
+	tos := append([]byte{}, hdr...)
+	tos[3] = 0x10
+	if r, _ := parseRule(tos); !r.Unread {
+		t.Error("tos: not marked")
 	}
 }
