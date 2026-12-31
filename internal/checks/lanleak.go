@@ -15,6 +15,9 @@ package checks
 //
 // A pass does NOT prove: anything about the moments outside the window, or
 // about devices that were idle. With no active LAN flow the check skips.
+// Only the uplink that holds the default route is watched: with two uplinks
+// at once (Wi-Fi and tethering, say), a flow leaving by the other one is
+// not seen here or by leak-watch.
 
 import (
 	"context"

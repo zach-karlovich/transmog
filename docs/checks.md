@@ -69,6 +69,10 @@ On a router that has an IPv6 route to the internet, each of the three warns wher
 passed, and says so. `egress-ipv6` reports where IPv6 exits at the time of a run; nothing watches
 IPv6 between runs or holds it when the tunnel drops.
 
+`lan-leak` and `leak-watch` watch one uplink, the one that holds the default route. With two
+uplinks in use at once (Wi-Fi and a tethered phone, say), a connection leaving by the other one
+is not seen by either.
+
 `lan-leak` and `leak-watch` judge the LAN devices' traffic. Connections the router opens itself,
 from any of its own addresses including its LAN address, are left out. `leak-watch` hears new
 connections through the kernel's connection tracking events, which need the `nf_conntrack_netlink`

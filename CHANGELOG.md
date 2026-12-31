@@ -54,7 +54,9 @@ Fixes from an audit of what each check proves:
   each CPU). The mips and mipsle binaries were over the project's 10 MiB limit and are now under
   it, and `make release` fails, where it used to warn, if one goes over again.
 - **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
-  it, not the resolver each device ends up using.
+  it, not the resolver each device ends up using. They also say that the leak checks watch one
+  uplink, the one holding the default route.
+
 
 
 
