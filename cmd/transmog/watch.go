@@ -354,24 +354,25 @@ func sampleLinks(ctx context.Context, mask func() bool) linkState {
 		s.tunnel = "off (no exit node set)"
 		return s
 	}
-	ts := platform.ReadTailscale(ctx, platform.TailscaleSocket)
-	st := ts.Status
+	// The status without the peer list: this runs every watchEvery and
+	// reads only this node's state and its exit node.
+	st, tsErr := platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
 	if intentErr != nil {
 		// Not GL firmware: no setting says a tunnel is wanted, so go by
-		// tailscaled. Without one there is no tunnel to wait for or to
-		// report as down.
+		// tailscaled. Without one (no socket) there is no tunnel to wait
+		// for or to report as down.
 		switch {
-		case ts.Absent:
+		case errors.Is(tsErr, os.ErrNotExist):
 			s.tunnel = "not set up"
 			return s
-		case ts.Running() && len(st.ExitNode) == 0:
+		case tsErr == nil && st.Running() && len(st.ExitNode) == 0:
 			s.tunnel = "off (no exit node in use)"
 			return s
 		}
 	}
 	pol, perr := platform.ReadPolicy()
 	switch {
-	case ts.Err != nil:
+	case tsErr != nil:
 		s.tunnel = "down: tailscaled not answering"
 	case !st.Running():
 		s.tunnel = "down: tailscale " + st.State()

@@ -56,6 +56,8 @@ Fixes from an audit of what each check proves:
 - **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
   it, not the resolver each device ends up using. They also say that the leak checks watch one
   uplink, the one holding the default route.
+- **The link watcher asks Tailscale for less:** every 10 seconds it read the status with every
+  peer and decoded it twice to use three fields; it now asks for the status without peers.
 - **A change during a run is not lost:** saving settings, switching the exit node or the tunnel
   coming back while checks were running used to join that run, which may have read the old
   state, and the page then showed it until the next scheduled run. Those causes now wait for the

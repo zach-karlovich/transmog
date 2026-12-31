@@ -2,9 +2,11 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -230,5 +232,16 @@ func TestTailscaleStateExitEndpoint(t *testing.T) {
 	}
 	if (TailscaleState{}).ExitEndpoint().IsValid() {
 		t.Error("no peers, no endpoint")
+	}
+}
+
+// A missing LocalAPI socket must be recognisable as "no tailscaled here":
+// the link watcher tells it from a tailscaled that does not answer. The
+// test and file names are short because a unix socket path is limited to
+// about 100 bytes and macOS temporary directories are long.
+func TestTailscaleSocketMissing(t *testing.T) {
+	_, err := ReadTailscaleStatus(context.Background(), filepath.Join(t.TempDir(), "x"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("got %v", err)
 	}
 }
