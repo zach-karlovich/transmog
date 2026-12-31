@@ -156,3 +156,19 @@ func TestLanLeakUnreadable(t *testing.T) {
 		t.Fatalf("got %+v", o)
 	}
 }
+
+// An offloaded flow's counters stand still while its packets move (the
+// parser clears HasCounters for it): a download leaking through the WAN
+// must not be read as an idle leftover.
+func TestLanLeakOffloadedWANFlowFails(t *testing.T) {
+	idle := flow(lanHost, farHost, 443, wanIP, 10)
+	if o := runLeak([]platform.Flow{tsFlow, idle}, []platform.Flow{tsFlow, idle}); o.Status == Fail {
+		t.Fatalf("control: a counted flow that did not move is idle, got %+v", o)
+	}
+	offloaded := idle
+	offloaded.HasCounters = false
+	o := runLeak([]platform.Flow{tsFlow, offloaded}, []platform.Flow{tsFlow, offloaded})
+	if o.Status != Fail || o.Value != "1 of 1 flows via WAN" {
+		t.Fatalf("got %+v", o)
+	}
+}

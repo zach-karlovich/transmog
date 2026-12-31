@@ -56,6 +56,10 @@ Fixes from an audit of what each check proves:
 - **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
   it, not the resolver each device ends up using. They also say that the leak checks watch one
   uplink, the one holding the default route.
+- **`lan-leak` counts offloaded connections as active:** with flow offloading on, a connection's
+  packet counters stop while it carries traffic, so a leaking download could be read as an idle
+  leftover and pass.
+
 
 
 

@@ -28,7 +28,9 @@ type Flow struct {
 	OrigDport          uint16
 	ReplySrc, ReplyDst netip.Addr
 	// Packets counts both directions. HasCounters is false when connection
-	// accounting (nf_conntrack_acct) is off.
+	// accounting (nf_conntrack_acct) is off, and for a flow handed to the
+	// kernel's flow table ([OFFLOAD], [HW_OFFLOAD]): its packets bypass the
+	// counters while it is there, and it is only there while packets move.
 	Packets     uint64
 	HasCounters bool
 	Mark        uint32
@@ -67,10 +69,11 @@ func ParseConntrack(r io.Reader) ([]Flow, error) {
 		}
 		fl := Flow{Proto: fields[2]}
 		var srcs, dsts, sports, dports int
-		ok := true
+		ok, offloaded := true, false
 		for _, fld := range fields[3:] {
 			k, v, found := strings.Cut(fld, "=")
 			if !found {
+				offloaded = offloaded || fld == "[OFFLOAD]" || fld == "[HW_OFFLOAD]"
 				continue
 			}
 			switch k {
@@ -116,6 +119,9 @@ func ParseConntrack(r io.Reader) ([]Flow, error) {
 				n, _ := strconv.ParseUint(v, 10, 32)
 				fl.Mark = uint32(n)
 			}
+		}
+		if offloaded {
+			fl.HasCounters = false
 		}
 		if ok && srcs == 2 && dsts == 2 {
 			out = append(out, fl)

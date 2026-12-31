@@ -40,3 +40,19 @@ func TestParseConntrack(t *testing.T) {
 		t.Errorf("key: %s", flows[0].Key())
 	}
 }
+
+// A flow in the kernel's flow table keeps its conntrack entry, but its
+// packets no longer pass the counters: they must not be read as "idle".
+func TestParseConntrackOffloadedFlowHasNoCounters(t *testing.T) {
+	const line = "ipv4     2 tcp      6 src=192.168.8.20 dst=198.51.100.10 sport=56972 dport=443 packets=6 bytes=900 " +
+		"src=198.51.100.10 dst=10.20.0.7 sport=443 dport=56972 packets=5 bytes=800 %s mark=0 zone=0 use=3\n"
+	for flag, counters := range map[string]bool{"[OFFLOAD]": false, "[HW_OFFLOAD]": false, "[ASSURED]": true} {
+		flows, err := ParseConntrack(strings.NewReader(strings.Replace(line, "%s", flag, 1)))
+		if err != nil || len(flows) != 1 {
+			t.Fatalf("%s: %v %+v", flag, err, flows)
+		}
+		if f := flows[0]; f.HasCounters != counters || f.Packets != 11 || f.ReplyDst != netip.MustParseAddr("10.20.0.7") {
+			t.Errorf("%s: %+v", flag, f)
+		}
+	}
+}
