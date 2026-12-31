@@ -77,6 +77,12 @@ whole feed, and the system log says so.
 
 ## DNS
 
+These rows describe the router's own DNS service (dnsmasq, and AdGuard Home behind it) and the
+resolver it forwards to. They do not read which resolver the router's DHCP hands to devices, and
+they cannot see a device that brings its own (a resolver set by hand, or encrypted DNS in a
+browser or an app): such a device bypasses everything in this section while the rows pass. On a
+laptop, `dns-path` checks that one device.
+
 | Name | ID | Runs on | Impact | A pass needs | Skips when |
 |---|---|---|---|---|---|
 | DNS resolver | `dns-resolver` | Both | Protection | The resolver that answers (`whoami.akamai.net`) is inside `dns.resolver_cidrs`, has a reverse name ending in `dns.resolver_ptr_suffixes`, or belongs to one of AdGuard Home's upstreams. With no tunnel and no AdGuard upstreams, the local network's resolver passes. On the router, a resolver in the same range as the upstream network's own fails; when that range is also an allowed one (the upstream network forwards to the same operator) it warns, because the two paths cannot be told apart | Behind a login page |

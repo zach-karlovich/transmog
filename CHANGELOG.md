@@ -53,6 +53,9 @@ Fixes from an audit of what each check proves:
 - **Smaller binaries:** HTTP/2, which nothing used, is left out of the build (about 600 KB on
   each CPU). The mips and mipsle binaries were over the project's 10 MiB limit and are now under
   it, and `make release` fails, where it used to warn, if one goes over again.
+- **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
+  it, not the resolver each device ends up using.
+
 
 
 
