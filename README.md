@@ -72,8 +72,9 @@ From a checkout of this repository (needs Go): `make deploy ROUTER=root@<router>
 On any device connected to the router, open **http://&lt;router LAN address&gt;:8088/**, for example
 http://192.168.8.1:8088/. On GL.iNet routers **http://transmog/** works too.
 
-The page is never served to the network the router joins. On a phone, choose **Add to Home Screen**:
-it then opens full-screen, like an app.
+The page never listens on the address the router has on the network it joins, and the router's
+firewall keeps that network away from its other addresses. On a phone, choose **Add to Home
+Screen**: it then opens full-screen, like an app.
 
 ## What you will see first
 

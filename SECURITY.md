@@ -33,6 +33,12 @@ unless told otherwise. The optional `http://transmog/` name is a block in
 the router's own web server that answers only requests that arrived on the
 LAN address from private, loopback or tailnet sources.
 
+This is a rule about addresses, not interfaces. A device on the upstream
+network can address a packet to the router's LAN address, and what stops it
+is the firewall's input policy for the WAN zone, not transmog. `wan-exposure`
+fails when that policy is ACCEPT; it does not look for a rule that opens the
+page's own port to the WAN.
+
 **Browsers are kept honest.** Requests must name a known host (which defeats
 DNS rebinding), every state-changing request needs a custom header and a
 matching Origin (which defeats cross-site request forgery), and the page
