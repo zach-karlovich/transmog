@@ -53,7 +53,9 @@ func hotelNet() Network {
 // tailscaleNet: on the router, but the laptop's own Tailscale routes dst.
 func tailscaleNet() Network {
 	n := lanNet()
-	n.Locals = append(n.Locals, platform.LocalAddr{Interface: "utun4", Addr: laptopTS})
+	// tailscale0 is Tailscale's interface on every platform the tests run
+	// on; a utun name is Tailscale's on macOS only.
+	n.Locals = append(n.Locals, platform.LocalAddr{Interface: "tailscale0", Addr: laptopTS})
 	n.SourceAddr = routeAll(laptopTS)
 	return n
 }

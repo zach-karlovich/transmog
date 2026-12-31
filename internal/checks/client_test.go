@@ -122,7 +122,7 @@ func TestClientTunnelIdleTailscaleIsANote(t *testing.T) {
 	n := tailscaleNet()
 	n.SourceAddr = routeAll(laptopLAN)
 	got := ClientTunnel{Net: n, NAS: nasIP}.Run(context.Background())
-	if got.Status != Pass || !strings.Contains(got.Detail, "Tailscale is up on utun4") {
+	if got.Status != Pass || !strings.Contains(got.Detail, "Tailscale is up on tailscale0") {
 		t.Fatalf("got %s %q", got.Status, got.Detail)
 	}
 }

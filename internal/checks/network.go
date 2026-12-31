@@ -67,9 +67,12 @@ func (n Network) PathTo(dst netip.Addr) Path {
 		p.Kind = PathRouter // the router itself, directly on our LAN
 	case p.OnLink && !platform.IsTunnelInterface(p.Interface):
 		p.Kind = PathOther
-	case n.OnRouter && config.IsTailnet(src):
+	// A source in 100.64.0.0/10 is Tailscale's only on Tailscale's own
+	// interface: carriers and hotspots hand out that range too, and a probe
+	// from such an address would go to a stranger.
+	case n.OnRouter && config.IsTailnet(src) && platform.IsTailscaleInterface(p.Interface):
 		p.Kind = PathRouter // the router's own tailscale0 is the path we want to test
-	case config.IsTailnet(src):
+	case config.IsTailnet(src) && platform.IsTailscaleInterface(p.Interface):
 		p.Kind, p.Tunnel = PathLocalTunnel, "Tailscale"
 	case mullvadRange.Contains(src) && platform.IsTunnelInterface(p.Interface):
 		p.Kind, p.Tunnel = PathLocalTunnel, "Mullvad (likely)"

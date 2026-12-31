@@ -56,6 +56,10 @@ Fixes from an audit of what each check proves:
 - **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
   it, not the resolver each device ends up using. They also say that the leak checks watch one
   uplink, the one holding the default route.
+- **Probes need Tailscale's interface, not only its address range:** a route whose source is in
+  100.64.0.0/10 counted as the tailnet on any interface. Carriers and phone hotspots hand out the
+  same range, so with Tailscale down the one proof request could leave toward a stranger. It is
+  now refused unless the interface is Tailscale's.
 - **`lan-leak` counts offloaded connections as active:** with flow offloading on, a connection's
   packet counters stop while it carries traffic, so a leaking download could be read as an idle
   leftover and pass.

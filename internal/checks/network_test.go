@@ -26,6 +26,27 @@ func TestPathTo(t *testing.T) {
 	router.Locals = append(router.Locals, platform.LocalAddr{Interface: "tailscale0", Addr: laptopTS})
 	router.SourceAddr = routeAll(laptopTS)
 
+	// Carrier-grade NAT hands out 100.64.0.0/10 too: a cellular uplink on
+	// the router with Tailscale down, and a laptop on a phone hotspot. The
+	// same holds on a PPP link, which is a tunnel but not Tailscale's.
+	cgnat := netip.MustParseAddr("100.64.0.77")
+	routerOnCGNAT := hotelNet()
+	routerOnCGNAT.OnRouter = true
+	routerOnCGNAT.Locals = append(routerOnCGNAT.Locals, platform.LocalAddr{Interface: "wwan0", Addr: cgnat})
+	routerOnCGNAT.SourceAddr = routeAll(cgnat)
+	laptopOnCGNAT := hotelNet()
+	laptopOnCGNAT.Locals = append(laptopOnCGNAT.Locals, platform.LocalAddr{Interface: "en1", Addr: cgnat})
+	laptopOnCGNAT.SourceAddr = routeAll(cgnat)
+	routerOnPPP := hotelNet()
+	routerOnPPP.OnRouter = true
+	routerOnPPP.Locals = append(routerOnPPP.Locals, platform.LocalAddr{Interface: "ppp0", Addr: cgnat})
+	routerOnPPP.SourceAddr = routeAll(cgnat)
+	for name, n := range map[string]Network{"router": routerOnCGNAT, "laptop": laptopOnCGNAT, "router on PPP": routerOnPPP} {
+		if g := n.guardOwnGear(nasIP); g.allowed || !strings.Contains(g.reason, "refusing to probe") {
+			t.Errorf("%s with a carrier-NAT address on a plain interface: probe allowed (%+v)", name, g)
+		}
+	}
+
 	noGW := lanNet()
 	noGW.GatewayErr = platform.ErrNoDefaultRoute
 
@@ -42,6 +63,8 @@ func TestPathTo(t *testing.T) {
 		{"other VPN on utun", otherVPN, PathLocalTunnel, "VPN"},
 		{"10.64 on a normal NIC is not a tunnel", lanOnHotelSubnet, PathOther, ""},
 		{"router's own tailscale0", router, PathRouter, ""},
+		{"router with a carrier-NAT uplink address", routerOnCGNAT, PathOther, ""},
+		{"laptop with a carrier-NAT hotspot address", laptopOnCGNAT, PathOther, ""},
 		{"no route", Network{SourceAddr: noRoute}, PathNone, ""},
 		{"gateway unknown", noGW, PathOther, ""},
 	}
