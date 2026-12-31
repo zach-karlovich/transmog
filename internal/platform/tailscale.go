@@ -365,16 +365,6 @@ func dnsSuffix(name string) string {
 	return suffix
 }
 
-// ReadTailscalePeers lists the other nodes in the tailnet.
-func ReadTailscalePeers(ctx context.Context, socket string) ([]TailscalePeer, error) {
-	body, err := localAPI(ctx, socket, http.MethodGet, "/localapi/v0/status", nil)
-	if err != nil {
-		return nil, err
-	}
-	defer body.Close()
-	return ParseTailscalePeers(io.LimitReader(body, 4<<20))
-}
-
 // ParseTailscalePeers decodes the Peer map of a LocalAPI status document,
 // sorted by host name.
 func ParseTailscalePeers(r io.Reader) ([]TailscalePeer, error) {

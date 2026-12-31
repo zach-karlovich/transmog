@@ -374,19 +374,16 @@ fi
 # The LAN address, as transmog finds it: the lan interface's first IPv4
 # address. uci may hold a list, or CIDR notation.
 lan=
-prefix=
 if command -v ifstatus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
 	st=$(ifstatus lan 2>/dev/null || true)
 	if [ -n "$st" ]; then
 		lan=$(echo "$st" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)
-		prefix=$(echo "$st" | jsonfilter -e '@["ipv4-address"][0].mask' 2>/dev/null || true)
 	fi
 fi
 if [ -z "$lan" ]; then
 	# shellcheck disable=SC2046 # a list: take the first word
 	set -- $(uci -q get network.lan.ipaddr 2>/dev/null || true)
 	lan=${1:-}
-	case $lan in */*) prefix=${lan#*/} ;; esac
 	lan=${lan%%/*}
 fi
 case $lan in
@@ -398,14 +395,6 @@ if [ -z "$lan" ]; then
 	lan=192.168.8.1
 	echo "note: could not read the LAN address; assuming $lan"
 fi
-case $prefix in '' | *[!0-9]*) prefix=24 ;; esac
-[ "$prefix" -le 32 ] || prefix=24
-# The LAN network in CIDR notation, for allow rules.
-lannet=$(echo "$lan" | awk -F. -v p="$prefix" '{
-	ip = (($1 * 256 + $2) * 256 + $3) * 256 + $4
-	size = 2 ^ (32 - p); net = ip - ip % size
-	printf "%d.%d.%d.%d/%d", int(net / 16777216) % 256, int(net / 65536) % 256, int(net / 256) % 256, net % 256, p
-}')
 
 # The names first: one /etc/hosts line, read by dnsmasq and AdGuard Home.
 name=none
@@ -429,7 +418,7 @@ fi
 # Then GL's web server: a block that forwards only those names to :8088.
 if [ -d /etc/nginx/conf.d ] && [ -x /etc/init.d/nginx ] && command -v nginx >/dev/null 2>&1; then
 	t=/etc/nginx/conf.d/transmog.conf
-	sed -e "s|@LAN@|$lan|g" -e "s|@LANNET@|$lannet|g" "$dir/transmog.nginx" >"$t"
+	sed -e "s|@LAN@|$lan|g" "$dir/transmog.nginx" >"$t"
 	chmod 644 "$t"
 	if grep -q '@[A-Z]*@' "$t"; then
 		rm -f "$t"
