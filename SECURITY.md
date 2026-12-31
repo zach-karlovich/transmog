@@ -120,8 +120,10 @@ until transmog has proven the path reaches home. Probe targets must be IP
 literals, never host names. It never scans the upstream network.
 
 **Nothing cuts your internet unless you ask.** transmog reports problems; it
-does not block traffic by default. The kill switch, which stops LAN traffic
-whenever the tunnel is down, is opt-in (`kill_switch`, default false).
+does not block traffic by default. The kill switch, which stops IPv4 traffic
+from LAN devices whenever the tunnel is down, is opt-in (`kill_switch`,
+default false). It does not cover IPv6 or the router's own traffic; the
+`fail-closed` check warns on a router that routes IPv6.
 
 **Files on the router.** The config (`/etc/transmog/config.json`), the change
 journal and stored reports are written with mode 0600. The config holds no

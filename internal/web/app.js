@@ -537,6 +537,8 @@
       // "fail-open" is fail-closed's word for a kill switch that is set but
       // whose rules are missing; older runs have no such distinction.
       if (!on && !setting && fc && String(fc.value || "").startsWith("fail-open")) note = "set on, rules missing";
+      // The rule is IPv4 only; fail-closed says so when the router routes IPv6.
+      if (on && fc && String(fc.value || "").endsWith("IPv4 only")) note = "IPv4 only";
       if (setting) note = "setting" + (note ? ", " + note : ", not verified");
       add("Kill switch", on ? "on" : "off", note, cls);
     }

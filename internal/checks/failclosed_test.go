@@ -75,6 +75,40 @@ func TestFailClosedGLDefaultIsFailOpen(t *testing.T) {
 	}
 }
 
+// The rules read and the kill switch are IPv4 only: a router that also
+// routes IPv6 gets a warning where it would have passed, never a pass, and
+// a failure stays a failure.
+func TestFailClosedWarnsWhenIPv6IsRouted(t *testing.T) {
+	run := func(killSwitch, v6 bool) Outcome {
+		return FailClosed{
+			Expect:     ExpectedProfile{Profile: config.ProfileHome},
+			KillSwitch: killSwitch,
+			Net:        routerNetwork(),
+			ReadPolicy: func() (platform.Policy, error) { return glPolicy(killSwitch), nil },
+			V6Route:    func() bool { return v6 },
+		}.Run(context.Background())
+	}
+	for _, killSwitch := range []bool{true, false} {
+		if o := run(killSwitch, false); o.Status != Pass {
+			t.Fatalf("kill switch %v, no IPv6 route: %+v", killSwitch, o)
+		}
+		o := run(killSwitch, true)
+		if o.Status != Warn || !strings.HasSuffix(o.Value, ", "+IPv4Only) || !strings.Contains(o.Detail, "would not be dropped") {
+			t.Fatalf("kill switch %v, IPv6 route: %+v", killSwitch, o)
+		}
+	}
+	failing := FailClosed{
+		Expect:     ExpectedProfile{Profile: config.ProfileHome},
+		KillSwitch: true,
+		Net:        routerNetwork(),
+		ReadPolicy: func() (platform.Policy, error) { return glPolicy(false), nil },
+		V6Route:    func() bool { return true },
+	}.Run(context.Background())
+	if failing.Status != Fail || failing.Value != "fail-open" {
+		t.Fatalf("a failure is not softened by the IPv6 note: %+v", failing)
+	}
+}
+
 func TestFailClosedKillSwitchOffPassesWhileInTunnel(t *testing.T) {
 	o := FailClosed{
 		Expect:     ExpectedProfile{Profile: config.ProfileHome},

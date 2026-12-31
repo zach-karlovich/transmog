@@ -46,7 +46,7 @@ var About = map[string]string{
 	"egress-ipv4":     "Asks three IP echo services for your public IP. Two must agree. With a tunnel home, it must be your home IP.",
 	"egress-udp":      "The same question over UDP (used by QUIC and video calls), asked of three STUN servers.",
 	"egress-ipv6":     "Makes sure IPv6 cannot go around the tunnel: there is no IPv6 route, or it exits at home.",
-	"fail-closed":     "Simulates the tunnel dropping and shows where LAN traffic would go. With the kill switch off, it uses the upstream network while Tailscale restarts.",
+	"fail-closed":     "Simulates the tunnel dropping and shows where LAN traffic would go. With the kill switch off, it uses the upstream network while Tailscale restarts. It reads IPv4 rules only.",
 	"lan-leak":        "Watches the router's live connections (conntrack) for a few seconds. Fails if any LAN device's traffic leaves outside the tunnel.",
 	"leak-watch":      "Watches every new connection the router tracks between runs, and reads the whole table every 10 seconds to catch up. Fails if any LAN traffic left outside the tunnel since the last run.",
 	"dns-path":        "Confirms this device asks the router for DNS.",

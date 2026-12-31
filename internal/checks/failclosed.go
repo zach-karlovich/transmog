@@ -22,6 +22,9 @@ package checks
 // A pass does NOT prove: what iptables does (the kernel's routing decision is
 // modeled, not the firewall's), or behavior for rules that jump (goto). The
 // opt-in `transmog failtest` stops Tailscale and watches real traffic.
+//
+// Only IPv4 rules and routes are read, and the kill switch is an IPv4 rule.
+// On a router with an IPv6 route to the internet a pass becomes a warning.
 
 import (
 	"context"
@@ -45,6 +48,10 @@ const KillSwitchPriority = 5299
 // the routing rules alone.
 const glLANMark = 0x8000
 
+// IPv4Only marks the value of a result that would have passed, on a router
+// that also routes IPv6. The page's kill switch vital shows it.
+const IPv4Only = "IPv4 only"
+
 // tailscaleTable is the routing table tailscaled installs its routes in.
 const tailscaleTable = 52
 
@@ -64,6 +71,10 @@ type FailClosed struct {
 	KillSwitch bool
 	// ReadPolicy is platform.ReadPolicy in production.
 	ReadPolicy func() (platform.Policy, error)
+	// V6Route reports whether the router has an IPv6 route to the internet.
+	// The rules read here, and the kill switch, are IPv4 only, so with one a
+	// pass would claim more than was modeled.
+	V6Route func() bool
 }
 
 func (FailClosed) Info() Info {
@@ -74,12 +85,20 @@ func (c FailClosed) Run(context.Context) (out Outcome) {
 	const expected = "LAN in the tunnel now, dropped if it goes down"
 	var unmodeled []string
 	defer func() {
+		if out.Status != Pass {
+			return
+		}
 		// A path out of the WAN seen only under a mark LAN traffic is not
 		// known to carry is worth a look, not a failure.
-		if out.Status == Pass && len(unmodeled) > 0 {
+		if len(unmodeled) > 0 {
 			out.Status, out.Value = Warn, out.Value+", unmodeled mark"
 			out.Detail = joinDetail(out.Detail, "under marks LAN traffic is not known to carry: "+strings.Join(unmodeled, ", ")+
 				"; transmog cannot see whether any LAN packet is marked so (a GL VPN policy or guest rule may add one)")
+		}
+		if c.V6Route != nil && c.V6Route() {
+			out.Status, out.Value = Warn, out.Value+", "+IPv4Only
+			out.Detail = joinDetail(out.Detail, "the router has an IPv6 route, and this check and the kill switch cover IPv4 only: "+
+				"IPv6 from LAN devices is not modeled here and would not be dropped (egress-ipv6 checks where IPv6 exits)")
 		}
 	}()
 	switch c.Expect.Profile {

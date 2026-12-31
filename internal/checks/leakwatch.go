@@ -169,6 +169,9 @@ func (w *LeakWatch) Take(now time.Time) LeakSummary {
 type LeakWatchCheck struct {
 	Watch *LeakWatch
 	Now   func() time.Time // time.Now when nil
+	// V6Route reports whether the router has an IPv6 route to the internet:
+	// the watcher judges IPv4 flows only, as lan-leak does.
+	V6Route func() bool
 }
 
 func (LeakWatchCheck) Info() Info {
@@ -209,6 +212,10 @@ func (c LeakWatchCheck) Run(context.Context) Outcome {
 	detail := fmt.Sprintf("%s %s, no LAN flow masqueraded to the WAN opened or moved", seen, span)
 	if s.Paused > 0 {
 		detail = joinDetail(detail, fmt.Sprintf("paused for %d samples (%s)", s.Paused, orDefault(s.Pause, PauseDirect)))
+	}
+	if c.V6Route != nil && c.V6Route() {
+		return Outcome{Status: Warn, Value: "0 IPv4 leaks in " + seen, Expected: expected,
+			Detail: joinDetail(detail, "the router has an IPv6 route, and LAN IPv6 flows are not watched here (egress-ipv6 checks where IPv6 exits)")}
 	}
 	return Outcome{Status: Pass, Value: "0 leaks in " + seen, Expected: expected, Detail: detail}
 }

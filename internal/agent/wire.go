@@ -100,6 +100,12 @@ func (w wiring) checks() []checks.Check {
 	observers := &checks.ObserverRound{Client: checks.NewHTTPClient("tcp4", observerTimeout), Observers: cfg.Egress.ObserversV4}
 	expect := w.expect
 	exitAt := w.exitEndpoint()
+	// The leak checks and the kill switch are IPv4 only: with an IPv6 route
+	// to the internet they warn instead of passing.
+	v6Route := func() bool {
+		_, err := platform.SourceAddr(netip.MustParseAddr("2606:4700:4700::1111"))
+		return err == nil
+	}
 
 	list := append([]checks.Check{
 		checks.Clock{Round: observers},
@@ -125,13 +131,9 @@ func (w wiring) checks() []checks.Check {
 			HomePrefix: cfg.HomeV6,
 			SourceAddr: platform.SourceAddr,
 		},
-		checks.FailClosed{Expect: expect, Net: network, ReadPolicy: platform.ReadPolicy, KillSwitch: cfg.KillSwitch},
-		checks.LanLeak{Expect: expect, Net: network, Window: leakWindow, ReadConntrack: platform.ReadConntrack, Carried: w.carried,
-			V6Route: func() bool {
-				_, err := platform.SourceAddr(netip.MustParseAddr("2606:4700:4700::1111"))
-				return err == nil
-			}},
-		checks.LeakWatchCheck{Watch: w.leakWatch},
+		checks.FailClosed{Expect: expect, Net: network, ReadPolicy: platform.ReadPolicy, KillSwitch: cfg.KillSwitch, V6Route: v6Route},
+		checks.LanLeak{Expect: expect, Net: network, Window: leakWindow, ReadConntrack: platform.ReadConntrack, Carried: w.carried, V6Route: v6Route},
+		checks.LeakWatchCheck{Watch: w.leakWatch, V6Route: v6Route},
 		checks.DNSPath{
 			Router:         cfg.RouterAddr,
 			ReadResolvConf: func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") },

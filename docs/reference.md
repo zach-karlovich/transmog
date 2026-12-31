@@ -102,7 +102,8 @@ seconds after a failure), and so does the side switch, so you rarely need it by 
 GL does on every uplink reconnect, watches the routing and the connection table every second while
 you browse on a device, then starts Tailscale again. It needs an exit node set and in use. For the
 length of the test, devices have either no internet (the kill switch held) or unprotected internet
-(it did not), which is why it asks first and never runs on a schedule.
+(it did not), which is why it asks first and never runs on a schedule. Like the kill switch, it
+looks at IPv4 only.
 
 | Flag | Default | Purpose |
 |---|---|---|

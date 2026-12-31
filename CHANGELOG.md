@@ -12,6 +12,11 @@ Fixes from an audit of what each check proves:
   range (a hotel resolver that forwards to Cloudflare or Quad9), the result is a warning, since
   the two paths cannot be told apart. An answer from one of AdGuard Home's own upstreams still
   passes first.
+- **The tunnel checks say when they cover IPv4 only.** `fail-closed` and `leak-watch` now warn, as
+  `lan-leak` already did, on a router that has an IPv6 route to the internet: the routing rules
+  they read, the connections they judge and the kill switch are all IPv4. The docs no longer say
+  the kill switch means "no internet at all". The kill switch itself is unchanged.
+
 
 
 ## v0.2.0 (unreleased: prepared 2026-10-05, dated when tagged)

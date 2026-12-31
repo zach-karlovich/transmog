@@ -1,8 +1,10 @@
 package main
 
 // The kill switch (opt-in, config kill_switch): while GL has an exit node
-// set, LAN traffic that Tailscale's rules do not carry is dropped instead of
-// leaving via the WAN. The cost is no internet at all while Tailscale is down
+// set, forwarded IPv4 traffic from the LAN that Tailscale's rules do not
+// carry is dropped instead of leaving via the WAN. IPv6 is not covered (the
+// rule is IPv4; fail-closed warns on a router that routes IPv6), and neither
+// is the router's own traffic. The cost is no internet while Tailscale is down
 // or restarting, which looks like broken Wi-Fi, so it is off by default and
 // the fail-closed and lan-leak checks report the exposure instead. When it is
 // off, transmog removes any kill switch rule it finds.

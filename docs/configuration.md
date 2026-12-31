@@ -281,7 +281,12 @@ see which sites you visit.
 | Setting | While the tunnel is down |
 |---|---|
 | `"kill_switch": false` (default) | Internet keeps working. `fail-closed`, `lan-leak` and `leak-watch` report it loudly. |
-| `"kill_switch": true` | No internet at all until the tunnel is back, which looks like broken Wi-Fi. |
+| `"kill_switch": true` | Devices on the LAN get no IPv4 internet until the tunnel is back, which looks like broken Wi-Fi. |
+
+The kill switch is one IPv4 routing rule per LAN bridge. It does not hold IPv6: on a router that
+routes IPv6, `fail-closed` warns "IPv4 only" and the page shows the same note next to the kill
+switch. It also does not hold the router's own traffic, which includes the DNS lookups the router
+makes for devices.
 
 It is off by default on purpose: a kill switch that silently cuts the internet during a tunnel
 outage is worse than a loud report. When on, it follows GL's exit node setting: it applies only

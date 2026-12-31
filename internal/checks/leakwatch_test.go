@@ -30,6 +30,16 @@ func TestLeakWatch(t *testing.T) {
 		t.Fatalf("clean: %+v", o)
 	}
 
+	// The same clean window on a router that routes IPv6: IPv6 flows are
+	// not watched, so it is a warning, not a pass.
+	w6 := &LeakWatch{}
+	sample(w6, 0, false, tun)
+	sample(w6, 10*time.Second, false, tun)
+	v6 := LeakWatchCheck{Watch: w6, Now: func() time.Time { return t0.Add(time.Hour) }, V6Route: func() bool { return true }}
+	if o := v6.Run(context.Background()); o.Status != Warn || o.Value != "0 IPv4 leaks in 1 samples" || !strings.Contains(o.Detail, "IPv6") {
+		t.Fatalf("clean with an IPv6 route: %+v", o)
+	}
+
 	// A leak during a Tailscale restart: reported once in the journal, and
 	// by the check until the next window.
 	leak := flow(lanHost, farHost, 443, wanIP, 1)
