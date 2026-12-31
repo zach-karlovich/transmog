@@ -31,7 +31,7 @@ because hotels, phone hotspots and some ISPs hand out carrier-grade NAT
 addresses from that same range. On a laptop the page listens on 127.0.0.1
 unless told otherwise. The optional `http://transmog/` name is a block in
 the router's own web server that answers only requests that arrived on the
-LAN address from private, loopback or tailnet sources.
+LAN address.
 
 This is a rule about addresses, not interfaces. A device on the upstream
 network can address a packet to the router's LAN address, and what stops it

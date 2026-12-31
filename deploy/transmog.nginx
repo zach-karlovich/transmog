@@ -9,9 +9,12 @@
 # The listen lines match the router's own server block on purpose: nginx
 # picks a server by address first, so "listen @LAN@:80" here would take
 # every request to the LAN address away from the admin UI. Instead, the
-# block answers only requests that arrived on the LAN address, and only
-# from private, loopback or tailnet sources. transmog trusts X-Real-IP from
-# this proxy, so nothing from the WAN side may come through it.
+# block answers only requests that arrived on the LAN address. What keeps
+# the upstream network from sending one to that address is the firewall's
+# input policy for the WAN zone, as for the page itself. There are no allow
+# or deny lines: GL's nginx is built without that module, and nginx -t
+# rejects a block that uses them. X-Real-IP is set here from the
+# connection's own address, so a browser cannot choose it.
 server {
     listen 80;
     listen [::]:80;
@@ -20,15 +23,6 @@ server {
     if ($server_addr != "@LAN@") {
         return 403;
     }
-
-    allow 127.0.0.0/8;
-    allow 10.0.0.0/8;
-    allow 172.16.0.0/12;
-    allow 192.168.0.0/16;
-    allow 100.64.0.0/10;
-    allow ::1;
-    allow fc00::/7;
-    deny all;
 
     location / {
         proxy_pass http://@LAN@:8088;

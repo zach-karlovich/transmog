@@ -84,6 +84,10 @@ Fixes from an audit of what each check proves:
   report no remote terminal.
 - **Docs say how the page is kept off the uplink:** by listening address, with the firewall's WAN
   input policy doing the rest, not by interface.
+- **`http://transmog/` comes up on GL firmware:** the web server block limited source addresses
+  with `allow` and `deny`, which GL's web server is built without, so the installer's test
+  rejected the block and removed it. The block now relies on its other limit: it answers only
+  requests that arrived on the LAN address.
 - **Probes need Tailscale's interface, not only its address range:** a route whose source is in
   100.64.0.0/10 counted as the tailnet on any interface. Carriers and phone hotspots hand out the
   same range, so with Tailscale down the one proof request could leave toward a stranger. It is
