@@ -29,6 +29,10 @@ Fixes from an audit of what each check proves:
   checks without their values, so the run history no longer carries a public address; an IPv6
   prefix such as `home_ipv6_prefix` is masked (it was shown in full); and the resolver's reverse
   name, which can spell out a home address, is dropped from the masked view.
+- **Fewer writes to flash during a tunnel outage:** leaks go into the journal as one line a minute
+  at most (the first at once), where every new connection used to write a line. The journal file
+  is rewritten once per 200 additions; long entries used to make every addition rewrite it.
+
 
 
 

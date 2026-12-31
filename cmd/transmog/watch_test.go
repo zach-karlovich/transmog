@@ -194,3 +194,25 @@ func TestLeakFeedSaysWhenEventsSeemMissing(t *testing.T) {
 		}
 	}
 }
+
+// The journal gets the first leak at once and then one line a minute at
+// most, however many connections leak in between; none is dropped.
+func TestLeakLinesAreHeldToOneAMinute(t *testing.T) {
+	var l leakLines
+	t0 := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
+	if due := l.add([]string{"a"}, t0); len(due) != 1 {
+		t.Fatalf("the first leak is written at once: %v", due)
+	}
+	for i := 1; i <= 5; i++ {
+		if due := l.add([]string{"b"}, t0.Add(time.Duration(i)*10*time.Second)); due != nil {
+			t.Fatalf("a line %d seconds after the last one: %v", i*10, due)
+		}
+	}
+	// The next table read after the minute, with nothing new of its own.
+	if due := l.add(nil, t0.Add(leakLineEvery)); len(due) != 5 {
+		t.Fatalf("held leaks are written once the minute is up: %v", due)
+	}
+	if due := l.add(nil, t0.Add(2*leakLineEvery)); due != nil {
+		t.Fatalf("nothing pending, nothing written: %v", due)
+	}
+}

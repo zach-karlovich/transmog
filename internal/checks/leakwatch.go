@@ -200,7 +200,7 @@ func (c LeakWatchCheck) Run(context.Context) Outcome {
 	case len(s.Leaks) > 0:
 		return Outcome{Status: Fail, Value: fmt.Sprintf("%d flows via WAN between runs", len(s.Leaks)), Expected: expected,
 			Detail: joinDetail(fmt.Sprintf("LAN traffic left outside the tunnel %s (%s): %s", span, seen, summarize(s.Leaks, 6)),
-				"usually while Tailscale restarted after a WAN reconnect with the kill switch off; the journal lists each flow")}
+				"usually while Tailscale restarted after a WAN reconnect with the kill switch off; the journal shows when it started")}
 	case s.Samples == 0 && s.Paused > 0:
 		return skipped("paused " + span + ": " + orDefault(s.Pause, PauseDirect))
 	case s.Samples == 0:

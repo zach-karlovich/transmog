@@ -27,6 +27,31 @@ import (
 
 const watchEvery = 10 * time.Second
 
+// leakLineEvery is the least time between two leak lines in the journal.
+// The first leak is written at once; the check's own result lists them all.
+const leakLineEvery = time.Minute
+
+// leakLines holds back the journal's leak lines. While Tailscale's rules
+// are gone every new LAN connection is a leak, and a journal line is a
+// write to flash, so leaks seen within leakLineEvery of the last line wait
+// for the next one. It is used from the watcher's one goroutine, which
+// calls add at least every watchEvery, so nothing waits much longer.
+type leakLines struct {
+	pending []string
+	last    time.Time
+}
+
+// add notes fresh leaks and returns the ones to write now, if a line is due.
+func (l *leakLines) add(fresh []string, now time.Time) []string {
+	l.pending = append(l.pending, fresh...)
+	if len(l.pending) == 0 || now.Sub(l.last) < leakLineEvery {
+		return nil
+	}
+	due := l.pending
+	l.pending, l.last = nil, now
+	return due
+}
+
 // bootWindow: a service start this soon after boot is a router start.
 const bootWindow = 5 * time.Minute
 
@@ -34,10 +59,12 @@ const bootWindow = 5 * time.Minute
 // reports, as it opens, and a read of the connection table every
 // watchEvery, which is the whole feed where events are not available and
 // the catch-up after a missed one. It pauses unless the profile is home and
-// puts each flow first seen leaving via the WAN in the journal.
+// puts the flows first seen leaving via the WAN in the journal, one line a
+// minute at most.
 func watchLeaks(ctx context.Context, ag *agent.Agent, w *checks.LeakWatch, cfg func() *config.Config, intent *serve.IntentBox, j *serve.Journal, logger *log.Logger) {
 	t := time.NewTicker(watchEvery)
 	defer t.Stop()
+	var lines leakLines
 	leakFeed{
 		read:   platform.ReadConntrack,
 		events: leakEvents(ctx, logger),
@@ -55,8 +82,8 @@ func watchLeaks(ctx context.Context, ag *agent.Agent, w *checks.LeakWatch, cfg f
 			} else {
 				fresh = w.Sample(s)
 			}
-			if len(fresh) > 0 {
-				line := checks.LeakLine(fresh)
+			if due := lines.add(fresh, now); len(due) > 0 {
+				line := checks.LeakLine(due)
 				if cfg().Page.MaskIPs {
 					line = checks.MaskPublicIPs(line)
 				}
