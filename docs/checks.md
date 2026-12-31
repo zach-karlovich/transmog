@@ -66,7 +66,7 @@ whole feed, and the system log says so.
 
 | Name | ID | Runs on | Impact | A pass needs | Skips when |
 |---|---|---|---|---|---|
-| DNS resolver | `dns-resolver` | Both | Protection | The resolver that answers (`whoami.akamai.net`) is inside `dns.resolver_cidrs`, has a reverse name ending in `dns.resolver_ptr_suffixes`, or belongs to one of AdGuard Home's upstreams. With no tunnel and no AdGuard upstreams, the local network's resolver passes. On the router, a resolver in the same range as the upstream network's own fails | No internet |
+| DNS resolver | `dns-resolver` | Both | Protection | The resolver that answers (`whoami.akamai.net`) is inside `dns.resolver_cidrs`, has a reverse name ending in `dns.resolver_ptr_suffixes`, or belongs to one of AdGuard Home's upstreams. With no tunnel and no AdGuard upstreams, the local network's resolver passes. On the router, a resolver in the same range as the upstream network's own fails; when that range is also an allowed one (the upstream network forwards to the same operator) it warns, because the two paths cannot be told apart | No internet |
 | Ad blocking | `dns-sinkhole` | Both | Health | `dns.control_domain` resolves (the positive control) and every `dns.ad_domains` name is blocked, through the system resolver and the router | `dns.ad_domains` is empty |
 | iCloud Private Relay | `private-relay` | Both | Health | `mask.icloud.com` and `mask-h2.icloud.com` are blocked, so Apple devices use the router's DNS | No internet |
 | DNS reliability | `dns-reliability` | Both | Health | A burst of 40 lookups and 12 uncached ones all get an answer, with no SERVFAIL, and uncached answers are not slow | Not on the router's LAN |

@@ -12,9 +12,12 @@ package checks
 //
 // A fail needs evidence that the local network answers: a private address,
 // or (on the router) the same resolver, or its /24, that answers when the
-// uplink's own DNS server is asked the same question. Anything else is an
-// unrecognized resolver: a warning, with the range offered in Settings,
-// because operators add egress ranges and AdGuard's upstreams change.
+// uplink's own DNS server is asked the same question. When that range is
+// also an allowed one (a hotel resolver that forwards to Cloudflare, say),
+// whoami cannot tell the two paths apart, so the result is a warning, never
+// a pass. Anything else is an unrecognized resolver: a warning, with the
+// range offered in Settings, because operators add egress ranges and
+// AdGuard's upstreams change.
 //
 // Under the none profile (no tunnel) with no AdGuard upstreams configured,
 // the local network's resolver is what is expected: it is reported as a
@@ -163,10 +166,8 @@ func (c ResolverIdentity) Run(ctx context.Context) Outcome {
 	}
 	const limit = "cannot see whether AdGuard fell back to plaintext DNS upstream"
 
-	if match := c.match(ip, names); match != "" {
-		return Outcome{Status: Pass, Value: value, Expected: expected,
-			Detail: "upstream resolver matches " + match + "; " + limit}
-	}
+	// AdGuard's own upstreams come first: they are read from its config, so
+	// an answer from one of their operators is the configured path.
 	var upstreams []string
 	if c.Upstreams != nil {
 		upstreams = c.Upstreams()
@@ -175,20 +176,33 @@ func (c ResolverIdentity) Run(ctx context.Context) Outcome {
 				Detail: "upstream resolver belongs to " + op + ", one of AdGuard's upstreams; " + limit}
 		}
 	}
+	match := c.match(ip, names)
 	if c.Profile == config.ProfileNone && len(upstreams) == 0 {
+		if match != "" {
+			return Outcome{Status: Pass, Value: value, Expected: expected,
+				Detail: "upstream resolver matches " + match + "; " + limit}
+		}
 		return Outcome{Status: Pass, Value: value, Expected: "any (no tunnel)",
 			Detail: "no tunnel configured and no encrypted upstream set up, so the local network's resolver answers, as expected; " +
 				"it can see every name looked up"}
 	}
-	if !config.IsPublic(ip) {
+	if match == "" && !config.IsPublic(ip) {
 		return Outcome{Status: Fail, Value: value, Expected: expected,
 			Detail: "the resolver has a reserved or non-public address: DNS is answered on the local network, not by your upstream"}
 	}
+	// The uplink's own DNS server is asked before an allowed range can
+	// pass: a hotel resolver that forwards to an allowed operator answers
+	// from that operator's range too.
 	var local string
 	if c.Local != nil {
 		switch hotel, err := c.Local(ctx); {
 		case err != nil:
 			local = "the local network's own resolver could not be asked (" + err.Error() + ")"
+		case sameSlash24(hotel, ip) && match != "":
+			return Outcome{Status: Warn, Value: value, Expected: expected,
+				Detail: fmt.Sprintf("the resolver matches %s, but the local network's own resolver (%s, the one its DHCP hands out) resolves from the same range, "+
+					"so it cannot be told whether lookups reach your upstream directly or pass through the local network's resolver in cleartext; "+
+					"an encrypted upstream in AdGuard Home settles it", match, hotel)}
 		case sameSlash24(hotel, ip):
 			return Outcome{Status: Fail, Value: value, Expected: expected,
 				Detail: fmt.Sprintf("the local network's resolver answers (%s, the one its DHCP hands out, resolves from the same range): "+
@@ -196,6 +210,10 @@ func (c ResolverIdentity) Run(ctx context.Context) Outcome {
 		default:
 			local = fmt.Sprintf("not the local network's resolver (that one resolves from %s)", hotel)
 		}
+	}
+	if match != "" {
+		return Outcome{Status: Pass, Value: value, Expected: expected,
+			Detail: joinDetail("upstream resolver matches "+match, local, limit)}
 	}
 	return Outcome{Status: Warn, Value: value, Expected: expected, Fix: resolverFix(ip),
 		Detail: joinDetail("unrecognized resolver: not in dns.resolver_cidrs and not a known operator AdGuard uses", local,

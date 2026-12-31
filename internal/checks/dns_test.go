@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/zach-karlovich/transmog/internal/config"
 )
 
 // dnsServer is a minimal UDP DNS server for tests. answers maps a query name
@@ -211,6 +213,48 @@ func TestResolverIdentityRouter(t *testing.T) {
 			}
 			if got.Status == Warn && (got.Fix == nil || got.Fix.Key != "dns.resolver_cidrs") {
 				t.Errorf("an unrecognized resolver offers its range: %+v", got.Fix)
+			}
+		})
+	}
+}
+
+// A hotel resolver that forwards to an allowed operator answers from that
+// operator's range, so on the router the allowlist alone must not pass it.
+func TestResolverIdentityAllowedRangeBehindTheHotel(t *testing.T) {
+	allowed := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
+	r := fakeResolver{hosts: map[string][]string{whoamiName: {"198.51.100.20"}},
+		ptr: map[string][]string{"198.51.100.20": {"res100.iad.rrdns.pch.net."}}}
+	local := func(ip string) func(context.Context) (netip.Addr, error) {
+		return func(context.Context) (netip.Addr, error) { return netip.MustParseAddr(ip), nil }
+	}
+	unreachable := func(context.Context) (netip.Addr, error) { return netip.Addr{}, servfail }
+	tests := []struct {
+		name      string
+		profile   config.Profile
+		upstreams []string
+		local     func(context.Context) (netip.Addr, error)
+		want      Status
+		detail    string
+	}{
+		{"the hotel resolves from the same range", config.ProfileHome, nil, local("198.51.100.4"), Warn, "cannot be told"},
+		{"AdGuard uses that operator", config.ProfileHome, []string{"tls://dns.quad9.net"}, local("198.51.100.4"), Pass, "belongs to Quad9"},
+		{"the hotel resolves from elsewhere", config.ProfileHome, nil, local("203.0.113.4"), Pass, "not the local network's resolver"},
+		{"the hotel resolver cannot be asked", config.ProfileHome, nil, unreachable, Pass, "could not be asked"},
+		{"no tunnel: the local resolver is expected", config.ProfileNone, nil, local("198.51.100.4"), Pass, "matches 198.51.100.0/24"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := ResolverIdentity{Resolver: r, AllowNets: allowed, Profile: tt.profile,
+				Upstreams: func() []string { return tt.upstreams }, Local: tt.local}
+			got := c.Run(context.Background())
+			if got.Status != tt.want || !strings.Contains(got.Detail, tt.detail) {
+				t.Fatalf("got %s %q", got.Status, got.Detail)
+			}
+			if got.Status == Pass && !strings.Contains(got.Detail, "plaintext") {
+				t.Errorf("a pass states the plaintext-fallback limit: %q", got.Detail)
+			}
+			if got.Fix != nil {
+				t.Errorf("an allowed range is not offered again: %+v", got.Fix)
 			}
 		})
 	}

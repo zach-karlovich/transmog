@@ -5,6 +5,15 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
+Fixes from an audit of what each check proves:
+
+- **`dns-resolver` no longer passes on the upstream network's own resolver.** On the router, the
+  uplink's DNS server is asked before an allowed range can pass. When it resolves from the same
+  range (a hotel resolver that forwards to Cloudflare or Quad9), the result is a warning, since
+  the two paths cannot be told apart. An answer from one of AdGuard Home's own upstreams still
+  passes first.
+
+
 ## v0.2.0 (unreleased: prepared 2026-10-05, dated when tagged)
 
 The first public release. transmog now installs on any OpenWrt router, not only the GL.iNet Beryl
