@@ -39,6 +39,10 @@ Fixes from an audit of what each check proves:
 - **`dns-resolver` still runs with no internet:** "No internet on the uplink" is decided by two
   probes that are names, so it could not tell a dead uplink from a dead resolver, and it skipped
   the one check that shows which.
+- **A network name with an apostrophe no longer breaks the Wi-Fi checks:** the reader of the
+  router's config files now understands how uci writes one (`'Joe'\''s Cafe'`). Before, the whole
+  file was rejected and `wifi-security` warned "unreadable" on every run.
+
 
 
 

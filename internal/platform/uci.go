@@ -73,13 +73,22 @@ func ParseUCI(r io.Reader) ([]UCISection, error) {
 }
 
 // uciWords splits a line into words, honoring single and double quotes.
+// Outside single quotes a backslash takes the next character literally,
+// which is how uci writes an apostrophe:
+//
+//	option ssid 'Joe'\''s Cafe'
 func uciWords(line string) ([]string, error) {
 	var words []string
 	var cur strings.Builder
 	var quote rune
-	inWord := false
+	inWord, escaped := false, false
 	for _, c := range line {
 		switch {
+		case escaped:
+			cur.WriteRune(c)
+			escaped, inWord = false, true
+		case c == '\\' && quote != '\'':
+			escaped = true
 		case quote != 0 && c == quote:
 			quote = 0
 		case quote != 0:
@@ -97,7 +106,7 @@ func uciWords(line string) ([]string, error) {
 			inWord = true
 		}
 	}
-	if quote != 0 {
+	if quote != 0 || escaped {
 		return nil, fmt.Errorf("unterminated quote")
 	}
 	if inWord {

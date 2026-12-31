@@ -43,8 +43,28 @@ func TestParseUCI(t *testing.T) {
 	}
 }
 
+// uci writes an apostrophe by closing the quote, escaping it and opening
+// the quote again. A network name with one used to fail the whole file.
+func TestParseUCIEscapes(t *testing.T) {
+	sections, err := ParseUCI(strings.NewReader("config wifi-iface 'sta'\n" +
+		"\toption ssid 'Joe'\\''s Cafe'\n" +
+		"\toption key \"say \\\"hi\\\"\"\n" +
+		"\toption path 'C:\\dir'\n" +
+		"\toption plain two\\ words\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for opt, want := range map[string]string{
+		"ssid": "Joe's Cafe", "key": `say "hi"`, "path": `C:\dir`, "plain": "two words",
+	} {
+		if got := sections[0].Get(opt); got != want {
+			t.Errorf("%s: got %q, want %q", opt, got, want)
+		}
+	}
+}
+
 func TestParseUCIErrors(t *testing.T) {
-	for _, bad := range []string{"option enabled '1'\n", "config x\n\toption a 'open\n"} {
+	for _, bad := range []string{"option enabled '1'\n", "config x\n\toption a 'open\n", "config x\n\toption a open\\\n"} {
 		if _, err := ParseUCI(strings.NewReader(bad)); err == nil {
 			t.Errorf("%q: want error", bad)
 		}
