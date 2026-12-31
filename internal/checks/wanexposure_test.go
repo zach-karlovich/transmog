@@ -116,6 +116,33 @@ func TestWANExposureAcceptPolicyAndForward(t *testing.T) {
 	}
 }
 
+// Forms that open the router or the LAN without naming the wan zone in a
+// rule: a wildcard source, a forwarding from wan, and a default forward
+// policy of ACCEPT. Each one alone must fail; a disabled one must not.
+func TestWANExposureWildcardSourceAndForwarding(t *testing.T) {
+	tests := []struct {
+		name, extra string
+		want        Status
+		detail      string
+	}{
+		{"rule from every zone", "config rule\n\toption src '*'\n\toption proto 'tcp'\n\toption dest_port '22'\n\toption target 'ACCEPT'\n", Fail, "tcp/22"},
+		{"disabled rule from every zone", "config rule\n\toption src '*'\n\toption proto 'tcp'\n\toption dest_port '22'\n\toption target 'ACCEPT'\n\toption enabled '0'\n", Pass, ""},
+		{"rule from the lan only", "config rule\n\toption src 'lan'\n\toption proto 'tcp'\n\toption dest_port '22'\n\toption target 'ACCEPT'\n", Pass, ""},
+		{"forwarding from wan to lan", "config forwarding\n\toption src 'wan'\n\toption dest 'lan'\n", Fail, "forwarding from wan to lan"},
+		{"forwarding from lan to wan", "config forwarding\n\toption src 'lan'\n\toption dest 'wan'\n", Pass, ""},
+		{"default forward policy ACCEPT", "config defaults\n\toption forward 'ACCEPT'\n", Fail, "default forward policy is ACCEPT"},
+		{"default forward policy REJECT", "config defaults\n\toption forward 'REJECT'\n", Pass, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := runExposure(t, berylFirewall+tt.extra, berylListeners)
+			if o.Status != tt.want || !strings.Contains(o.Detail, tt.detail) {
+				t.Fatalf("got %s %q", o.Status, o.Detail)
+			}
+		})
+	}
+}
+
 func TestPortMatches(t *testing.T) {
 	for _, tt := range []struct {
 		spec string

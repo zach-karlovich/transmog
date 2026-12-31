@@ -22,6 +22,10 @@ Fixes from an audit of what each check proves:
   up (it used to stop after five quick exits), because the service is also what keeps the kill
   switch rules in step. The kill switch docs say what happens around a reboot and while the
   service is stopped.
+- **`wan-exposure` reads more of the firewall config:** rules whose source is `*` (every zone),
+  a forwarding from the wan zone and a default forward policy of ACCEPT now fail, where before
+  only rules and port forwards naming `wan` were read.
+
 
 
 

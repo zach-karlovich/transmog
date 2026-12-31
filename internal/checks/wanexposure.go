@@ -16,6 +16,9 @@ package checks
 //
 // A pass does NOT prove: what firewall include scripts add at runtime (GL
 // ships several); it reads /etc/config/firewall, not the live iptables.
+// From that file it reads the wan zone's input policy, rules and redirects
+// whose source is wan or '*', forwardings from wan, and the default forward
+// policy. An uplink placed in a zone with another name is not followed.
 
 import (
 	"context"
@@ -133,7 +136,7 @@ func wanInputPolicy(fw []platform.UCISection) (string, bool) {
 // this listener's protocol, port and address family.
 func wanRuleAccepts(fw []platform.UCISection, l platform.Listener) bool {
 	for _, s := range fw {
-		if s.Type != "rule" || s.Get("src") != "wan" || s.Get("dest") != "" ||
+		if s.Type != "rule" || !fromWAN(s) || s.Get("dest") != "" ||
 			s.Get("enabled") == "0" || !strings.EqualFold(s.Get("target"), "ACCEPT") {
 			continue
 		}
@@ -152,6 +155,12 @@ func wanRuleAccepts(fw []platform.UCISection, l platform.Listener) bool {
 		}
 	}
 	return false
+}
+
+// fromWAN reports whether a section's source includes the wan zone: by
+// name, or as '*', which fw3 and fw4 read as every zone.
+func fromWAN(s platform.UCISection) bool {
+	return s.Get("src") == "wan" || s.Get("src") == "*"
 }
 
 func protoMatches(spec, proto string) bool {
@@ -190,14 +199,21 @@ func portMatches(spec string, port uint16) bool {
 	return false
 }
 
-// wanForwards lists port forwards from the WAN (exposure) and protocol
-// passthrough rules from WAN to LAN (noted, not failed).
+// wanForwards lists what lets the WAN reach past the router (exposure):
+// port forwards, a forwarding from the wan zone, and a default forward
+// policy of ACCEPT, which is what WAN to LAN traffic falls through to. It
+// also lists protocol passthrough rules from WAN to LAN (noted, not failed).
 func wanForwards(fw []platform.UCISection) (forwards, passthrough []string) {
 	for _, s := range fw {
-		if s.Get("src") != "wan" || s.Get("enabled") == "0" {
+		if s.Type == "defaults" && strings.EqualFold(s.Get("forward"), "ACCEPT") {
+			forwards = append(forwards, "the default forward policy is ACCEPT, so the WAN can reach LAN devices")
+		}
+		if !fromWAN(s) || s.Get("enabled") == "0" {
 			continue
 		}
 		switch {
+		case s.Type == "forwarding":
+			forwards = append(forwards, "forwarding from wan to "+orDefault(s.Get("dest"), "every zone")+" (all traffic)")
 		case s.Type == "redirect" && (s.Get("target") == "" || strings.EqualFold(s.Get("target"), "DNAT")):
 			forwards = append(forwards, fmt.Sprintf("port forward %s/%s to %s:%s",
 				orDefault(s.Get("proto"), "tcp udp"), orDefault(s.Get("src_dport"), "any"), s.Get("dest_ip"), orDefault(s.Get("dest_port"), s.Get("src_dport"))))
