@@ -221,7 +221,7 @@ func serveMain(args []string, stderr io.Writer) int {
 			Apply: func(next *config.Config) []string {
 				prev := live.Swap(next)
 				ag.SetConfigErrors(nil) // a saved config always loads
-				time.AfterFunc(time.Second, func() { _ = runner.Trigger("settings saved", false) })
+				time.AfterFunc(time.Second, func() { runner.TriggerAfter("settings saved") })
 				return applyNotes(prev, next)
 			},
 			Test: ag.TestServices,
@@ -343,7 +343,7 @@ func startWatchers(ctx context.Context, ag *agent.Agent, cfg func() *config.Conf
 	go watchKillSwitch(ctx, logger, func() bool { return cfg().KillSwitch }, func() {
 		journal.Add("switch", describeIntent())
 		// Let Tailscale settle before checking the new state.
-		time.AfterFunc(15*time.Second, func() { _ = runner.Trigger("exit node change", false) })
+		time.AfterFunc(15*time.Second, func() { runner.TriggerAfter("exit node change") })
 	})
 	go watchLinks(ctx, journal, func() bool { return cfg().Page.MaskIPs }, func(up bool) {
 		if up {
@@ -352,7 +352,7 @@ func startWatchers(ctx context.Context, ag *agent.Agent, cfg func() *config.Conf
 		} else {
 			ag.NotePathChange("the tunnel went down")
 		}
-		time.AfterFunc(5*time.Second, func() { _ = runner.Trigger("tunnel change", false) })
+		time.AfterFunc(5*time.Second, func() { runner.TriggerAfter("tunnel change") })
 	})
 }
 

@@ -219,6 +219,33 @@ func TestRunnerSingleFlight(t *testing.T) {
 	}
 }
 
+// A cause that changes what a run would find does not join the run in
+// flight: it gets a run of its own once that one ends, and several such
+// causes share it.
+func TestRunnerTriggerAfterWaitsForTheRunInFlight(t *testing.T) {
+	g := newGatedRun()
+	r, store, _ := newTestRunner(t, g)
+	if err := r.Trigger("schedule", false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return g.count() == 1 })
+	var wg sync.WaitGroup
+	for _, cause := range []string{"settings saved", "tunnel change"} {
+		wg.Add(1)
+		go func() { defer wg.Done(); r.TriggerAfter(cause) }()
+	}
+	time.Sleep(20 * time.Millisecond)
+	if g.count() != 1 {
+		t.Fatalf("a second run started while the first was going: %d", g.count())
+	}
+	close(g.release) // every later run finishes at once
+	wg.Wait()
+	waitFor(t, func() bool { return !r.State().Running })
+	if n := len(store.History()); n != 2 || g.count() != 2 {
+		t.Fatalf("runs: %d stored, %d started, want 2 and 2", n, g.count())
+	}
+}
+
 func TestRunnerSpeedCooldown(t *testing.T) {
 	g := newGatedRun()
 	close(g.release)

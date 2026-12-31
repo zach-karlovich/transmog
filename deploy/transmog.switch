@@ -112,12 +112,10 @@ else
 fi
 
 # Block (on) or release (off) LAN traffic outside the tunnel right away.
-# transmog serve would also notice the change within seconds.
+# transmog serve would also notice the change within seconds, and it runs
+# the checks again 15 seconds after it does.
 [ -x /usr/bin/transmog ] && /usr/bin/transmog killswitch 2>&1 | logger -t transmog
 
-if [ -x /etc/init.d/transmog ] && /etc/init.d/transmog enabled; then
-	( sleep 15; /etc/init.d/transmog kick ) >/dev/null 2>&1 &
-fi
 
 # GL holds a lock while switch scripts run; a short wait keeps a quick
 # double flip from racing the Tailscale restart.

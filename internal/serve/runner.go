@@ -183,6 +183,16 @@ func (r *Runner) State() Progress {
 	return r.cur.clone()
 }
 
+// TriggerAfter is Trigger for a cause that changes what a run would find: a
+// saved setting, the exit node switched, the tunnel back. A run in flight
+// may have read the state from before the change, and joining it would lose
+// the change until the next scheduled run, so this waits for that run to
+// end and then starts one. Several waiting causes share the one new run.
+func (r *Runner) TriggerAfter(trigger string) {
+	r.Wait()
+	_ = r.Trigger(trigger, false)
+}
+
 // Wait blocks until the run in flight (if any) has finished and been stored.
 func (r *Runner) Wait() {
 	r.mu.Lock()
