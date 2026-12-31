@@ -42,6 +42,10 @@ Fixes from an audit of what each check proves:
 - **A network name with an apostrophe no longer breaks the Wi-Fi checks:** the reader of the
   router's config files now understands how uci writes one (`'Joe'\''s Cafe'`). Before, the whole
   file was rejected and `wifi-security` warned "unreadable" on every run.
+- **`dns-adguard` finds two more plain-DNS upstreams:** one set for some names only
+  (`[/example.org/]203.0.113.53`), which was skipped before the test, and an `sdns://` stamp for
+  plain DNS, which was taken as encrypted because of its prefix.
+
 
 
 

@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"io/fs"
@@ -178,6 +179,10 @@ func adguardConfig(limit, more, fallback string) func() (io.ReadCloser, error) {
 }
 
 func TestAdGuardConfig(t *testing.T) {
+	// DNS stamps: the first byte is the protocol (0 plain DNS, 2 DoH),
+	// then eight bytes of properties and a length-prefixed address.
+	plainStamp := "sdns://" + base64.RawURLEncoding.EncodeToString(append([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 12}, "203.0.113.53"...))
+	dohStamp := "sdns://" + base64.RawURLEncoding.EncodeToString(append([]byte{2, 0, 0, 0, 0, 0, 0, 0, 0, 12}, "203.0.113.53"...))
 	tests := []struct {
 		name   string
 		read   func() (io.ReadCloser, error)
@@ -195,6 +200,17 @@ func TestAdGuardConfig(t *testing.T) {
 		{"plaintext upstream", adguardConfig("0", "    - 9.9.9.9\n", "[]"), Fail, "AdGuard sends lookups unencrypted to 9.9.9.9"},
 		{"plaintext fallback by name", adguardConfig("0", "    - https://dns.example/dns-query\n", "\n    - udp://dns.google:53"), Fail, "udp://dns.google:53"},
 		{"plain resolver at home", adguardConfig("0", "    - 100.64.0.53\n", "[]"), Pass, "upstreams tls://dns.quad9.net, 100.64.0.53"},
+		// An upstream for some names only still carries those names' lookups.
+		{"plaintext for one domain", adguardConfig("0", "    - https://dns.example/dns-query\n    - '[/example.org/]203.0.113.53'\n", "[]"), Fail,
+			"AdGuard sends lookups unencrypted to [/example.org/]203.0.113.53"},
+		{"plaintext second upstream for one domain", adguardConfig("0", "    - https://dns.example/dns-query\n    - '[/example.org/]tls://dns.example 203.0.113.53'\n", "[]"), Fail,
+			"[/example.org/]tls://dns.example 203.0.113.53"},
+		{"encrypted, local and default upstreams for some domains", adguardConfig("0",
+			"    - https://dns.example/dns-query\n    - '[/example.org/]tls://dns.example'\n    - '[/lan/]192.168.8.1'\n    - '[/example.net/]#'\n    - '# a comment'\n", "[]"), Pass, ""},
+		// A stamp names its protocol: plain DNS in one is still plain DNS.
+		{"stamp for plain DNS", adguardConfig("0", "    - "+plainStamp+"\n", "[]"), Fail, "AdGuard sends lookups unencrypted to sdns://"},
+		{"stamp for DNS over HTTPS", adguardConfig("0", "    - "+dohStamp+"\n", "[]"), Pass, ""},
+		{"stamp that cannot be decoded", adguardConfig("0", "    - sdns://!!\n", "[]"), Fail, "sdns://!!"},
 		{"not installed", func() (io.ReadCloser, error) { return nil, fs.ErrNotExist }, Skip, "not installed"},
 		{"unreadable", func() (io.ReadCloser, error) { return nil, fs.ErrPermission }, Warn, "cannot read"},
 		{"no dns section", func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("http:\n  x: 1\n")), nil }, Warn, "no dns section"},

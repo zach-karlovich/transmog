@@ -18,16 +18,19 @@ package checks
 // dns-reliability measures the behavior itself; this check explains it.
 //
 // One setting is about protection, not health: an upstream or fallback in
-// plain DNS (not tls://, https://, quic://, h3:// or sdns://) sends every
-// lookup in cleartext. With the tunnel up it leaves home that way; in
-// direct mode, or while Tailscale restarts, it crosses the hotel network,
-// where it can be read and answered by anyone on the path. That fails,
-// unless the plain upstream is a private or tailnet address (a resolver at
-// home, reached in the tunnel).
+// plain DNS (not tls://, https://, quic://, h3:// or an sdns:// stamp for
+// an encrypted protocol) sends every lookup in cleartext. With the tunnel
+// up it leaves home that way; in direct mode, or while Tailscale restarts,
+// it crosses the hotel network, where it can be read and answered by anyone
+// on the path. That fails, unless the plain upstream is a private or
+// tailnet address (a resolver at home, reached in the tunnel). An upstream
+// for some names only ("[/example.org/]203.0.113.53") is tested the same
+// way: those names' lookups are lookups too.
 
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -66,26 +69,50 @@ type adguardDNS struct {
 	upstreamFile string // upstream_dns_file: upstreams kept in another file
 }
 
-// plaintext lists the upstreams that send DNS unencrypted to a public
-// address or a name.
+// plaintext lists the entries that send DNS unencrypted to a public
+// address or a name. It takes the lists as AdGuard holds them, so an entry
+// for some names only ("[/example.org/]203.0.113.53 203.0.113.54") is
+// tested through each upstream it names.
 func plaintext(list []string) []string {
 	var out []string
-	for _, u := range list {
-		lower := strings.ToLower(u)
-		if strings.HasPrefix(lower, "tls://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "quic://") ||
-			strings.HasPrefix(lower, "h3://") || strings.HasPrefix(lower, "sdns://") {
-			continue
+	for _, entry := range list {
+		targets := []string{entry}
+		if _, after, ok := strings.Cut(entry, "/]"); ok && strings.HasPrefix(entry, "[/") {
+			targets = strings.Fields(after)
 		}
-		host := strings.TrimPrefix(strings.TrimPrefix(lower, "udp://"), "tcp://")
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
+		for _, u := range targets {
+			if plainUpstream(u) {
+				out = append(out, entry)
+				break
+			}
 		}
-		if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && !config.IsPublic(a.Unmap()) {
-			continue // a resolver at home or on the LAN, not across the hotel
-		}
-		out = append(out, u)
 	}
 	return out
+}
+
+// plainUpstream reports whether one upstream sends DNS unencrypted to a
+// public address or a name.
+func plainUpstream(u string) bool {
+	lower := strings.ToLower(u)
+	switch {
+	case u == "", strings.HasPrefix(u, "#"): // a comment, or "use the general upstreams"
+		return false
+	case strings.HasPrefix(lower, "tls://"), strings.HasPrefix(lower, "https://"),
+		strings.HasPrefix(lower, "quic://"), strings.HasPrefix(lower, "h3://"):
+		return false
+	case strings.HasPrefix(lower, "sdns://"):
+		// A DNS stamp says which protocol it is for in its first byte, and
+		// 0 is plain DNS. One that cannot be decoded proves nothing.
+		b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(u[len("sdns://"):], "="))
+		return err != nil || len(b) == 0 || b[0] == 0
+	}
+	host := strings.TrimPrefix(strings.TrimPrefix(lower, "udp://"), "tcp://")
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	// A resolver at home or on the LAN is not across the hotel.
+	a, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	return err != nil || config.IsPublic(a.Unmap())
 }
 
 // general drops domain-scoped upstreams ("[/lan/]127.0.0.1") and comments:
@@ -148,7 +175,7 @@ func (c AdGuardConfig) Run(context.Context) Outcome {
 		problems = append(problems, "a single upstream with no fallback: every upstream error reaches apps as SERVFAIL")
 	}
 
-	if plain := plaintext(append(append([]string{}, ups...), falls...)); len(plain) > 0 {
+	if plain := plaintext(append(append([]string{}, d.upstreams...), d.fallbacks...)); len(plain) > 0 {
 		// Cleartext DNS is a protection problem, whatever else is wrong.
 		return Outcome{Status: Fail, Value: "plaintext upstream", Expected: expected, Impact: Protection,
 			Detail: joinDetail("AdGuard sends lookups unencrypted to "+strings.Join(plain, ", ")+

@@ -83,7 +83,7 @@ whole feed, and the system log says so.
 | Ad blocking | `dns-sinkhole` | Both | Health | `dns.control_domain` resolves (the positive control) and every `dns.ad_domains` name is blocked, through the system resolver and the router | `dns.ad_domains` is empty |
 | iCloud Private Relay | `private-relay` | Both | Health | `mask.icloud.com` and `mask-h2.icloud.com` are blocked, so Apple devices use the router's DNS | No internet |
 | DNS reliability | `dns-reliability` | Both | Health | A burst of 40 lookups and 12 uncached ones all get an answer, with no SERVFAIL, and uncached answers are not slow | Not on the router's LAN |
-| AdGuard settings | `dns-adguard` | Router | Health; a plain-DNS upstream is protection | AdGuard Home's rate limit is off or high enough, there is more than one upstream or a fallback, and no upstream sends DNS in plain text | AdGuard Home is not installed |
+| AdGuard settings | `dns-adguard` | Router | Health; a plain-DNS upstream is protection | AdGuard Home's rate limit is off or high enough, there is more than one upstream or a fallback, and no upstream sends DNS in plain text to a public resolver, including upstreams set for some names only (`[/example.org/]...`) and `sdns://` stamps for plain DNS | AdGuard Home is not installed |
 | Plex direct names | `plex-direct` | Both | Health | The `plex.direct` name for the home server resolves to its address, so Plex connects directly instead of relaying | No tunnel, no `nas.host`, or an IPv6 `nas.host` |
 
 ## Home over Tailscale
