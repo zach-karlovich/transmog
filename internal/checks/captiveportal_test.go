@@ -91,6 +91,30 @@ func TestBlockedSkipsWithReason(t *testing.T) {
 	}
 }
 
+// With no internet, the resolver check is the one internet check left
+// running; behind a portal every one of them skips.
+func TestSkipBlockedLeavesTheResolverWhenOffline(t *testing.T) {
+	ran := func(value string) map[string]bool {
+		list := []Check{EgressV4{}, ResolverIdentity{}, DNSReliability{}, WANExposure{}}
+		SkipBlocked(list, Result{ID: "captive-portal", Status: Warn, Value: value})
+		out := map[string]bool{}
+		for _, c := range list {
+			_, skipped := c.(Blocked)
+			out[c.Info().ID] = !skipped
+		}
+		return out
+	}
+	if got := ran(PortalOffline); got["egress-ipv4"] || got["dns-reliability"] || !got["dns-resolver"] || !got["wan-exposure"] {
+		t.Fatalf("no internet: %v", got)
+	}
+	if got := ran(PortalPending); got["egress-ipv4"] || got["dns-reliability"] || got["dns-resolver"] || !got["wan-exposure"] {
+		t.Fatalf("portal: %v", got)
+	}
+	if got := ran("inconclusive"); !got["egress-ipv4"] || !got["dns-resolver"] {
+		t.Fatalf("an inconclusive probe blocks nothing: %v", got)
+	}
+}
+
 func TestPortalVerdict(t *testing.T) {
 	r := Report{Results: []Result{{ID: "captive-portal", Status: Warn, Value: PortalPending}}}
 	if v := r.Verdict(); v.Status != Warn || v.Title != "Not protected yet: captive portal" {

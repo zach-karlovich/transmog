@@ -13,6 +13,8 @@ changes the headline. A few checks can find both kinds; the table says which.
 
 **Results.** Pass, warn, fail or skip. A skip always says why. Behind a captive portal, or with no
 internet on the uplink, every check that needs the internet skips at once instead of timing out.
+The one exception is `dns-resolver` with no internet: the two connectivity probes are names, so a
+resolver that answers nothing looks like an uplink that carries nothing, and this row shows which.
 
 **Rechecks.** A network probe that fails is tried again 10 seconds later. If the second try passes,
 the result is a warning marked "recovered", so a passing hiccup stays visible in the history
@@ -77,7 +79,7 @@ whole feed, and the system log says so.
 
 | Name | ID | Runs on | Impact | A pass needs | Skips when |
 |---|---|---|---|---|---|
-| DNS resolver | `dns-resolver` | Both | Protection | The resolver that answers (`whoami.akamai.net`) is inside `dns.resolver_cidrs`, has a reverse name ending in `dns.resolver_ptr_suffixes`, or belongs to one of AdGuard Home's upstreams. With no tunnel and no AdGuard upstreams, the local network's resolver passes. On the router, a resolver in the same range as the upstream network's own fails; when that range is also an allowed one (the upstream network forwards to the same operator) it warns, because the two paths cannot be told apart | No internet |
+| DNS resolver | `dns-resolver` | Both | Protection | The resolver that answers (`whoami.akamai.net`) is inside `dns.resolver_cidrs`, has a reverse name ending in `dns.resolver_ptr_suffixes`, or belongs to one of AdGuard Home's upstreams. With no tunnel and no AdGuard upstreams, the local network's resolver passes. On the router, a resolver in the same range as the upstream network's own fails; when that range is also an allowed one (the upstream network forwards to the same operator) it warns, because the two paths cannot be told apart | Behind a login page |
 | Ad blocking | `dns-sinkhole` | Both | Health | `dns.control_domain` resolves (the positive control) and every `dns.ad_domains` name is blocked, through the system resolver and the router | `dns.ad_domains` is empty |
 | iCloud Private Relay | `private-relay` | Both | Health | `mask.icloud.com` and `mask-h2.icloud.com` are blocked, so Apple devices use the router's DNS | No internet |
 | DNS reliability | `dns-reliability` | Both | Health | A burst of 40 lookups and 12 uncached ones all get an answer, with no SERVFAIL, and uncached answers are not slow | Not on the router's LAN |

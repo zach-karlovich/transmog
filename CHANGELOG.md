@@ -36,6 +36,10 @@ Fixes from an audit of what each check proves:
   again 30 seconds after each run, once. Each scheduled run and kick used to start a recheck
   chain of its own, so a router left offline ran thousands of times a day and its 24 hours of
   history shrank to minutes.
+- **`dns-resolver` still runs with no internet:** "No internet on the uplink" is decided by two
+  probes that are names, so it could not tell a dead uplink from a dead resolver, and it skipped
+  the one check that shows which.
+
 
 
 

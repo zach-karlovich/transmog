@@ -169,6 +169,28 @@ type Blocked struct {
 
 func (b Blocked) Run(context.Context) Outcome { return skipped(b.Reason) }
 
+// SkipBlocked replaces the checks in list that need the internet with a
+// skip carrying the reason, when r is a captive-portal result that blocks.
+//
+// With no internet and no portal, dns-resolver still runs. Both portal
+// probes are names, so a resolver that answers nothing looks exactly like
+// an uplink that carries nothing: the resolver's own row then shows whether
+// names resolve at all, and the error if they do not. Behind a portal it
+// stays skipped, because a portal answers lookups its own way.
+func SkipBlocked(list []Check, r Result) {
+	reason, blocked := PortalBlocks(r)
+	if !blocked {
+		return
+	}
+	for i, c := range list {
+		info := c.Info()
+		if info.Needs != NeedsInternet || (r.Value == PortalOffline && info.ID == "dns-resolver") {
+			continue
+		}
+		list[i] = Blocked{Check: c, Reason: reason}
+	}
+}
+
 // NoTunnelReason is why tunnel checks skip under the none profile.
 const NoTunnelReason = "no tunnel configured"
 

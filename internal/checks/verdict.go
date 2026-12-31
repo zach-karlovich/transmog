@@ -206,7 +206,7 @@ func (r Report) sentence(v Verdict) string {
 		}
 		return "The network wants a login. Open any http:// page on a device to get the login screen. Checks resume on their own."
 	case TitleOffline:
-		return "Nothing answers through the router's uplink. Checks that need the internet are paused until it does."
+		return "Nothing answers through the router's uplink. Checks that need the internet are paused until it does, except dns-resolver, which shows whether names still resolve."
 	case TitleLeak, TitleFailing:
 		// Check IDs only: a value here (a public address) would reach the
 		// run history, which is served without the masking pass.

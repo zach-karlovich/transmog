@@ -254,19 +254,13 @@ func killSwitchState(setting bool, results []checks.Result) string {
 // runPreconditions runs the captive portal probe first: behind a portal, or
 // with no internet on the uplink, every check in list that needs the
 // internet is replaced by a skip with the reason, instead of timing out one
-// by one.
+// by one (see checks.SkipBlocked for the one exception).
 func (a *Agent) runPreconditions(ctx context.Context, pre, list []checks.Check, done func(checks.Result)) []checks.Result {
 	preCtx, cancel := context.WithTimeout(ctx, portalDeadline)
 	results := checks.RunAll(preCtx, a.scope, pre, done)
 	cancel()
 	for _, r := range results {
-		if reason, blocked := checks.PortalBlocks(r); blocked {
-			for i, c := range list {
-				if c.Info().Needs == checks.NeedsInternet {
-					list[i] = checks.Blocked{Check: c, Reason: reason}
-				}
-			}
-		}
+		checks.SkipBlocked(list, r)
 	}
 	return results
 }
