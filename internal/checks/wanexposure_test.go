@@ -11,7 +11,8 @@ import (
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
-// The router's firewall, as GL fw 4.8.1 ships it (abridged).
+// The router's firewall, as GL fw 4.8.1 ships it (abridged), with the zone
+// and the forwarding seen there with Tailscale on.
 const berylFirewall = `
 config defaults
 	option input 'ACCEPT'
@@ -45,6 +46,14 @@ config rule
 	option dest_port '33434:33689'
 	option proto 'udp'
 	option target 'REJECT'
+config zone 'tailscale0'
+	option name 'tailscale0'
+	option input 'ACCEPT'
+	option mtu_fix '1'
+	option device 'tailscale0'
+config forwarding 'wan_tailscale'
+	option src 'wan'
+	option dest 'tailscale0'
 `
 
 func uci(t *testing.T, text string) []platform.UCISection {
@@ -82,6 +91,45 @@ func TestWANExposureGLDefaults(t *testing.T) {
 	}
 	if strings.Contains(o.Detail, "8088") {
 		t.Errorf("a LAN-only listener is not WAN-side: %s", o.Detail)
+	}
+	if !strings.Contains(o.Detail, "forwarding from wan to tailscale0 not counted") {
+		t.Errorf("the forwarding into the tunnel is not mentioned: %s", o.Detail)
+	}
+}
+
+// GL's firewall forwards wan to tailscale0 (berylFirewall has it). That is
+// not exposure while the zone holds only Tailscale's interface and does not
+// masquerade. Every variant that would put a WAN packet into the tunnel
+// under the router's address, or that cannot be told, must fail.
+func TestWANExposureForwardingIntoTailscaleZone(t *testing.T) {
+	const device = "\toption device 'tailscale0'\n"
+	tests := []struct {
+		name, zone string
+		want       Status
+	}{
+		{"as GL ships it", device, Pass},
+		{"masq off", device + "\toption masq '0'\n", Pass},
+		{"masq on", device + "\toption masq '1'\n", Fail},
+		{"masq yes", device + "\toption masq 'yes'\n", Fail},
+		{"masq6 on", device + "\toption masq6 '1'\n", Fail},
+		{"another device in the zone", "\tlist device 'tailscale0'\n\tlist device 'eth1'\n", Fail},
+		{"zone given by network", device + "\toption network 'vpn'\n", Fail},
+		{"no device", "", Fail},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := runExposure(t, strings.Replace(berylFirewall, device, tt.zone, 1), berylListeners)
+			noted := strings.Contains(o.Detail, "forwarding from wan to tailscale0 not counted")
+			failed := strings.Contains(o.Detail, "forwarding from wan to tailscale0 (all traffic)")
+			if o.Status != tt.want || noted != (tt.want == Pass) || failed != (tt.want == Fail) {
+				t.Fatalf("got %s %q", o.Status, o.Detail)
+			}
+		})
+	}
+	// A forwarding into a zone the config does not define cannot be told.
+	fw := strings.Replace(berylFirewall, "option name 'tailscale0'", "option name 'other'", 1)
+	if o := runExposure(t, fw, berylListeners); o.Status != Fail {
+		t.Fatalf("undefined zone: got %s %q", o.Status, o.Detail)
 	}
 }
 

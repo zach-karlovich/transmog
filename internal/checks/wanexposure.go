@@ -8,6 +8,16 @@ package checks
 // input policy and any rule accepting input from wan. Port forwards from
 // the WAN are exposure too. Nothing is sent; no one is scanned.
 //
+// A forwarding from wan into Tailscale's own zone is noted, not failed,
+// unless that zone masquerades. Without masquerading, a packet from the
+// upstream network keeps its own address inside the tunnel, and the tailnet
+// accepts that address from this router only when the uplink's subnet is a
+// shared route, which tailnet-routes checks. With masquerading the packet
+// would carry the router's tailnet address, and the forwarding is a fail.
+// (Seen on GL firmware 4.8: the config has such a forwarding, and
+// tailscaled's own rule accepts every packet headed into its interface
+// before the zone rules run, so removing the entry would change nothing.)
+//
 // A pass proves: listeners were read (positive control) and the firewall
 // config lets none of them, and no port forward, be reached from the WAN.
 // The DHCP client ports (udp/68, udp/546) are not services: udhcpc and
@@ -19,6 +29,8 @@ package checks
 // From that file it reads the wan zone's input policy, rules and redirects
 // whose source is wan or '*', forwardings from wan, and the default forward
 // policy. An uplink placed in a zone with another name is not followed.
+// Masquerading is read from the zone's masq options only, not from nat
+// rules or include scripts.
 
 import (
 	"context"
@@ -77,7 +89,7 @@ func (c WANExposure) Run(context.Context) Outcome {
 			open = append(open, listenerLabel(l))
 		}
 	}
-	forwards, passthrough := wanForwards(fw)
+	forwards, passthrough, tunnel := wanForwards(fw)
 
 	var notes []string
 	if dhcp = uniqStrings(dhcp); len(dhcp) > 0 {
@@ -85,6 +97,9 @@ func (c WANExposure) Run(context.Context) Outcome {
 	}
 	if len(passthrough) > 0 {
 		notes = append(notes, "WAN to LAN allowed for "+strings.Join(passthrough, ", ")+" (OpenWrt defaults; remove the rules if nothing on the LAN needs them)")
+	}
+	for _, zone := range uniqStrings(tunnel) {
+		notes = append(notes, "forwarding from wan to "+zone+" not counted: the zone does not masquerade, so a packet from the hotel network keeps its own address, which the tailnet accepts only if the WAN subnet is shared (see tailnet-routes)")
 	}
 	if len(open)+len(forwards) > 0 {
 		var all []string
@@ -202,8 +217,9 @@ func portMatches(spec string, port uint16) bool {
 // wanForwards lists what lets the WAN reach past the router (exposure):
 // port forwards, a forwarding from the wan zone, and a default forward
 // policy of ACCEPT, which is what WAN to LAN traffic falls through to. It
-// also lists protocol passthrough rules from WAN to LAN (noted, not failed).
-func wanForwards(fw []platform.UCISection) (forwards, passthrough []string) {
+// also lists protocol passthrough rules from WAN to LAN and forwardings into
+// a Tailscale zone that does not masquerade (both noted, not failed).
+func wanForwards(fw []platform.UCISection) (forwards, passthrough, tunnel []string) {
 	for _, s := range fw {
 		if s.Type == "defaults" && strings.EqualFold(s.Get("forward"), "ACCEPT") {
 			forwards = append(forwards, "the default forward policy is ACCEPT, so the WAN can reach LAN devices")
@@ -212,6 +228,8 @@ func wanForwards(fw []platform.UCISection) (forwards, passthrough []string) {
 			continue
 		}
 		switch {
+		case s.Type == "forwarding" && plainTailscaleZone(fw, s.Get("dest")):
+			tunnel = append(tunnel, s.Get("dest"))
 		case s.Type == "forwarding":
 			forwards = append(forwards, "forwarding from wan to "+orDefault(s.Get("dest"), "every zone")+" (all traffic)")
 		case s.Type == "redirect" && (s.Get("target") == "" || strings.EqualFold(s.Get("target"), "DNAT")):
@@ -228,7 +246,40 @@ func wanForwards(fw []platform.UCISection) (forwards, passthrough []string) {
 			passthrough = append(passthrough, what)
 		}
 	}
-	return forwards, passthrough
+	return forwards, passthrough, tunnel
+}
+
+// plainTailscaleZone reports whether the zone called name holds Tailscale's
+// interface and nothing else, and does not masquerade. Anything it cannot
+// tell (no such zone, a zone given by network, another device, a masq value
+// it does not know) is false, so the forwarding into it counts as exposure.
+func plainTailscaleZone(fw []platform.UCISection, name string) bool {
+	for _, s := range fw {
+		if s.Type != "zone" || name == "" || s.Get("name") != name {
+			continue
+		}
+		devices := strings.Fields(strings.Join(s.Options["device"], " "))
+		if len(devices) == 0 || len(s.Options["network"]) > 0 || !uciOff(s.Get("masq")) || !uciOff(s.Get("masq6")) {
+			return false
+		}
+		for _, d := range devices {
+			if !platform.IsTailscaleInterface(d) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// uciOff reports whether a boolean option is unset or one of the values the
+// firewall reads as false.
+func uciOff(v string) bool {
+	switch strings.ToLower(v) {
+	case "", "0", "no", "off", "false", "disabled":
+		return true
+	}
+	return false
 }
 
 func orDefault(s, def string) string {

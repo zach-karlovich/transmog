@@ -24,7 +24,9 @@ Fixes from an audit of what each check proves:
   service is stopped.
 - **`wan-exposure` reads more of the firewall config:** rules whose source is `*` (every zone),
   a forwarding from the wan zone and a default forward policy of ACCEPT now fail, where before
-  only rules and port forwards naming `wan` were read.
+  only rules and port forwards naming `wan` were read. A forwarding from wan into a Tailscale
+  zone that does not masquerade is noted, not failed; GL firmware 4.8 has one, and it lets
+  nothing in.
 - **Masking (`page.mask_ips`) closes three gaps:** the sentence under a failing headline lists the
   checks without their values, so the run history no longer carries a public address; an IPv6
   prefix such as `home_ipv6_prefix` is masked (it was shown in full); and the resolver's reverse
