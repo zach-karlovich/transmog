@@ -2,11 +2,11 @@ package checks
 
 import (
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 )
 
@@ -30,11 +30,36 @@ type NASProof struct {
 	err  error
 }
 
-// plexIdentity is the body of GET /identity.
+// plexIdentity is what the body of GET /identity says about the server.
 type plexIdentity struct {
-	XMLName           xml.Name `xml:"MediaContainer"`
-	MachineIdentifier string   `xml:"machineIdentifier,attr"`
-	Version           string   `xml:"version,attr"`
+	MachineIdentifier string
+	Version           string
+}
+
+// parsePlexIdentity reads the two attributes transmog uses from the one
+// element /identity answers with:
+//
+//	<MediaContainer size="0" claimed="1" machineIdentifier="..." version="...">
+//
+// An XML parser for two attributes of one tag is 130 KB of the binary. ok
+// is false for anything that is not that tag carrying a machine
+// identifier; a match with the pinned identifier is still the only proof.
+func parsePlexIdentity(body []byte) (id plexIdentity, ok bool) {
+	_, rest, found := strings.Cut(string(body), "<MediaContainer ")
+	tag, _, closed := strings.Cut(rest, ">")
+	if !found || !closed {
+		return id, false
+	}
+	attr := func(name string) string {
+		_, v, _ := strings.Cut(" "+tag, " "+name+`="`)
+		v, _, quoted := strings.Cut(v, `"`)
+		if !quoted {
+			return ""
+		}
+		return v
+	}
+	id = plexIdentity{MachineIdentifier: attr("machineIdentifier"), Version: attr("version")}
+	return id, id.MachineIdentifier != ""
 }
 
 // errNotPlex means the port answered with something that is not Plex.
@@ -49,9 +74,12 @@ func (p *NASProof) Identity(ctx context.Context) (plexIdentity, error) {
 			p.err = fmt.Errorf("Plex did not answer: %w", err)
 			return
 		}
-		if err := xml.Unmarshal(body, &p.id); err != nil || p.id.MachineIdentifier == "" {
+		id, ok := parsePlexIdentity(body)
+		if !ok {
 			p.err = errNotPlex
+			return
 		}
+		p.id = id
 	})
 	return p.id, p.err
 }

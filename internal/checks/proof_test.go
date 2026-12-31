@@ -135,3 +135,34 @@ func okProof(t *testing.T) *NASProof {
 	t.Helper()
 	return proofFor(t, plexBody, "abc123")
 }
+
+// The identity is read from the MediaContainer tag only. Text that merely
+// mentions the attribute, or the XML declaration's own version, is not it.
+func TestParsePlexIdentity(t *testing.T) {
+	id, ok := parsePlexIdentity([]byte(plexBody))
+	if !ok || id.MachineIdentifier != "abc123" || id.Version != "1.41.0.1234" {
+		t.Fatalf("plex body: %+v %v", id, ok)
+	}
+	// Attribute order and spacing do not matter; the declaration's version does not leak in.
+	id, ok = parsePlexIdentity([]byte("<?xml version=\"1.0\"?>\n<MediaContainer machineIdentifier=\"abc123\" size=\"0\"/>"))
+	if !ok || id.MachineIdentifier != "abc123" || id.Version != "" {
+		t.Fatalf("reordered: %+v %v", id, ok)
+	}
+	for name, body := range map[string]string{
+		"a login page":                "<html>portal</html>",
+		"empty":                       "",
+		"the attribute outside a tag": `machineIdentifier="abc123"`,
+		"another element":             `<Media machineIdentifier="abc123">`,
+		"a longer element name":       `<MediaContainerX machineIdentifier="abc123">`,
+		"a longer attribute name":     `<MediaContainer xmachineIdentifier="abc123">`,
+		"no identifier":               `<MediaContainer size="0" version="1.41.0.1234">`,
+		"an empty identifier":         `<MediaContainer machineIdentifier="" version="1">`,
+		"an unclosed tag":             `<MediaContainer machineIdentifier="abc123"`,
+		"an unclosed value":           `<MediaContainer machineIdentifier="abc123>`,
+		"the attribute after the tag": `<MediaContainer size="0"> machineIdentifier="abc123"`,
+	} {
+		if id, ok := parsePlexIdentity([]byte(body)); ok {
+			t.Errorf("%s: accepted as %+v", name, id)
+		}
+	}
+}

@@ -51,7 +51,8 @@ Fixes from an audit of what each check proves:
   looked up through the router's system resolver, which can be the upstream network's own DNS
   server. The page said every lookup went through the router's resolver.
 - **Smaller binaries:** HTTP/2, which nothing used, is left out of the build (about 600 KB on
-  each CPU). The mips and mipsle binaries were over the project's 10 MiB limit and are now under
+  each CPU), and so is the XML parser that read two attributes of Plex's identity (about
+  130 KB). The mips and mipsle binaries were over the project's 10 MiB limit and are now under
   it, and `make release` fails, where it used to warn, if one goes over again.
 - **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
   it, not the resolver each device ends up using. They also say that the leak checks watch one
