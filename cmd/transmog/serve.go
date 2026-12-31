@@ -26,8 +26,32 @@ import (
 // servePort is where the page lives, on every bound address.
 const servePort = 8088
 
-// portalRecheck is how soon serve runs again while a portal blocks.
+// portalRecheck is how soon serve runs again while a portal blocks, or
+// while nothing answers through the uplink.
 const portalRecheck = 30 * time.Second
+
+// recheck is the service's one pending run after a blocked one. Every
+// blocked run moves the same timer, so there is one recheck however many
+// runs ended blocked; a timer per run made each scheduled run, kick and
+// button press start a chain of its own that never ended while the uplink
+// stayed blocked. Runs never overlap, so it needs no lock.
+type recheck struct {
+	after time.Duration
+	run   func()
+	timer *time.Timer
+}
+
+// set arms the recheck after a blocked run and drops it after any other.
+func (c *recheck) set(blocked bool) {
+	switch {
+	case !blocked && c.timer != nil:
+		c.timer.Stop()
+	case blocked && c.timer == nil:
+		c.timer = time.AfterFunc(c.after, c.run)
+	case blocked:
+		c.timer.Reset(c.after)
+	}
+}
 
 // listenFlags collects repeated --listen values.
 type listenFlags []netip.AddrPort
@@ -159,6 +183,7 @@ func serveMain(args []string, stderr io.Writer) int {
 		lastVerdict = latest.Verdict().Title
 	}
 	var runner *serve.Runner // referenced by the run function for portal rechecks
+	again := recheck{after: portalRecheck, run: func() { _ = runner.Trigger("portal recheck", false) }}
 	runner = serve.NewRunner(ctx, func(ctx context.Context, speed bool, h serve.Hooks) checks.Report {
 		cfg := live.Load()
 		report := runOnce(ctx, ag, cfg, expectFlag, speed, h, suggestions)
@@ -173,12 +198,14 @@ func serveMain(args []string, stderr io.Writer) int {
 		}
 		// Behind a portal, look again soon: the run resumes as soon as the
 		// login goes through, not at the next 15-minute mark.
+		blocked := false
 		for _, r := range report.Results {
-			if _, blocked := checks.PortalBlocks(r); blocked {
-				time.AfterFunc(portalRecheck, func() { _ = runner.Trigger("portal recheck", false) })
+			if _, b := checks.PortalBlocks(r); b {
+				blocked = true
 				break
 			}
 		}
+		again.set(blocked)
 		return report
 	}, store, hub)
 

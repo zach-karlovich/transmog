@@ -139,8 +139,8 @@ looks at IPv4 only.
   moves back to HTTPS by itself when a new one arrives. The LAN address is always plain HTTP: no
   name a browser trusts points at it.
 - **When it runs:** at start, every 15 minutes, when the uplink or the tunnel changes, when the exit
-  node setting changes, after a settings save, every 30 seconds while a login page is in the way,
-  and when you press **Run checks**. Runs never overlap.
+  node setting changes, after a settings save, 30 seconds after any run that found a login page in
+  the way or no internet on the uplink, and when you press **Run checks**. Runs never overlap.
 - **Run checks** can be pressed again 30 seconds after the last run ends; sooner, the page shows how
   long to wait (the API answers `429 Too Many Requests`). **Speed test** has a 2 minute cooldown
   and, on the router, needs the admin signed in (Settings): it moves 50 to 150 MB through the

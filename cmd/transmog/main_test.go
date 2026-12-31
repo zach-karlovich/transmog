@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/platform"
@@ -276,5 +277,26 @@ func TestServeKeepFlag(t *testing.T) {
 	}
 	if o, ok := parseServeFlags(nil, &errOut); !ok || o.keep >= 0 {
 		t.Errorf("no --keep should leave the scope default: %+v %v", o, ok)
+	}
+}
+
+// Several runs ending blocked inside one recheck period leave one recheck,
+// not one each; a run that is not blocked drops it.
+func TestRecheckIsOneTimerHoweverManyRunsBlock(t *testing.T) {
+	fired := make(chan struct{}, 8)
+	c := recheck{after: 40 * time.Millisecond, run: func() { fired <- struct{}{} }}
+	for i := 0; i < 5; i++ {
+		c.set(true)
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if n := len(fired); n != 1 {
+		t.Fatalf("5 blocked runs armed %d rechecks, want 1", n)
+	}
+	c.set(true)
+	c.set(false) // the uplink answered: nothing left to recheck
+	time.Sleep(150 * time.Millisecond)
+	if n := len(fired); n != 1 {
+		t.Fatalf("a recheck fired after an unblocked run (%d in all)", n)
 	}
 }

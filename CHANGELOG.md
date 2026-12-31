@@ -32,6 +32,11 @@ Fixes from an audit of what each check proves:
 - **Fewer writes to flash during a tunnel outage:** leaks go into the journal as one line a minute
   at most (the first at once), where every new connection used to write a line. The journal file
   is rewritten once per 200 additions; long entries used to make every addition rewrite it.
+- **One recheck while the uplink is blocked:** behind a login page or with no internet, checks run
+  again 30 seconds after each run, once. Each scheduled run and kick used to start a recheck
+  chain of its own, so a router left offline ran thousands of times a day and its 24 hours of
+  history shrank to minutes.
+
 
 
 
