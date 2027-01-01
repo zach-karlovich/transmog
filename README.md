@@ -14,11 +14,13 @@ OpenWrt router next to the toothbrush and would rather know than hope.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/run-dark.gif">
-  <img src="docs/images/run-light.gif" alt="The status page during a run: the verdict Protected with a sentence saying what was proven, a row of vitals with the speed flagged as below 4K, five check sections with 24-hour history strips, and one health problem listed apart from protection.">
+  <img src="docs/images/run-light.gif" alt="The status page in three captioned steps. First, the page as the last run left it: the verdict Protected, a row of vitals, and five check sections with 24-hour history strips. Second, the pointer presses Run checks, the headline changes to Checking and each section is checked again. Third, the verdict is Protected again, with a sentence saying what this run proved.">
 </picture>
 
-<sub>A run on the demo router. Each strip is the last 24 hours: a night on hotel Wi-Fi with one tunnel
-drop (red), a gap while the router rode in a bag, then a login page at a coffee shop (amber).</sub>
+<sub>A run on the demo router, slowed down a little: the pointer presses <b>Run checks</b>, every check
+runs again, and the headline says what the run proved. Each strip is the last 24 hours: a night on
+hotel Wi-Fi with one tunnel drop (red), a gap while the router rode in a bag, then a login page at a
+coffee shop (amber).</sub>
 
 ## What it checks
 
@@ -174,10 +176,11 @@ services (and STUN servers) for your public address, and looks up a handful of D
 
 ## Why the name
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/box-dark.svg">
-  <img src="docs/images/box-light.svg" alt="An upside-down cardboard box with a dial and an arrow drawn on its side" height="120">
-</picture>
+<p align="center">
+  <img src="https://static.wikia.nocookie.net/candh/images/9/96/Transmogrifier.png/revision/latest?cb=20060321211524" alt="The Transmogrifier, from Calvin and Hobbes">
+</p>
+<p align="center"><sub>The Transmogrifier. <i>Calvin and Hobbes</i> © Bill Watterson. Image from
+<a href="https://calvinandhobbes.fandom.com/wiki/File:Transmogrifier.png">the Calvin and Hobbes Wiki</a>.</sub></p>
 
 It is named after Calvin's Transmogrifier: a cardboard box that turns whoever steps inside into
 whatever the dial says, a tiger, an eel. A travel router is also a box with a promise: it should turn
