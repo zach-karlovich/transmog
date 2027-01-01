@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"os"
 	"strings"
@@ -182,7 +183,7 @@ func TestServicePorts(t *testing.T) {
 func TestEveryCheckHasAbout(t *testing.T) {
 	cfg := config.Default()
 	list := wiring{cfg: cfg}.checks()
-	list = append(list, preconditions(checks.ScopeClient)...)
+	list = append(list, preconditions(checks.ScopeClient, checks.ExpectedProfile{})...)
 	list = append(list, speedCheck(cfg, nil))
 	for _, c := range list {
 		id := c.Info().ID
@@ -284,5 +285,73 @@ func TestKillSwitchState(t *testing.T) {
 		if got := killSwitchState(c.setting, c.results); got != c.want {
 			t.Errorf("setting %v, %v: got %q, want %q", c.setting, c.results, got, c.want)
 		}
+	}
+}
+
+// The wireguard row, the bound probes and the skip of Tailscale's own
+// checks belong to a run whose tunnel is WireGuard, and to no other.
+func TestWiringForWireGuard(t *testing.T) {
+	cfg := config.Default()
+	ids := func(w wiring) map[string]checks.Check {
+		out := map[string]checks.Check{}
+		for _, c := range w.checks() {
+			out[c.Info().ID] = c
+		}
+		return out
+	}
+	router := checks.Network{OnRouter: true}
+	wg := checks.ExpectedProfile{Profile: config.ProfileHome, Tunnel: checks.Tunnel{Kind: checks.TunnelWireGuard, Interface: "wg0"}}
+
+	plain := wiring{cfg: cfg, net: router, expect: checks.ExpectedProfile{Profile: config.ProfileHome}}
+	if _, ok := ids(plain)["wireguard"]; ok || plain.tunnelControl() != nil {
+		t.Error("Tailscale's tunnel: no wireguard row, probes on the default path")
+	}
+	through := wiring{cfg: cfg, net: router, expect: wg}
+	list := ids(through)
+	if _, ok := list["wireguard"]; !ok || through.tunnelControl() == nil {
+		t.Error("a WireGuard tunnel: its row is listed and the probes are bound")
+	}
+	for _, id := range []string{"tailscale-key", "tailnet-routes", "acl-blocked"} {
+		if _, blocked := list[id].(checks.Blocked); !blocked {
+			t.Errorf("%s should skip while Tailscale is not running", id)
+		}
+	}
+	if _, blocked := list["lan-leak"].(checks.Blocked); blocked {
+		t.Error("lan-leak judges a WireGuard tunnel too")
+	}
+
+	// Off, on a laptop, or with no interface to bind to.
+	off := wiring{cfg: cfg, net: router, expect: checks.ExpectedProfile{Profile: config.ProfileDirect, Tunnel: wg.Tunnel}}
+	laptop := wiring{cfg: cfg, net: checks.Network{}, expect: wg}
+	if off.tunnelControl() != nil || laptop.tunnelControl() != nil {
+		t.Error("probes are bound only on the router, under home")
+	}
+	none := wiring{cfg: cfg, net: router, expect: checks.ExpectedProfile{Profile: config.ProfileHome, Tunnel: checks.Tunnel{Kind: checks.TunnelWireGuard}}}
+	if ctl := none.tunnelControl(); ctl == nil || ctl("tcp4", "203.0.113.10:443", nil) == nil {
+		t.Error("with no interface the probes must fail, not take another path")
+	}
+
+	// A failed read of the kernel's state is reported as that, not as a
+	// missing interface.
+	broken := wiring{cfg: cfg, net: router, expect: wg, wgErr: errors.New("operation not permitted")}
+	if o := ids(broken)["wireguard"].Run(context.Background()); o.Value != "unreadable" {
+		t.Errorf("unreadable WireGuard state: %+v", o)
+	}
+
+	// The tunnel's far end, for "the home IP changed".
+	peer := platform.WGPeer{Endpoint: netip.MustParseAddrPort("203.0.113.10:51820"), AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}}
+	through.wg = []platform.WGDevice{{Name: "wg0", Peers: []platform.WGPeer{peer}}}
+	if got := through.exitEndpoint()(context.Background()); got != netip.MustParseAddr("203.0.113.10") {
+		t.Errorf("exit endpoint: %v", got)
+	}
+
+	// The probe that cannot go around the tunnel says so; GL's can.
+	portal := func(e checks.ExpectedProfile) string {
+		return preconditions(checks.ScopeRouter, e)[0].(checks.CaptivePortal).Tunnel
+	}
+	gl := wg
+	gl.Tunnel.GL = true
+	if portal(wg) == "" || portal(gl) != "" || portal(plain.expect) != "" {
+		t.Errorf("portal probe: stock %q, GL %q, Tailscale %q", portal(wg), portal(gl), portal(plain.expect))
 	}
 }

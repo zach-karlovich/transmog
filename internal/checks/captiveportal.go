@@ -14,6 +14,13 @@ package checks
 //
 // When a portal intercepts, or nothing answers at all, the run skips every
 // check that needs the internet instead of letting them time out.
+//
+// One layout cannot be probed that way. A full-tunnel WireGuard interface
+// set up the stock OpenWrt way holds the router's default route, so the
+// router's own connections go into the tunnel too, and a socket cannot be
+// sent around it without changing the routing. There the probes go through
+// the tunnel, and silence means "the tunnel or the uplink", which is what
+// the result then says (PortalTunnel).
 
 import (
 	"context"
@@ -48,12 +55,18 @@ var DefaultPortalProbes = []PortalProbe{
 const (
 	PortalPending = "portal: log in"
 	PortalOffline = "no internet"
+	// PortalTunnel: nothing answered, and the probes could only go through
+	// the tunnel (CaptivePortal.Tunnel).
+	PortalTunnel = "no internet through the tunnel"
 )
 
 // CaptivePortal probes the uplink for interception.
 type CaptivePortal struct {
 	Client *http.Client
 	Probes []PortalProbe
+	// Tunnel names the tunnel the probes go through, on a router whose own
+	// traffic it carries; "" when they leave by the uplink.
+	Tunnel string
 }
 
 func (CaptivePortal) Info() Info {
@@ -103,6 +116,10 @@ func (c CaptivePortal) Run(ctx context.Context) Outcome {
 		}
 		detail += "; to log in, flip the switch toward the dot, open any http:// page on a device, then flip it back"
 		return Outcome{Status: Warn, Value: PortalPending, Expected: expected, Detail: detail}
+	case len(ok) == 0 && c.Tunnel != "":
+		return Outcome{Status: Warn, Value: PortalTunnel, Expected: expected,
+			Detail: "nothing answered through " + c.Tunnel + ", which carries this router's own traffic too, so the uplink cannot be " +
+				"tested apart from it: the tunnel is down, or the uplink has no internet or wants a login; " + strings.Join(failed, ", ")}
 	case len(ok) == 0:
 		return Outcome{Status: Warn, Value: PortalOffline, Expected: expected,
 			Detail: "nothing answered through the uplink: " + strings.Join(failed, ", ")}
@@ -156,6 +173,8 @@ func PortalBlocks(r Result) (string, bool) {
 		return "blocked by a captive portal: log in first", true
 	case PortalOffline:
 		return "the uplink has no internet", true
+	case PortalTunnel:
+		return "nothing answers through the tunnel: it is down, or the uplink is", true
 	}
 	return "", false
 }
@@ -184,7 +203,7 @@ func SkipBlocked(list []Check, r Result) {
 	}
 	for i, c := range list {
 		info := c.Info()
-		if info.Needs != NeedsInternet || (r.Value == PortalOffline && info.ID == "dns-resolver") {
+		if info.Needs != NeedsInternet || (r.Value != PortalPending && info.ID == "dns-resolver") {
 			continue
 		}
 		list[i] = Blocked{Check: c, Reason: reason}
@@ -199,6 +218,20 @@ const NoTunnelReason = "no tunnel configured"
 var tunnelChecks = map[string]bool{
 	"fail-closed": true, "lan-leak": true, "leak-watch": true, "tailscale-key": true, "tailnet-routes": true,
 	"acl-blocked": true, "plex-identity": true, "plex-direct": true, "nas-ping": true,
+}
+
+// tailscaleChecks read tailscaled or test the tailnet's ACL.
+var tailscaleChecks = map[string]bool{"tailscale-key": true, "tailnet-routes": true, "acl-blocked": true}
+
+// SkipTailscaleChecks replaces the checks of Tailscale itself with a skip,
+// for a router whose tunnel is WireGuard and whose Tailscale is not
+// running: a stopped Tailscale is then no problem to report.
+func SkipTailscaleChecks(list []Check) {
+	for i, c := range list {
+		if tailscaleChecks[c.Info().ID] {
+			list[i] = Blocked{Check: c, Reason: "the tunnel is WireGuard and Tailscale is not running"}
+		}
+	}
 }
 
 // IsTunnelCheck reports whether a check id only makes sense with a tunnel.

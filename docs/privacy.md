@@ -66,7 +66,11 @@ equipment; it never scans it.
 - **The router itself:** DNS queries to its LAN address, and on a laptop one single-byte UDP packet
   to the router's discard port (9) when the laptop has not yet learned the router's MAC address.
 - **Local state only:** Tailscale's status through its local socket, OpenWrt settings (`uci`),
-  `/proc` and AdGuard Home's config file. Nothing leaves the device for these. On the router,
+  `/proc` and AdGuard Home's config file. With a WireGuard tunnel, also the state of the router's
+  WireGuard interfaces, read from the kernel: peer addresses, allowed IPs, handshake times and
+  byte counts. The kernel's answer includes the interface's private key and any preshared key;
+  transmog skips those fields and never stores, shows or logs a key. Nothing leaves the device
+  for these. On the router,
   `serve` also asks tailscaled for the HTTPS certificate of the router's MagicDNS name; tailscaled
   obtains it from Let's Encrypt, which publishes that name in the public certificate logs, as it
   does for every `tailscale cert`. Nothing happens unless HTTPS is enabled for your tailnet.

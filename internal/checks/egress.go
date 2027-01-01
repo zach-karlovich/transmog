@@ -34,11 +34,57 @@ type ExpectedProfile struct {
 	Tunnel Tunnel
 }
 
-// Tunnel names a tunnel other than Tailscale's.
+// Tunnel describes a tunnel other than Tailscale's.
 type Tunnel struct {
-	Kind      string // TunnelOther; "" for Tailscale's tunnel or none
+	Kind string // TunnelWireGuard or TunnelOther; "" for Tailscale's tunnel or none
+	// Interface is the tunnel's interface; "" when the router has not
+	// created it.
 	Interface string
+	// GL is set for GL firmware's VPN client, which steers traffic by
+	// firewall mark (platform.VPNClient): Mark is this tunnel's, and
+	// KillSwitch is its "Block Non-VPN Traffic" setting.
+	GL         bool
+	Mark       uint32
+	KillSwitch bool
 }
+
+// TunnelWireGuard is a kernel WireGuard interface on the router that
+// carries all IPv4: the router's own VPN client pointed at home. Its state
+// is read over netlink, and the egress probes are bound to it.
+const TunnelWireGuard = "wireguard"
+
+// ViaWireGuard reports whether this run's egress probes go through a
+// WireGuard tunnel: the wiring binds them to its interface (router only).
+// An answer then came back through the tunnel, and a probe that cannot use
+// it fails instead of leaving another way.
+func (e ExpectedProfile) ViaWireGuard() bool {
+	return e.Tunnel.Kind == TunnelWireGuard && e.Profile == config.ProfileHome
+}
+
+// viaWireGuard words an egress result measured through a WireGuard tunnel:
+// what is proven is where traffic sent into the tunnel exits. That LAN
+// traffic is sent into it is fail-closed's and lan-leak's to show.
+func viaWireGuard(out Outcome, e ExpectedProfile, what, also string) Outcome {
+	if !e.ViaWireGuard() {
+		return out
+	}
+	tunnel := "the WireGuard tunnel (" + orDash(e.Tunnel.Interface) + ")"
+	switch {
+	case out.Status == Pass:
+		out.Detail = what + " sent into " + tunnel + " exits at home" + also
+	case out.Status == Fail:
+		out.Detail = what + " sent into " + tunnel + " does NOT exit at home_ip: its far end is somewhere else, or the home IP changed"
+	case !out.egressKnown():
+		out.Detail = joinDetail(out.Detail, "the probes are bound to the WireGuard interface and cannot leave any other way, "+
+			"so no answer means "+tunnel+" is not carrying traffic (see wireguard)")
+	}
+	return out
+}
+
+// egressKnown reports whether observers agreed on an address.
+func (o Outcome) egressKnown() bool { return o.Value != egressUndetermined }
+
+const egressUndetermined = "undetermined"
 
 // TunnelOther is a VPN transmog does not check (WireGuard, OpenVPN or the
 // like, set up on the router outside Tailscale). Its egress, its leaks and
@@ -101,8 +147,8 @@ func (c EgressV4) Run(ctx context.Context) Outcome {
 		obs = observe(ctx, c.Client, c.Observers, false)
 	}
 	cons := agree(obs)
-	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint))
-	out = otherVPN(out, c.Expect)
+	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint), c.Expect.ViaWireGuard())
+	out = otherVPN(viaWireGuard(out, c.Expect, "traffic", ""), c.Expect)
 	out.Detail = joinDetail(out.Detail, "observers: "+describeObservations(obs))
 	return out
 }
@@ -120,14 +166,22 @@ func endpoint(ctx context.Context, f func(context.Context) netip.Addr) netip.Add
 // exit node at, it is leaving through the exit node: protected, with the
 // pinned home_ip out of date. Otherwise the failure stands, with a pointer
 // to Settings in case the home IP changed while the path is relayed.
-func homeChanged(out Outcome, cons consensus, home, exitAt netip.Addr) Outcome {
+//
+// Through a WireGuard tunnel (wireguard true) exitAt is the address of the
+// peer all traffic is encrypted to, and the same reasoning holds: traffic
+// that exits at the tunnel's own far end went through the tunnel.
+func homeChanged(out Outcome, cons consensus, home, exitAt netip.Addr, wireguard bool) Outcome {
 	if out.Status != Fail || !cons.ok || !home.IsValid() {
 		return out
 	}
 	if exitAt.IsValid() && cons.addr == exitAt {
 		fix := &Fix{Key: "home_ip", Value: cons.addr.String(), Why: "traffic exits at the exit node, which Tailscale now reaches at this address"}
-		return Outcome{Status: Warn, Value: cons.addr.String(), Expected: out.Expected, Fix: fix,
-			Detail: fmt.Sprintf("home IP changed: traffic exits at the exit node (Tailscale reaches it at %s), but home_ip is still %s", cons.addr, home)}
+		detail := fmt.Sprintf("home IP changed: traffic exits at the exit node (Tailscale reaches it at %s), but home_ip is still %s", cons.addr, home)
+		if wireguard {
+			fix.Why = "traffic sent into the WireGuard tunnel exits at the address the tunnel itself connects to"
+			detail = fmt.Sprintf("home IP changed: traffic exits at the WireGuard peer's own address (%s), but home_ip is still %s", cons.addr, home)
+		}
+		return Outcome{Status: Warn, Value: cons.addr.String(), Expected: out.Expected, Fix: fix, Detail: detail}
 	}
 	out.Detail = joinDetail(out.Detail, "if your home IP changed, check that the exit node is online; Settings shows the detected address once it is proven")
 	return out
@@ -138,7 +192,7 @@ func homeChanged(out Outcome, cons consensus, home, exitAt netip.Addr) Outcome {
 func judgeEgressV4(cons consensus, profile config.Profile, home netip.Addr) Outcome {
 	expected := expectedV4(profile, home)
 	if !cons.ok {
-		return Outcome{Status: Warn, Value: "undetermined", Expected: expected,
+		return Outcome{Status: Warn, Value: egressUndetermined, Expected: expected,
 			Detail: "egress undetermined: " + cons.reason}
 	}
 
@@ -209,6 +263,10 @@ type EgressV6 struct {
 	// SourceAddr returns the local source address for a destination, or an
 	// error when there is no route. platform.SourceAddr in production.
 	SourceAddr func(netip.Addr) (netip.Addr, error)
+	// InterfaceOf names the interface that holds a local address, to tell
+	// whether the router's own IPv6 route goes into a WireGuard tunnel.
+	// Optional.
+	InterfaceOf func(netip.Addr) string
 }
 
 func (EgressV6) Info() Info {
@@ -216,6 +274,9 @@ func (EgressV6) Info() Info {
 }
 
 func (c EgressV6) Run(ctx context.Context) Outcome {
+	if c.Expect.ViaWireGuard() {
+		return c.runWireGuard(ctx)
+	}
 	src, err := c.SourceAddr(v6RouteProbe)
 	if err != nil {
 		return Outcome{Status: Pass, Value: "no IPv6 route", Expected: expectedV6(c.Expect.Profile, c.HomePrefix),
@@ -234,6 +295,60 @@ func (c EgressV6) Run(ctx context.Context) Outcome {
 	out := otherVPN(judgeEgressV6(cons, c.Expect.Profile, c.HomePrefix), c.Expect)
 	out.Detail = joinDetail(out.Detail, fmt.Sprintf("local IPv6 source %s; observers: %s", src, describeObservations(obs)))
 	return out
+}
+
+// runWireGuard is the check when the tunnel is WireGuard and the probes are
+// bound to its interface. An answer shows where IPv6 sent into the tunnel
+// exits. No answer means the tunnel carries no IPv6, and then the router's
+// own routing table decides: without an IPv6 route nothing can leak, and
+// with one the firewall decides whether the LAN's IPv6 is dropped or
+// leaves beside the tunnel, which is not read here, so it is a warning.
+func (c EgressV6) runWireGuard(ctx context.Context) Outcome {
+	expected := expectedV6(c.Expect.Profile, c.HomePrefix)
+	tunnel := "the WireGuard tunnel (" + orDash(c.Expect.Tunnel.Interface) + ")"
+	obs := observe(ctx, c.Client, c.Observers, true)
+	cons := agree(obs)
+	if cons.ok || len(tally(obs)) > 0 {
+		// Something answered through the tunnel: judge it, or say that
+		// too few agreed. Never "nothing answers".
+		out := judgeEgressV6(cons, c.Expect.Profile, c.HomePrefix)
+		switch {
+		case cons.ok && out.Status == Pass:
+			out.Detail = "IPv6 sent into " + tunnel + " exits at home"
+		case cons.ok && out.Status == Fail:
+			out.Detail = "IPv6 sent into " + tunnel + " exits outside home_ipv6_prefix: set the prefix if this is home's, otherwise the tunnel's far end is somewhere else"
+		}
+		out.Detail = joinDetail(out.Detail, "observers through the tunnel: "+describeObservations(obs))
+		return out
+	}
+	src, err := c.SourceAddr(v6RouteProbe)
+	if err != nil {
+		return Outcome{Status: Pass, Value: "no IPv6 route", Expected: expected,
+			Detail: "nothing answers over IPv6 through " + tunnel + ", and the routing table has no IPv6 route to the internet, so nothing can leak over IPv6"}
+	}
+	via := ""
+	if c.InterfaceOf != nil {
+		via = c.InterfaceOf(src)
+	}
+	if via != "" && via == c.Expect.Tunnel.Interface {
+		// The router's own IPv6 route is the tunnel's, and the far end
+		// has no IPv6: it is dropped there, as under Tailscale.
+		return Outcome{Status: Pass, Value: "dropped by tunnel", Expected: expected,
+			Detail: fmt.Sprintf("IPv6 is routed into %s (source %s) and no observer was reachable: the far end drops it, "+
+				"so it cannot leak; observers: %s", tunnel, src, describeObservations(obs))}
+	}
+	return Outcome{Status: Warn, Value: "IPv6 outside the tunnel", Expected: expected,
+		Detail: fmt.Sprintf("the router has an IPv6 route that does not go into the tunnel (source %s%s) and nothing answers over IPv6 "+
+			"through %s: whether LAN devices' IPv6 is dropped or leaves beside the tunnel is the firewall's decision, which transmog "+
+			"does not read; turn IPv6 off on the router, or carry it in the tunnel; observers through the tunnel: %s",
+			src, onInterface(via), tunnel, describeObservations(obs))}
+}
+
+func onInterface(name string) string {
+	if name == "" {
+		return ""
+	}
+	return " on " + name
 }
 
 // judgeEgressV6 is only called when an IPv6 route exists.

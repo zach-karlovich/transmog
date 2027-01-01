@@ -7,6 +7,40 @@ report format; the notes say how to move over.
 
 Nothing yet.
 
+## v0.3.0 (unreleased: dated when tagged)
+
+WireGuard. A router that sends traffic home through its own WireGuard client is now checked, where
+v0.2.0 could only say "another VPN is in use".
+
+**Moving over:** nothing to do. Configs load unchanged, and a Tailscale setup behaves as before.
+A router that showed "Not verified: another VPN is in use" for a WireGuard full tunnel now shows
+real results; set `home_ip` if it is not set yet. A router with a WireGuard client that is set up
+but turned off, and Tailscale off, now reads "Not protected: direct mode" where it read "No
+tunnel"; set `expected_egress` to `none` if that client is only left over.
+
+- **The router's WireGuard client is a tunnel transmog verifies:** on GL.iNet firmware 4.8 or newer
+  (VPN, WireGuard Client) and on stock OpenWrt (a `wireguard` interface that routes all IPv4).
+  Nothing goes in the config for it. The traffic mode follows the client's own on/off setting: on
+  is `home`, off is `direct`. A Tailscale exit node, when one is set, is still the tunnel.
+- **Egress is measured through the tunnel:** the public IP probes are bound to the WireGuard
+  interface, so a pass means traffic sent into the tunnel exits at `home_ip`, and a dead tunnel
+  gives "undetermined", never the upstream network's address.
+- **New check `wireguard`:** reads the tunnel's state from the kernel and fails when it has not
+  renewed its keys with home in the last three minutes. No key is ever kept, shown or logged.
+- **`fail-closed` reads the WireGuard tunnel's routes,** and on GL.iNet the tunnel's "Block Non-VPN
+  Traffic" setting. `lan-leak` and `leak-watch` judge a WireGuard tunnel as they judge Tailscale.
+- **The uplink is found behind a full tunnel:** stock OpenWrt gives the WireGuard interface the
+  default route; the uplink is then read from the route to the tunnel's endpoint.
+- **New headline "No internet through the tunnel":** on stock OpenWrt the router's own traffic
+  rides the tunnel, so silence there no longer reads as "No internet on the uplink".
+- **Not yet:** home servers and services are not probed through a WireGuard tunnel, one tunnel is
+  checked (several GL.iNet VPN clients on at once read "another VPN is in use"), and GL.iNet
+  firmware older than 4.8 still shows a WireGuard client as another VPN. See
+  [docs/checks.md](docs/checks.md#with-a-wireguard-tunnel).
+- **Tested on** stock OpenWrt 25.12 with a live tunnel, and on a copy of GL.iNet 4.8.1's VPN
+  routing rebuilt from the firmware's own scripts. It has not yet run on a GL.iNet router with a
+  live WireGuard tunnel.
+
 ## v0.2.0 (unreleased: dated when tagged)
 
 The first public release. transmog now installs on any OpenWrt router, not only the GL.iNet Beryl

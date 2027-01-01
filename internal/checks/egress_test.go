@@ -55,17 +55,17 @@ func TestJudgeEgressV4(t *testing.T) {
 // address Tailscale reaches the exit node at.
 func TestHomeChanged(t *testing.T) {
 	fail := judgeEgressV4(agreedB, config.ProfileHome, ipA)
-	got := homeChanged(fail, agreedB, ipA, ipB)
+	got := homeChanged(fail, agreedB, ipA, ipB, false)
 	if got.Status != Warn || got.Fix == nil || got.Fix.Key != "home_ip" || !strings.Contains(got.Detail, "home IP changed") {
 		t.Errorf("exit node at the egress IP: %+v", got)
 	}
 	for name, exitAt := range map[string]netip.Addr{"relayed": {}, "exit node elsewhere": ipA} {
-		if got := homeChanged(fail, agreedB, ipA, exitAt); got.Status != Fail || got.Fix != nil {
+		if got := homeChanged(fail, agreedB, ipA, exitAt, false); got.Status != Fail || got.Fix != nil {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
 	pass := judgeEgressV4(agreedA, config.ProfileHome, ipA)
-	if got := homeChanged(pass, agreedA, ipA, ipB); got.Status != Pass {
+	if got := homeChanged(pass, agreedA, ipA, ipB, false); got.Status != Pass {
 		t.Errorf("pass untouched: %+v", got)
 	}
 }

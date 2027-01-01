@@ -50,6 +50,7 @@ These run only on a laptop (or any client on the LAN), and describe that device.
 | If the tunnel drops | `fail-closed` | Router | Protection | LAN traffic is routed into the tunnel now. With the kill switch on, it would also be dropped if Tailscale's rules disappeared | No tunnel, direct mode, or no traffic mode |
 | Leaks right now | `lan-leak` | Router | Protection | For a few seconds, no active LAN connection leaves through the upstream network, and the router's own tunnel traffic is seen (the positive control) | No tunnel, direct mode, no traffic mode, or no LAN device was active |
 | Leaks between runs | `leak-watch` | Router | Protection | The same judgment applied to every new connection the kernel reports between runs (and to a read of the whole table every 10 seconds, which catches up after a missed event) saw no leak since the last run | No tunnel, `transmog run` (only `serve` watches), the service just started, or the router was in direct mode |
+| WireGuard tunnel | `wireguard` | Router | Health | The peer all IPv4 is sent to completed a handshake in the last 3 minutes | Only listed when the tunnel is WireGuard |
 
 Under direct mode, the egress checks warn by design, and the headline already says so. With no
 tunnel, they pass and report the address, since there is nothing to compare it with.
@@ -85,6 +86,66 @@ from any of its own addresses including its LAN address, are left out. `leak-wat
 connections through the kernel's connection tracking events, which need the `nf_conntrack_netlink`
 module (OpenWrt package `kmod-nf-conntrack-netlink`). Without it the 10 second table read is the
 whole feed, and the system log says so.
+
+### With a WireGuard tunnel
+
+When the router's own WireGuard client is the tunnel (see
+[configuration.md](configuration.md#wireguard-instead-of-tailscale)), the same rows answer the same
+questions, a little differently:
+
+- **The egress checks are bound to the tunnel's interface.** GL.iNet keeps the router's own traffic
+  out of its VPN client, so an ordinary probe from the router would measure the upstream network.
+  A bound probe can only leave through the tunnel, and only hears answers that come back through
+  it. A pass therefore reads "traffic sent into the WireGuard tunnel exits at home". With the
+  tunnel dead the probes get no answer and the result is "undetermined", never the upstream
+  network's address.
+- **`wireguard` says whether the tunnel is alive.** It reads the interface's state from the kernel
+  (what `wg show` prints; keys are never kept). WireGuard renews its keys every two minutes while
+  traffic flows, so a handshake older than three minutes means nothing is getting through. That
+  is a failure with persistent keepalive on, and a warning without it, because an idle tunnel
+  then looks the same as a dead one. It is a health check: the protection checks around it decide
+  the headline.
+- **`fail-closed` reads the tunnel's routes.** A pass needs a LAN packet to be routed into the
+  tunnel's own interface now; a route into any other interface, another VPN's included, fails. On
+  GL.iNet it then reports what GL's **Block Non-VPN Traffic** setting says: on, and the blackhole
+  route GL keeps behind the tunnel's is there, reads "fail-closed"; off reads "in tunnel", with a
+  note that GL sends traffic out directly while the tunnel is down. GL's firewall decides which
+  devices are sent into the tunnel (its VPN policies), and the firewall is not read: on GL the
+  result is about the traffic GL marks for the tunnel, and says so. On stock OpenWrt the tunnel's
+  routes live in the main table, and what holds your devices when the interface goes away is
+  usually the firewall, which is not modeled: a route out of the upstream network behind the
+  tunnel's is noted, not failed.
+- **`lan-leak` and `leak-watch` work unchanged.** They look for LAN connections that left through
+  the upstream network, whatever the tunnel is. They are what catches a device that GL's VPN
+  policies send around the tunnel, and traffic that leaves while the tunnel is down.
+- **`egress-ipv6`** asks through the tunnel first. No answer and no IPv6 route on the router is a
+  pass, and so is no answer while the router's own IPv6 route goes into the tunnel (home has no
+  IPv6 and drops it). No answer while the router has an IPv6 route somewhere else is a warning:
+  whether your devices' IPv6 is dropped or leaves beside the tunnel is decided by the firewall,
+  which is not read.
+- **The Tailscale rows** (`tailscale-key`, `tailnet-routes`, `acl-blocked`) skip unless Tailscale
+  also runs.
+
+Not covered yet, and good to know:
+
+- **Your home server and services are not probed through a WireGuard tunnel.** The "only your own
+  gear" rule (below) recognizes a tailnet path, not this one, so those rows say the route does not
+  go through a tailnet and skip. They work when Tailscale runs beside the tunnel.
+- **One tunnel.** GL.iNet splits traffic between the VPN clients that are turned on, by its own
+  policy, so with more than one on there is no single tunnel to verify and the headline reads
+  "Not verified: another VPN is in use". The same goes for a router whose LAN traffic is routed
+  into some other VPN while the WireGuard client is on. On stock OpenWrt, of several WireGuard
+  interfaces the one the routing table sends LAN traffic into is checked.
+- **GL.iNet firmware 4.8 or newer.** Older GL firmware lays out its VPN routing differently; there a
+  WireGuard client shows as "another VPN".
+- **On stock OpenWrt the router's own traffic rides the tunnel too,** so the connectivity probe
+  cannot go around it. When nothing answers, the headline reads "No internet through the tunnel":
+  the tunnel is down, or the upstream network is, or it wants a login.
+- **DNS on GL.iNet.** GL can hand the tunnel its own DNS service. The DNS rows ask the router's
+  resolver on its LAN address, as before, and do not follow a redirect GL's firewall applies to
+  your devices' lookups.
+- **`leak-watch` judges between runs on GL.iNet only,** as with Tailscale: elsewhere nothing tells
+  it when the tunnel is switched on or off.
 
 ## DNS
 
@@ -158,13 +219,14 @@ A speed test moves 50 to 150 MB, so it never runs on a schedule, and the page al
   `plex-direct`, `nas-ping`, `plex-identity`, `acl-blocked`, `tailscale-key` and `tailnet-routes`
   skip with "no tunnel configured". Everything else runs, and the egress checks report the public
   address instead of judging it.
-- **Another VPN** (the router sends LAN traffic into a VPN other than Tailscale): the same checks
-  skip and name that VPN's interface, and the headline reads "Not verified: another VPN is in use".
-  The public address shown is the router's own; devices behind it may exit elsewhere.
+- **Another VPN** (the router sends LAN traffic into a VPN that is neither a Tailscale exit node nor
+  a WireGuard full tunnel, such as an OpenVPN client): the same checks skip and name that VPN's
+  interface, and the headline reads "Not verified: another VPN is in use". The public address shown
+  is the router's own; devices behind it may exit elsewhere.
 - **No config:** checks that need a value you did not set skip and name it. `router_lan_ip` is found
   automatically on the router; a laptop assumes 192.168.8.1, the GL.iNet factory address.
-- **Not GL.iNet firmware:** `remote-access` and `firmware` skip. The traffic mode comes from Tailscale
-  instead of GL's exit node setting, and there is no side switch.
+- **Not GL.iNet firmware:** `remote-access` and `firmware` skip. The traffic mode comes from Tailscale,
+  or from a WireGuard interface's own settings, instead of GL's, and there is no side switch.
 
 ## The rules behind them
 

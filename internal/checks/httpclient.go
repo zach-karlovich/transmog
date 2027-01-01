@@ -40,6 +40,15 @@ func NewHTTPClientControl(network string, timeout time.Duration, control func(ne
 	return newHTTPClient(network, timeout, &net.Dialer{Timeout: timeout, Control: control}, control)
 }
 
+// NewHTTPClientVia is NewHTTPClient with a socket control function on the
+// connections only: name lookups take the system's usual path. It is for
+// platform.BindControl: a lookup bound to a tunnel interface could not
+// reach the router's own resolver, and where a name resolves does not
+// change which path the connection measures.
+func NewHTTPClientVia(network string, timeout time.Duration, control func(network, address string, c syscall.RawConn) error) *http.Client {
+	return newHTTPClient(network, timeout, &net.Dialer{Timeout: timeout, Control: control}, nil)
+}
+
 // NewHTTPClientFrom is NewHTTPClient with connections sent from local, for
 // example the router's LAN address, so a probe takes the path a device on
 // its Wi-Fi would.

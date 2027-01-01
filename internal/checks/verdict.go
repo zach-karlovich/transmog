@@ -14,7 +14,8 @@ package checks
 // at home: profile home, and egress-ipv4 confirmed the home address. Direct
 // mode and "no tunnel" are never "Protected", and neither is a VPN transmog
 // does not check: that one is "Not verified". What is measured is the
-// router's own connection (on a laptop, the laptop's). The path of the LAN
+// router's own connection (on a laptop, the laptop's; through a WireGuard
+// tunnel, probes bound to the tunnel's interface). The path of the LAN
 // devices is modeled by fail-closed and watched by lan-leak and leak-watch,
 // so the sentence under the headline says "the router's traffic" and "no
 // LAN traffic was seen", not more.
@@ -46,6 +47,7 @@ const (
 	TitleLeak       = "Leak: traffic is leaving outside the tunnel"
 	TitlePortal     = "Not protected yet: captive portal"
 	TitleOffline    = "No internet on the uplink"
+	TitleNoTunnelUp = "No internet through the tunnel"
 	TitleNoTunnel   = "No tunnel: traffic exits directly"
 	TitleOtherVPN   = "Not verified: another VPN is in use"
 	TitleDirect     = "Not protected: direct mode"
@@ -80,8 +82,11 @@ func (r Report) result(id string) (Result, bool) {
 func (r Report) portal() string {
 	for _, res := range r.Results {
 		if _, blocked := PortalBlocks(res); blocked {
-			if res.Value == PortalPending {
+			switch res.Value {
+			case PortalPending:
 				return TitlePortal
+			case PortalTunnel:
+				return TitleNoTunnelUp
 			}
 			return TitleOffline
 		}
@@ -210,6 +215,9 @@ func (r Report) sentence(v Verdict) string {
 		case r.ExpectedEgress == string(config.ProfileHome) && switchWired:
 			return "The network wants a login. Flip the switch toward the dot, open any http:// page on a device " +
 				"to get the login screen, then flip it back. Checks resume on their own."
+		case r.ExpectedEgress == string(config.ProfileHome) && r.Tunnel == TunnelWireGuard:
+			return "The network wants a login. Turn the WireGuard client off, open any http:// page on a device " +
+				"to get the login screen, then turn it back on. Checks resume on their own."
 		case r.ExpectedEgress == string(config.ProfileHome):
 			return "The network wants a login. Turn the exit node off, open any http:// page on a device " +
 				"to get the login screen, then turn it back on. Checks resume on their own."
@@ -217,6 +225,11 @@ func (r Report) sentence(v Verdict) string {
 		return "The network wants a login. Open any http:// page on a device to get the login screen. Checks resume on their own."
 	case TitleOffline:
 		return "Nothing answers through the router's uplink. Checks that need the internet are paused until it does, except dns-resolver, which shows whether names still resolve."
+	case TitleNoTunnelUp:
+		return "Nothing answers through the WireGuard tunnel, and on this router the tunnel carries the router's own traffic too, " +
+			"so the uplink cannot be tested apart from it. The tunnel is down (wireguard shows its last handshake), or the uplink has " +
+			"no internet or wants a login: to log in, turn the WireGuard client off, open any http:// page on a device, then turn it back on. " +
+			"Checks that need the internet are paused until something answers."
 	case TitleLeak, TitleFailing:
 		// Check IDs only: a value here (a public address) would reach the
 		// run history, which is served without the masking pass.
@@ -269,6 +282,8 @@ func (r Report) sentence(v Verdict) string {
 func directWhy(source string) string {
 	const exposed = "traffic leaves through this network without the tunnel, so the network can see where it goes."
 	switch {
+	case strings.Contains(source, "WireGuard client off"):
+		return "The WireGuard client is turned off in the router's settings: " + exposed + " Turn it on to send traffic home."
 	case strings.Contains(source, "tailscale disabled"):
 		return "Tailscale is turned off in the router's settings: " + exposed + " Turn it on and set the exit node " +
 			"to send traffic home."
@@ -295,7 +310,12 @@ func (r Report) provenSoFar() string {
 		if r.Scope == ScopeRouter {
 			who = "the router's"
 		}
-		parts = append(parts, who+" traffic exits at home")
+		if r.Tunnel == TunnelWireGuard {
+			// The probes were bound to the tunnel's interface.
+			parts = append(parts, "traffic sent into the WireGuard tunnel exits at home")
+		} else {
+			parts = append(parts, who+" traffic exits at home")
+		}
 	}
 	if r.status("lan-leak") == Pass {
 		parts = append(parts, "no LAN traffic was seen leaving outside the tunnel")
