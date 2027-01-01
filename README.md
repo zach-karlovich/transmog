@@ -8,7 +8,7 @@ OpenWrt router on the road and would rather know than hope.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/run-dark.gif">
-  <img src="docs/images/run-light.gif" alt="The status page during a run: the verdict Protected, a row of vitals, five check sections with 24-hour history strips, and speed bars against the 1080p and 4K marks, with the download row flagged as too slow for 4K.">
+  <img src="docs/images/run-light.gif" alt="The status page during a run: the verdict Protected with a sentence saying what was proven, a row of vitals with the speed flagged as below 4K, five check sections with 24-hour history strips, and one health problem listed apart from protection.">
 </picture>
 
 <sub>A run on the demo router. Each strip is the last 24 hours: a night on hotel Wi-Fi with one tunnel
