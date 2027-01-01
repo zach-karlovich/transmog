@@ -117,6 +117,9 @@ Also in this release, from before the public preparation:
   names in the verdict ("Needs a look: ...") link to their rows. Every text color now meets WCAG AA
   in both themes (secondary text was 2.4:1 in light mode), and the OS "increase contrast" setting
   gets a stronger palette.
+- **New colors.** The page, its icons and the README images use one palette: warm paper, navy ink
+  and slate secondary text in light mode, deep navy with cream text in dark mode. Warnings are
+  mustard on rules, ticks and fills, with a darker amber for warning text so it still meets AA.
 - **Cloudflare counts as an expected resolver** by default, next to Quad9, so a second upstream at
   cloudflare-dns.com does not fail `dns-resolver`.
 - **DNS reliability** (`dns-reliability`, `dns-adguard`): a burst of 40 lookups plus a short series

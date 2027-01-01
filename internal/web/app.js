@@ -991,7 +991,7 @@
 
   // The tab shows the verdict: the icon's dot takes the headline's color,
   // and the title carries the headline, so a glance at the tab is enough.
-  const DOT = { warn: "#c98612", fail: "#d23b2f" };
+  const DOT = { warn: ["#dca81c", "#eebc4a"], fail: ["#ba2b28", "#ec5b57"] }; // light, dark
   function renderTab() {
     if (location.hash === "#settings") return;
     const v = state.selected ? null : headline();
@@ -1003,8 +1003,8 @@
       link.href = link.dataset.base;
       return;
     }
-    const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><style>.a{fill:none;stroke:#111;stroke-width:3.4;stroke-linecap:round}@media (prefers-color-scheme:dark){.a{stroke:#e9e7e0}}</style>' +
-      '<path class="a" d="M6 28V15a10 10 0 0 1 20 0v13"/><circle fill="' + color + '" cx="16" cy="21" r="5"/></svg>';
+    const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><style>.a{fill:none;stroke:#1a3265;stroke-width:3.4;stroke-linecap:round}.d{fill:' + color[0] + '}@media (prefers-color-scheme:dark){.a{stroke:#ebe8df}.d{fill:' + color[1] + '}}</style>' +
+      '<path class="a" d="M6 28V15a10 10 0 0 1 20 0v13"/><circle class="d" cx="16" cy="21" r="5"/></svg>';
     link.href = "data:image/svg+xml," + encodeURIComponent(icon);
   }
 
