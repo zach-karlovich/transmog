@@ -159,8 +159,7 @@ demo-gif: build
 	@./bin/$(BINARY) demo --listen $(DEMO_ADDR) >/dev/null & pid=$$!; sleep 2; \
 	kill -0 $$pid 2>/dev/null || { echo "demo did not start: is $(DEMO_ADDR) taken (an old demo still running)?"; exit 1; }; \
 	for m in light dark; do \
-		node tools/record-demo.mjs dist/frames-$$m 1040 800 $$m http://$(DEMO_ADDR)/ \
-			'[[900, "document.getElementById(\"run\").click()"]]' 6500 && \
+		node tools/record-demo.mjs dist/frames-$$m 1040 800 $$m http://$(DEMO_ADDR)/ && \
 		(cd dist/frames-$$m && ffmpeg -loglevel error -y -f concat -safe 0 -i list.txt \
 			-vf "fps=20,split[a][b];[a]palettegen=max_colors=48:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
 			-loop 0 ../../docs/images/run-$$m.gif) || { kill $$pid; exit 1; }; \
