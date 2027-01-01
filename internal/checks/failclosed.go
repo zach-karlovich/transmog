@@ -226,6 +226,21 @@ func RouteLAN(pol platform.Policy, lans []LANSide) LANRouting {
 	return out
 }
 
+// ForeignTunnel returns the interface of a VPN other than Tailscale that a
+// LAN packet to the internet is routed into now, under any mark the rules
+// select on, or "" when there is none. Only routing tables are consulted.
+func ForeignTunnel(pol platform.Policy, lans []LANSide) string {
+	for _, lan := range lans {
+		for _, mark := range candidateMarks(pol) {
+			dev := pol.Resolve(platform.Packet{IIF: lan.Interface, Mark: mark, Src: lan.Host, Dst: publicV4Probe}).Dev()
+			if platform.IsTunnelInterface(dev) && !platform.IsTailscaleInterface(dev) {
+				return dev
+			}
+		}
+	}
+	return ""
+}
+
 // WithoutTailscale is the policy after tailscaled removes its rules.
 func WithoutTailscale(p platform.Policy) platform.Policy {
 	return p.Without(isTailscaleRule, tailscaleTable)

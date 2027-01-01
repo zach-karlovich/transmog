@@ -80,6 +80,7 @@ func (c EgressUDP) Run(ctx context.Context) Outcome {
 	if out.Status == Pass && c.Expect.Profile == config.ProfileHome {
 		out.Detail = "UDP exits through home too"
 	}
+	out = otherVPN(out, c.Expect)
 	out.Detail = joinDetail(out.Detail, "STUN: "+describeObservations(obs))
 	return out
 }

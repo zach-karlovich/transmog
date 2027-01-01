@@ -538,3 +538,37 @@ func TestVerdictHomeWithoutHomeIP(t *testing.T) {
 func runCheck(c checks.Check) checks.Result {
 	return checks.RunAll(context.Background(), checks.ScopeRouter, []checks.Check{c}, nil)[0]
 }
+
+// Another VPN changes no profile. Under none and direct it is named, so
+// the headline cannot claim that traffic exits directly.
+func TestResolveNamesAnotherVPN(t *testing.T) {
+	auto := checks.ExpectedProfile{Profile: config.ProfileUnset, Source: "auto"}
+	off := platform.ExitNodeIntent{}
+	home := platform.ExitNodeIntent{Enabled: true, ExitNode: exitNode}
+	cases := []struct {
+		name string
+		base checks.ExpectedProfile
+		in   Inputs
+		want config.Profile
+		kind string
+	}{
+		{"GL, Tailscale off", auto, Inputs{Router: true, Intent: off, OtherVPN: "wgclient1"}, config.ProfileNone, checks.TunnelOther},
+		{"GL, Tailscale off, tunnel in config", auto, Inputs{Router: true, Intent: off, TunnelConfigured: true, OtherVPN: "wgclient1"},
+			config.ProfileDirect, checks.TunnelOther},
+		{"stock OpenWrt", auto, Inputs{Router: true, IntentErr: errors.New("no GL settings"), TS: platform.TailscaleState{Absent: true}, OtherVPN: "wg0"},
+			config.ProfileNone, checks.TunnelOther},
+		{"none by config", checks.ExpectedProfile{Profile: config.ProfileNone, Source: "config"}, Inputs{Router: true, Intent: off, OtherVPN: "wg0"},
+			config.ProfileNone, checks.TunnelOther},
+		{"home through Tailscale is judged as home", auto, Inputs{Router: true, Intent: home, OtherVPN: "wgclient1"}, config.ProfileHome, ""},
+		{"no other VPN", auto, Inputs{Router: true, Intent: off}, config.ProfileNone, ""},
+	}
+	for _, c := range cases {
+		got := Resolve(c.base, c.in)
+		if got.Profile != c.want || got.Tunnel.Kind != c.kind {
+			t.Errorf("%s: got %s with tunnel %+v", c.name, got, got.Tunnel)
+		}
+		if c.kind != "" && (got.Tunnel.Interface != c.in.OtherVPN || !strings.Contains(got.Source, c.in.OtherVPN)) {
+			t.Errorf("%s: the VPN should be named: %+v, source %q", c.name, got.Tunnel, got.Source)
+		}
+	}
+}

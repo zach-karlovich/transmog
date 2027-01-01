@@ -68,7 +68,7 @@ func TestEgressWithoutTunnel(t *testing.T) {
 
 func TestSkipTunnelChecks(t *testing.T) {
 	list := []Check{LeakWatchCheck{}, WiFiSecurity{}, TailscaleKey{}}
-	SkipTunnelChecks(list)
+	SkipTunnelChecks(list, Tunnel{})
 	if o := list[0].Run(context.Background()); o.Status != Skip || o.Detail != NoTunnelReason {
 		t.Errorf("leak-watch: %+v", o)
 	}

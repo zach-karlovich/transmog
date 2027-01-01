@@ -50,6 +50,10 @@ type Inputs struct {
 	// auto mode it turns "no tunnel" into "direct": a tunnel that is set
 	// up but off is unprotected, not absent.
 	TunnelConfigured bool
+	// OtherVPN is the interface of a VPN other than Tailscale that the
+	// router sends LAN traffic into now (checks.ForeignTunnel); "" when
+	// there is none, or off the router.
+	OtherVPN string
 }
 
 // TunnelConfigured reports whether config describes a tunnel setup.
@@ -59,7 +63,20 @@ func TunnelConfigured(cfg *config.Config) bool {
 
 // Resolve turns the expectation into the profile a run judges by. It is
 // pure, so every combination is table-tested.
+//
+// A VPN transmog does not check changes no profile: under none and direct
+// it is named in the result, so the headline cannot say that traffic exits
+// directly while the router sends it into that VPN.
 func Resolve(base checks.ExpectedProfile, in Inputs) checks.ExpectedProfile {
+	p := resolve(base, in)
+	if in.OtherVPN != "" && (p.Profile == config.ProfileNone || p.Profile == config.ProfileDirect) {
+		p.Tunnel = checks.Tunnel{Kind: checks.TunnelOther, Interface: in.OtherVPN}
+		p.Source += "; another VPN carries LAN traffic (" + in.OtherVPN + ")"
+	}
+	return p
+}
+
+func resolve(base checks.ExpectedProfile, in Inputs) checks.ExpectedProfile {
 	if base.Source == "flag" || base.Profile == config.ProfileNone {
 		return base
 	}
@@ -145,9 +162,10 @@ func routerProfile(base checks.ExpectedProfile, in Inputs) checks.ExpectedProfil
 	return checks.ExpectedProfile{Profile: config.ProfileHome, Source: src}
 }
 
-// readInputs reads the router's intent and switch (router only) around a
-// tailscaled snapshot taken by the caller.
-func readInputs(scope checks.Scope, cfg *config.Config, ts platform.TailscaleState) Inputs {
+// readInputs reads the router's intent, its switch and where its routing
+// tables send LAN traffic (router only) around a tailscaled snapshot taken
+// by the caller.
+func readInputs(scope checks.Scope, cfg *config.Config, ts platform.TailscaleState, network checks.Network) Inputs {
 	in := Inputs{Router: scope == checks.ScopeRouter, TS: ts, TunnelConfigured: TunnelConfigured(cfg)}
 	if !in.Router {
 		in.IntentErr = errNotRouter
@@ -155,6 +173,9 @@ func readInputs(scope checks.Scope, cfg *config.Config, ts platform.TailscaleSta
 	}
 	in.Intent, in.IntentErr = platform.ReadExitNodeIntent()
 	in.SwitchOn, in.SwitchErr = platform.SwitchOn()
+	if pol, err := platform.ReadPolicy(); err == nil {
+		in.OtherVPN = checks.ForeignTunnel(pol, checks.LANInterfaces(network))
+	}
 	return in
 }
 

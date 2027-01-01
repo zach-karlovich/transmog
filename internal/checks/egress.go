@@ -29,6 +29,38 @@ import (
 type ExpectedProfile struct {
 	Profile config.Profile
 	Source  string // "config", "flag", "auto: ...", "router: ..." or "tailscale ..."
+	// Tunnel is set when the router sends LAN traffic into a tunnel that
+	// is not Tailscale's.
+	Tunnel Tunnel
+}
+
+// Tunnel names a tunnel other than Tailscale's.
+type Tunnel struct {
+	Kind      string // TunnelOther; "" for Tailscale's tunnel or none
+	Interface string
+}
+
+// TunnelOther is a VPN transmog does not check (WireGuard, OpenVPN or the
+// like, set up on the router outside Tailscale). Its egress, its leaks and
+// what happens when it drops are not verified, and the headline says so.
+const TunnelOther = "other"
+
+// otherVPN qualifies an egress result measured while another VPN carries
+// the LAN's traffic: the probe is the router's own connection, so under
+// the none and direct profiles its address says nothing about the devices
+// behind the router.
+func otherVPN(out Outcome, e ExpectedProfile) Outcome {
+	if e.Tunnel.Kind != TunnelOther || (e.Profile != config.ProfileNone && e.Profile != config.ProfileDirect) {
+		return out
+	}
+	note := fmt.Sprintf("this is the router's own connection: devices behind it go through another VPN (%s), which transmog does not check, and may exit elsewhere",
+		e.Tunnel.Interface)
+	if out.Status == Pass && e.Profile == config.ProfileNone {
+		out.Detail = note // replaces "no tunnel configured: ..."
+		return out
+	}
+	out.Detail = joinDetail(out.Detail, note)
+	return out
 }
 
 func (e ExpectedProfile) String() string {
@@ -70,6 +102,7 @@ func (c EgressV4) Run(ctx context.Context) Outcome {
 	}
 	cons := agree(obs)
 	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint))
+	out = otherVPN(out, c.Expect)
 	out.Detail = joinDetail(out.Detail, "observers: "+describeObservations(obs))
 	return out
 }
@@ -198,7 +231,7 @@ func (c EgressV6) Run(ctx context.Context) Outcome {
 			Detail: fmt.Sprintf("IPv6 is routed into the tailnet (source %s) and no observer was reachable: the tunnel "+
 				"carries IPv6 and the exit node drops it, so it cannot leak; observers: %s", src, describeObservations(obs))}
 	}
-	out := judgeEgressV6(cons, c.Expect.Profile, c.HomePrefix)
+	out := otherVPN(judgeEgressV6(cons, c.Expect.Profile, c.HomePrefix), c.Expect)
 	out.Detail = joinDetail(out.Detail, fmt.Sprintf("local IPv6 source %s; observers: %s", src, describeObservations(obs)))
 	return out
 }

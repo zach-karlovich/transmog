@@ -68,6 +68,11 @@ type Route struct {
 	Type    RouteType
 	Dev     string
 	Gateway netip.Addr
+	// Metric is the route's priority: of two routes to the same prefix in
+	// one table, the kernel uses the one with the lower metric. GL
+	// firmware keeps a blackhole default at metric 254 behind each VPN
+	// client's own default route.
+	Metric uint32
 }
 
 // Policy is a snapshot of the IPv4 rules and every table's routes.
@@ -177,7 +182,8 @@ func (r Rule) matches(pkt Packet) bool {
 	return m != r.Invert
 }
 
-// lookup finds the longest-prefix route for dst in one table.
+// lookup finds the longest-prefix route for dst in one table, and of
+// several to that prefix the one with the lowest metric.
 func (p Policy) lookup(table uint32, dst netip.Addr) (Route, bool) {
 	var best Route
 	found := false
@@ -185,7 +191,7 @@ func (p Policy) lookup(table uint32, dst netip.Addr) (Route, bool) {
 		if rt.Table != table || !rt.Dst.Contains(dst) {
 			continue
 		}
-		if !found || rt.Dst.Bits() > best.Dst.Bits() {
+		if !found || rt.Dst.Bits() > best.Dst.Bits() || (rt.Dst.Bits() == best.Dst.Bits() && rt.Metric < best.Metric) {
 			best, found = rt, true
 		}
 	}
@@ -259,6 +265,7 @@ const (
 	rtaDst             = 1
 	rtaOIF             = 4
 	rtaGateway         = 5
+	rtaPriority        = 6
 	rtaTable           = 15
 	nlmsgHeaderLen     = 16
 	fibRuleHeaderLen   = 12 // struct fib_rule_hdr, same size as struct rtmsg
@@ -435,6 +442,9 @@ func parseRoute(b []byte, ifname func(int) string) (Route, error) {
 	}
 	if v, ok := u32(a[rtaOIF]); ok && ifname != nil {
 		rt.Dev = ifname(int(v))
+	}
+	if v, ok := u32(a[rtaPriority]); ok {
+		rt.Metric = v
 	}
 	return rt, nil
 }

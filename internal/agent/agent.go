@@ -174,19 +174,20 @@ func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.Expecte
 	tsCtx, cancel := context.WithTimeout(ctx, tailscaleTimeout)
 	ts := platform.ReadTailscale(tsCtx, platform.TailscaleSocket) // the one snapshot this run uses
 	cancel()
-	in := readInputs(a.scope, cfg, ts)
+	network := a.Network(cfg)
+	in := readInputs(a.scope, cfg, ts, network)
 	expect := Resolve(base, in)
 
 	report := checks.Report{
 		Tool: "transmog", Version: a.version, StartedAt: time.Now().UTC(), Scope: a.scope,
 		ExpectedEgress: string(expect.Profile), ExpectedSource: expect.Source,
+		Tunnel: expect.Tunnel.Kind, TunnelInterface: expect.Tunnel.Interface,
 		ConfigErrors: a.ConfigErrors(), ConfigNotes: cfg.Notes(), Fixes: intentFixes(cfg, in),
 	}
 	if expect.Profile == config.ProfileUnset {
 		report.ExpectedEgress = "unset"
 	}
 
-	network := a.Network(cfg)
 	report.Uplink = readUplink()
 	if up, ok := platform.ReadUptime(); ok && a.scope == checks.ScopeRouter {
 		report.UptimeS = int64(up.Seconds())

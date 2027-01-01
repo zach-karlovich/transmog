@@ -158,6 +158,9 @@ A speed test moves 50 to 150 MB, so it never runs on a schedule, and the page al
   `plex-direct`, `nas-ping`, `plex-identity`, `acl-blocked`, `tailscale-key` and `tailnet-routes`
   skip with "no tunnel configured". Everything else runs, and the egress checks report the public
   address instead of judging it.
+- **Another VPN** (the router sends LAN traffic into a VPN other than Tailscale): the same checks
+  skip and name that VPN's interface, and the headline reads "Not verified: another VPN is in use".
+  The public address shown is the router's own; devices behind it may exit elsewhere.
 - **No config:** checks that need a value you did not set skip and name it. `router_lan_ip` is found
   automatically on the router; a laptop assumes 192.168.8.1, the GL.iNet factory address.
 - **Not GL.iNet firmware:** `remote-access` and `firmware` skip. The traffic mode comes from Tailscale

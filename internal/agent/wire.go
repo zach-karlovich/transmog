@@ -200,7 +200,7 @@ func (w wiring) checks() []checks.Check {
 		checks.Firmware{Model: platform.RouterModel(), Version: platform.GLFirmware()},
 	}, serviceChecks(cfg, network, home, anchor)...)
 	if expect.Profile == config.ProfileNone {
-		checks.SkipTunnelChecks(list)
+		checks.SkipTunnelChecks(list, expect.Tunnel)
 	}
 	return list
 }

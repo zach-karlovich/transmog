@@ -387,7 +387,10 @@
   function renderNotes(report) {
     const box = $("notes");
     box.replaceChildren();
-    if (report && report.expected_egress === "none") {
+    if (report && report.expected_egress === "none" && report.tunnel === "other") {
+      box.appendChild(el("p", null, "Tunnel checks: they cover a Tailscale exit node, not the VPN this router uses (" +
+        (report.tunnel_interface || "unknown") + ")."));
+    } else if (report && report.expected_egress === "none") {
       const p = el("p", null, "Tunnel checks: not configured, and optional. To send traffic home through a Tailscale exit node, set it up in ");
       p.append(settingsLink("Settings", "expected_egress"), document.createTextNode("."));
       box.appendChild(p);
@@ -508,6 +511,12 @@
     const e = want
       ? { value: modeName(want.profile), note: want.moving ? "switching" : want.how === "switch" ? "switch" : "router" }
       : expectation(report);
+    // A VPN the checks do not cover: neither "no tunnel" nor "direct" says it.
+    const mode = want ? want.profile : report.expected_egress;
+    if (report.tunnel === "other" && report.expected_egress === mode && (mode === "none" || mode === "direct")) {
+      e.value = "other VPN";
+      e.note = "not checked";
+    }
     add("Mode", e.value, e.note);
     const up = uplinkParts(report.uplink);
     if (up) add("Uplink", up.value, up.note);

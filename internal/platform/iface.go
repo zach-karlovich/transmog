@@ -23,8 +23,8 @@ func isTailscaleInterface(goos, name string) bool {
 }
 
 // tunnelPrefixes are interface names used by VPN and overlay tunnels on
-// macOS and Linux.
-var tunnelPrefixes = []string{"utun", "tun", "wg", "tailscale", "ipsec", "ppp", "gpd", "zt"}
+// macOS and Linux. "ovpn" is GL firmware's OpenVPN client (ovpnclient1).
+var tunnelPrefixes = []string{"utun", "tun", "wg", "ovpn", "tailscale", "ipsec", "ppp", "gpd", "zt"}
 
 // IsTunnelInterface reports whether name looks like any VPN or overlay
 // tunnel (Tailscale, WireGuard, OpenVPN, IPsec, ZeroTier and the like).
