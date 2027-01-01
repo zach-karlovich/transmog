@@ -38,6 +38,12 @@ jobs:
             echo "CHANGELOG.md has no section for $GITHUB_REF_NAME" >&2
             exit 1
           fi
+          # Links to files in the repository are relative in CHANGELOG.md.
+          # On the release page they would lead nowhere, so point them at
+          # the files as they are at this tag.
+          sed -E "s|\]\(([A-Za-z][A-Za-z0-9_./-]*\.md)(#[^)]*)?\)|](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/\1\2)|g" \
+            "$RUNNER_TEMP/notes.md" >"$RUNNER_TEMP/notes.abs.md"
+          mv "$RUNNER_TEMP/notes.abs.md" "$RUNNER_TEMP/notes.md"
       - name: Draft GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -7,10 +7,12 @@ report format; the notes say how to move over.
 
 Nothing yet.
 
-## v0.3.0 (unreleased: dated when tagged)
+## v0.3.0 (2027-01-01)
 
-WireGuard. A router that sends traffic home through its own WireGuard client is now checked, where
-v0.2.0 could only say "another VPN is in use".
+The first public release. It carries everything listed under v0.2.0 in
+[CHANGELOG.md](CHANGELOG.md), which was never published on its own, and adds WireGuard: a router
+that sends traffic home through its own WireGuard client is now checked, where v0.2.0 could only
+say "another VPN is in use".
 
 **Moving over:** nothing to do. Configs load unchanged, and a Tailscale setup behaves as before.
 A router that showed "Not verified: another VPN is in use" for a WireGuard full tunnel now shows
@@ -41,10 +43,10 @@ tunnel"; set `expected_egress` to `none` if that client is only left over.
   routing rebuilt from the firmware's own scripts. It has not yet run on a GL.iNet router with a
   live WireGuard tunnel.
 
-## v0.2.0 (unreleased: dated when tagged)
+## v0.2.0 (2027-01-01, shipped as part of v0.3.0)
 
-The first public release. transmog now installs on any OpenWrt router, not only the GL.iNet Beryl
-AX, and is useful without a tunnel or a config.
+Prepared as the first public release and shipped inside v0.3.0. transmog now installs on any
+OpenWrt router, not only the GL.iNet Beryl AX, and is useful without a tunnel or a config.
 
 **Moving over:** existing configs load unchanged, and an update never touches the router's config.
 The check `on-beryl` is now `on-router` (and the report key `off_beryl` is `off_router`); stored
