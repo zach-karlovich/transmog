@@ -347,6 +347,8 @@ func sampleLinks(ctx context.Context, mask func() bool) linkState {
 	}
 	intent, intentErr := platform.ReadExitNodeIntent()
 	switch {
+	case intentErr == nil && !(intent.Enabled && intent.ExitNode.IsValid()) && wireGuardLink(&s):
+		return s
 	case intentErr == nil && !intent.Enabled:
 		s.tunnel = "not set up (Tailscale disabled)"
 		return s
@@ -359,9 +361,11 @@ func sampleLinks(ctx context.Context, mask func() bool) linkState {
 	st, tsErr := platform.ReadTailscaleStatus(ctx, platform.TailscaleSocket)
 	if intentErr != nil {
 		// Not GL firmware: no setting says a tunnel is wanted, so go by
-		// tailscaled. Without one (no socket) there is no tunnel to wait
-		// for or to report as down.
+		// tailscaled, then by a WireGuard client. Without either there is
+		// no tunnel to wait for or to report as down.
 		switch {
+		case !(tsErr == nil && st.Running() && len(st.ExitNode) > 0) && wireGuardLink(&s):
+			return s
 		case errors.Is(tsErr, os.ErrNotExist):
 			s.tunnel = "not set up"
 			return s
@@ -386,6 +390,37 @@ func sampleLinks(ctx context.Context, mask func() bool) linkState {
 		s.tunnel = "up via " + st.ExitNode[0].String()
 	}
 	return s
+}
+
+// wireGuardLink fills in the tunnel's state when a WireGuard client is
+// turned on in the router's settings, and reports whether one is. "Up" is
+// what the wireguard check passes on: a handshake with the peer all IPv4
+// goes to, within the last three minutes.
+func wireGuardLink(s *linkState) bool {
+	clients, _ := platform.ReadVPNClients()
+	for _, c := range clients {
+		if c.Kind != platform.VPNWireGuard || !c.Enabled {
+			continue
+		}
+		devices, _ := platform.ReadWireGuard()
+		s.tunnel = "down: WireGuard interface missing"
+		for _, d := range devices {
+			if d.Name != c.Interface {
+				continue
+			}
+			p, full := d.FullTunnel()
+			switch {
+			case !full:
+				s.tunnel = "down: WireGuard peer does not route all traffic"
+			case p.LastHandshake.IsZero() || time.Since(p.LastHandshake) > checks.WireGuardFresh:
+				s.tunnel = "down: no WireGuard handshake"
+			default:
+				s.tunnel = "up via WireGuard (" + d.Name + ")"
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // watchLinks records tunnel and uplink changes. onTunnel runs after a

@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
@@ -54,6 +55,8 @@ type wiring struct {
 	expect    checks.ExpectedProfile
 	net       checks.Network
 	ts        platform.TailscaleState // this run's one tailscaled snapshot
+	wg        []platform.WGDevice     // and its one read of the WireGuard interfaces
+	wgErr     error                   // with the reason when that read failed
 	leakWatch *checks.LeakWatch
 	carried   *checks.FlowSet
 }
@@ -95,10 +98,21 @@ func (w wiring) checks() []checks.Check {
 	proof, _ := nasProof(cfg)
 	home, control, anchor := homeProof(cfg, network, proof)
 
+	// Through a WireGuard tunnel the egress probes are bound to its
+	// interface: GL keeps the router's own traffic out of its VPN client,
+	// so an unbound probe would measure the uplink, and a bound one cannot
+	// leave any other way.
+	expect := w.expect
+	bind := w.tunnelControl()
+	client := func(network string) *http.Client {
+		if bind != nil {
+			return checks.NewHTTPClientVia(network, observerTimeout, bind)
+		}
+		return checks.NewHTTPClient(network, observerTimeout)
+	}
 	// One round of IPv4 observer requests per run, shared by egress-ipv4
 	// (addresses) and clock (Date headers).
-	observers := &checks.ObserverRound{Client: checks.NewHTTPClient("tcp4", observerTimeout), Observers: cfg.Egress.ObserversV4}
-	expect := w.expect
+	observers := &checks.ObserverRound{Client: client("tcp4"), Observers: cfg.Egress.ObserversV4}
 	exitAt := w.exitEndpoint()
 	// The leak checks and the kill switch are IPv4 only: with an IPv6 route
 	// to the internet they warn instead of passing.
@@ -123,17 +137,20 @@ func (w wiring) checks() []checks.Check {
 			Expect:       expect,
 			Home:         cfg.HomeAddr,
 			ExitEndpoint: exitAt,
+			Control:      bind,
 		},
 		checks.EgressV6{
-			Client:     checks.NewHTTPClient("tcp6", observerTimeout),
-			Observers:  cfg.Egress.ObserversV6,
-			Expect:     expect,
-			HomePrefix: cfg.HomeV6,
-			SourceAddr: platform.SourceAddr,
+			Client:      client("tcp6"),
+			Observers:   cfg.Egress.ObserversV6,
+			Expect:      expect,
+			InterfaceOf: func(a netip.Addr) string { return platform.InterfaceOf(a, network.Locals) },
+			HomePrefix:  cfg.HomeV6,
+			SourceAddr:  platform.SourceAddr,
 		},
 		checks.FailClosed{Expect: expect, Net: network, ReadPolicy: platform.ReadPolicy, KillSwitch: cfg.KillSwitch, V6Route: v6Route},
 		checks.LanLeak{Expect: expect, Net: network, Window: leakWindow, ReadConntrack: platform.ReadConntrack, Carried: w.carried, V6Route: v6Route},
 		checks.LeakWatchCheck{Watch: w.leakWatch, V6Route: v6Route},
+		checks.WireGuard{Expect: expect, Read: func() ([]platform.WGDevice, error) { return w.wg, w.wgErr }},
 		checks.DNSPath{
 			Router:         cfg.RouterAddr,
 			ReadResolvConf: func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") },
@@ -202,7 +219,29 @@ func (w wiring) checks() []checks.Check {
 	if expect.Profile == config.ProfileNone {
 		checks.SkipTunnelChecks(list, expect.Tunnel)
 	}
+	if expect.Tunnel.Kind != checks.TunnelWireGuard {
+		// Its row is only worth showing for a WireGuard tunnel.
+		list = slices.DeleteFunc(list, func(c checks.Check) bool { return c.Info().ID == "wireguard" })
+	} else if !w.ts.Running() {
+		checks.SkipTailscaleChecks(list)
+	}
 	return list
+}
+
+// tunnelControl binds a probe socket to the WireGuard tunnel's interface,
+// or is nil when the probes take the default path (see
+// checks.ExpectedProfile.ViaWireGuard). With the client on and no
+// interface to bind to, the probes fail rather than measure another path.
+func (w wiring) tunnelControl() func(network, address string, c syscall.RawConn) error {
+	if !w.net.OnRouter || !w.expect.ViaWireGuard() {
+		return nil
+	}
+	if w.expect.Tunnel.Interface == "" {
+		return func(string, string, syscall.RawConn) error {
+			return errors.New("the WireGuard client has no interface")
+		}
+	}
+	return platform.BindControl(w.expect.Tunnel.Interface)
 }
 
 // tailscale returns the run's snapshot, for the checks that read it.
@@ -439,10 +478,21 @@ func (w wiring) offlinePeers() func(context.Context) map[netip.Addr]bool {
 }
 
 // exitEndpoint, on the router, is the public address Tailscale reaches the
-// current exit node at (see checks.EgressV4.ExitEndpoint).
+// current exit node at (see checks.EgressV4.ExitEndpoint), or through a
+// WireGuard tunnel the address of the peer all IPv4 is encrypted to.
 func (w wiring) exitEndpoint() func(context.Context) netip.Addr {
 	if !w.net.OnRouter {
 		return nil
+	}
+	if w.expect.ViaWireGuard() {
+		return func(context.Context) netip.Addr {
+			for _, d := range w.wg {
+				if p, ok := d.FullTunnel(); ok && d.Name == w.expect.Tunnel.Interface {
+					return p.Endpoint.Addr()
+				}
+			}
+			return netip.Addr{}
+		}
 	}
 	return func(context.Context) netip.Addr { return w.ts.ExitEndpoint() }
 }
@@ -495,13 +545,19 @@ func uplinkWhoami(ctx context.Context) (netip.Addr, error) {
 
 // preconditions run before everything else and can hold the rest back.
 // The portal probe leaves through the WAN (Tailscale's bypass mark), since
-// the hotel's login page is only visible outside the tunnel.
-func preconditions(scope checks.Scope) []checks.Check {
-	client := checks.NewHTTPClient("tcp4", portalTimeout)
+// the hotel's login page is only visible outside the tunnel. GL keeps the
+// router's own traffic out of its WireGuard client, so the probe leaves
+// through the WAN there too. Any other WireGuard tunnel carries it, and the
+// check is told so (see checks.CaptivePortal.Tunnel).
+func preconditions(scope checks.Scope, expect checks.ExpectedProfile) []checks.Check {
+	portal := checks.CaptivePortal{Client: checks.NewHTTPClient("tcp4", portalTimeout), Probes: checks.DefaultPortalProbes}
 	if scope == checks.ScopeRouter {
-		client = checks.NewHTTPClientControl("tcp4", portalTimeout, platform.MarkControl(platform.TailscaleBypassMark))
+		portal.Client = checks.NewHTTPClientControl("tcp4", portalTimeout, platform.MarkControl(platform.TailscaleBypassMark))
+		if t := expect.Tunnel; expect.ViaWireGuard() && !t.GL && t.Interface != "" {
+			portal.Tunnel = "the WireGuard tunnel (" + t.Interface + ")"
+		}
 	}
-	return []checks.Check{checks.CaptivePortal{Client: client, Probes: checks.DefaultPortalProbes}}
+	return []checks.Check{portal}
 }
 
 // speedCheck is wired separately because it runs after the other checks, so

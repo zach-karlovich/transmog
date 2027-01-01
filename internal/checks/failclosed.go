@@ -25,11 +25,16 @@ package checks
 //
 // Only IPv4 rules and routes are read, and the kill switch is an IPv4 rule.
 // On a router with an IPv6 route to the internet a pass becomes a warning.
+//
+// With a WireGuard tunnel the same two questions are asked of its routes
+// (see runWireGuard): is a LAN packet routed into the tunnel's interface
+// now, and where does it go with that interface's routes gone.
 
 import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -131,6 +136,11 @@ func (c FailClosed) Run(context.Context) (out Outcome) {
 			unread = append(unread, strconv.FormatUint(uint64(r.Priority), 10))
 		}
 	}
+	if c.Expect.Tunnel.Kind == TunnelWireGuard {
+		var o Outcome
+		o, unmodeled = c.runWireGuard(pol, lans, expected)
+		return o
+	}
 	down := WithoutTailscale(pol)
 
 	now := RouteLAN(pol, lans)
@@ -181,6 +191,98 @@ func (c FailClosed) Run(context.Context) (out Outcome) {
 		Detail: detail([]string{"LAN traffic is in the tunnel now"}, prefix("if it goes down: ", heldDown), notes)}
 }
 
+// runWireGuard is the check for a WireGuard tunnel.
+//
+// Stock OpenWrt puts the tunnel's routes in the main table, so a LAN packet
+// is resolved under every mark the rules select on, as for Tailscale. What
+// holds LAN traffic when the interface goes away is usually the firewall
+// (no forwarding from lan to wan), which is not modeled: a route out of
+// the WAN behind the tunnel's is reported as the default kill-switch-off
+// trade is, and lan-leak fails on traffic that really leaves.
+//
+// GL firmware marks the traffic it sends into the tunnel and routes that
+// mark in the tunnel's own table, where a blackhole route waits behind the
+// tunnel's. So the tunnel's mark is the one resolved. Other marks are GL's
+// own policy (traffic it was told to keep out of the VPN), not a leak.
+// Whether LAN traffic keeps the mark when the tunnel drops is GL's "Block
+// Non-VPN Traffic" setting: with it off GL stops marking and the traffic
+// leaves directly, which no routing table shows, so the setting is read.
+func (c FailClosed) runWireGuard(pol platform.Policy, lans []LANSide, expected string) (out Outcome, unmodeled []string) {
+	t := c.Expect.Tunnel
+	route := func(p platform.Policy) LANRouting {
+		if !t.GL {
+			return routeLAN(p, lans, candidateMarks(p), t.Interface)
+		}
+		// The tunnel's mark is one LAN traffic is known to carry, so a
+		// path out of another interface under it is a leak.
+		r := routeLAN(p, lans, []uint32{t.Mark}, t.Interface)
+		r.Leaks, r.Unmodeled = append(r.Leaks, r.Unmodeled...), nil
+		return r
+	}
+	now := route(pol)
+	gone := route(pol.WithoutDevice(t.Interface))
+	if !t.GL {
+		unmodeled = append(prefix0("now: ", now.Unmodeled), prefix0("if the tunnel's routes go: ", gone.Unmodeled)...)
+	}
+	tunnel := "the WireGuard tunnel (" + orDash(t.Interface) + ")"
+	// What the routing tables show. GL's firewall decides which devices
+	// get the tunnel's mark, and the firewall is not read: the claim is
+	// about marked traffic, and lan-leak is what ties devices to it.
+	inTunnel := "LAN traffic is routed into " + tunnel + " now"
+	if t.GL {
+		inTunnel = fmt.Sprintf("traffic GL marks for this tunnel (%#x) is routed into %s now; which devices GL marks is its VPN policy, "+
+			"which is not read here: lan-leak and leak-watch fail on traffic that leaves outside it", t.Mark, tunnel)
+	}
+	var notes []string
+	if c.KillSwitch {
+		notes = append(notes, "transmog's own kill switch (kill_switch) is built for Tailscale and is not armed for a WireGuard tunnel")
+	}
+	detail := func(parts ...[]string) string {
+		var all []string
+		for _, p := range append(parts, notes) {
+			all = append(all, p...)
+		}
+		return strings.Join(all, "; ")
+	}
+	glOff := "GL's \"Block Non-VPN Traffic\" is off for this tunnel: if it drops, GL sends its traffic out directly until it is back"
+	switch {
+	case t.Interface == "" || (t.GL && t.Mark == 0):
+		return Outcome{Status: Warn, Value: "tunnel down", Expected: expected,
+			Detail: detail([]string{"the WireGuard client is on but the router has not created its interface, so no LAN traffic is in a tunnel"})}, nil
+	case len(now.Leaks) > 0:
+		return Outcome{Status: Fail, Value: "leaking now", Expected: expected,
+			Detail: detail([]string{"LAN traffic is not routed into " + tunnel}, prefix0("now: ", now.Leaks))}, unmodeled
+	case len(now.Tunnel) == 0 || len(now.Held) > 0:
+		if t.GL && !t.KillSwitch {
+			return Outcome{Status: Warn, Value: "tunnel down", Expected: expected,
+				Detail: detail([]string{tunnel + " is not routing LAN traffic now", glOff + "; lan-leak fails if it catches traffic leaving that way"}, prefix0("now: ", now.Held))}, unmodeled
+		}
+		return Outcome{Status: Warn, Value: "tunnel down, LAN held", Expected: expected,
+			Detail: detail([]string{tunnel + " is not routing LAN traffic now, and it is dropped instead of leaking"}, prefix0("now: ", now.Held))}, unmodeled
+	case t.GL && !t.KillSwitch:
+		return Outcome{Status: Pass, Value: "in tunnel", Expected: expected,
+			Detail: detail([]string{inTunnel, glOff,
+				"lan-leak fails if it catches traffic leaving that way; turn the setting on in GL's VPN page to drop it instead"})}, unmodeled
+	case t.GL && len(gone.Leaks) > 0:
+		return Outcome{Status: Warn, Value: "in tunnel, block not seen", Expected: expected,
+			Detail: detail([]string{inTunnel,
+				"GL's \"Block Non-VPN Traffic\" is on, but the routing tables show no blackhole route behind the tunnel's, so that it would hold is not confirmed"},
+				prefix0("with the tunnel's routes gone: ", gone.Leaks))}, unmodeled
+	case len(gone.Leaks) > 0:
+		return Outcome{Status: Pass, Value: "in tunnel", Expected: expected,
+			Detail: detail([]string{inTunnel},
+				prefix0("if the interface is taken down, by the routing tables: ", gone.Leaks),
+				[]string{"only a firewall without forwarding from lan to wan would hold it then, and the firewall is not modeled here",
+					"lan-leak fails if it catches traffic leaving that way"})}, unmodeled
+	}
+	held := "with the tunnel's routes gone: "
+	if t.GL {
+		held = "GL's \"Block Non-VPN Traffic\" is on; with the tunnel's routes gone: "
+	}
+	return Outcome{Status: Pass, Value: "fail-closed", Expected: expected,
+		Detail: detail([]string{inTunnel}, prefix0(held, gone.Held))}, unmodeled
+}
+
 // LANRouting is where LAN traffic to the internet would go, per bridge and
 // firewall mark.
 type LANRouting struct {
@@ -203,16 +305,30 @@ func prefix0(s string, xs []string) []string {
 // RouteLAN resolves a LAN packet to the internet from every bridge with
 // every candidate mark. Only routing tables are consulted.
 func RouteLAN(pol platform.Policy, lans []LANSide) LANRouting {
+	return routeLAN(pol, lans, candidateMarks(pol), "")
+}
+
+// routeLAN is RouteLAN for the given marks. tunnel, when set, is the one
+// interface that counts as the tunnel: a WireGuard interface can have any
+// name, and traffic routed into some other VPN is not in the tunnel being
+// checked, so it is listed with the leaks. With no tunnel named, any
+// interface named like one counts.
+func routeLAN(pol platform.Policy, lans []LANSide, marks []uint32, tunnel string) LANRouting {
 	var out LANRouting
 	for _, lan := range lans {
-		for _, mark := range candidateMarks(pol) {
+		for _, mark := range marks {
 			label := lan.Interface
 			if mark != 0 {
 				label += fmt.Sprintf(" mark %#x", mark)
 			}
 			v := pol.Resolve(platform.Packet{IIF: lan.Interface, Mark: mark, Src: lan.Host, Dst: publicV4Probe})
-			switch dev := v.Dev(); {
-			case platform.IsTunnelInterface(dev):
+			dev := v.Dev()
+			inTunnel := platform.IsTunnelInterface(dev)
+			if tunnel != "" {
+				inTunnel = dev == tunnel
+			}
+			switch {
+			case inTunnel:
 				out.Tunnel = append(out.Tunnel, label+" "+v.String())
 			case dev != "" && mark != 0 && mark != glLANMark:
 				out.Unmodeled = append(out.Unmodeled, label+" "+v.String())
@@ -229,11 +345,13 @@ func RouteLAN(pol platform.Policy, lans []LANSide) LANRouting {
 // ForeignTunnel returns the interface of a VPN other than Tailscale that a
 // LAN packet to the internet is routed into now, under any mark the rules
 // select on, or "" when there is none. Only routing tables are consulted.
-func ForeignTunnel(pol platform.Policy, lans []LANSide) string {
+// wireguard names the interfaces the kernel says are WireGuard, which
+// count whatever they are called; others are known by their names.
+func ForeignTunnel(pol platform.Policy, lans []LANSide, wireguard ...string) string {
 	for _, lan := range lans {
 		for _, mark := range candidateMarks(pol) {
 			dev := pol.Resolve(platform.Packet{IIF: lan.Interface, Mark: mark, Src: lan.Host, Dst: publicV4Probe}).Dev()
-			if platform.IsTunnelInterface(dev) && !platform.IsTailscaleInterface(dev) {
+			if slices.Contains(wireguard, dev) || (platform.IsTunnelInterface(dev) && !platform.IsTailscaleInterface(dev)) {
 				return dev
 			}
 		}

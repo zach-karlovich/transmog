@@ -14,6 +14,10 @@ import (
 
 var auto = checks.ExpectedProfile{Profile: config.ProfileUnset, Source: "auto"}
 
+func wgClient(on bool) platform.VPNClient {
+	return platform.VPNClient{Kind: platform.VPNWireGuard, Interface: "wgclient1", Enabled: on, GL: true, Mark: 0x1000}
+}
+
 func TestIntentOf(t *testing.T) {
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
 	home := platform.ExitNodeIntent{Enabled: true, ExitNode: netip.MustParseAddr("100.64.0.20")}
@@ -28,6 +32,11 @@ func TestIntentOf(t *testing.T) {
 		{"home, switch agrees", intentReading{exit: home, sw: "home"}, time.Time{}, serve.Intent{Profile: "home", Switch: "home"}, true},
 		{"direct, no switch", intentReading{exit: off}, time.Time{}, serve.Intent{Profile: "direct"}, true},
 		{"tailscale disabled", intentReading{exit: platform.ExitNodeIntent{ExitNode: home.ExitNode}}, time.Time{}, serve.Intent{Profile: "none"}, true},
+		// GL's WireGuard client is the tunnel when Tailscale's exit node is not.
+		{"tailscale disabled, WireGuard client on", intentReading{exit: platform.ExitNodeIntent{}, vpn: []platform.VPNClient{wgClient(true)}},
+			time.Time{}, serve.Intent{Profile: "home"}, true},
+		{"tailscale disabled, WireGuard client off", intentReading{exit: platform.ExitNodeIntent{}, vpn: []platform.VPNClient{wgClient(false)}},
+			time.Time{}, serve.Intent{Profile: "direct"}, true},
 		// Flipped toward the dot a moment ago; GL has not cleared the exit node yet.
 		{"switch just moved to direct", intentReading{exit: home, sw: "direct"}, now.Add(-3 * time.Second),
 			serve.Intent{Profile: "home", Switch: "direct", Moving: "direct"}, true},

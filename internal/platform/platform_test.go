@@ -130,3 +130,41 @@ func TestLivePingLoopback(t *testing.T) {
 	}
 	t.Logf("loopback ping: %v via %s", res.RTT, res.Method)
 }
+
+// /proc/net/route on stock OpenWrt 25.12 with a full-tunnel WireGuard
+// client (read from a test VM): the tunnel holds the default route, and
+// the uplink keeps one host route, to the tunnel's endpoint.
+const procRouteFullTunnel = `Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT
+wg0	00000000	00000000	0001	0	0	0	00000000	0	0	0
+wan0	0000140A	00000000	0001	0	0	0	00FFFFFF	0	0	0
+br-lan	0001A8C0	00000000	0001	0	0	0	00FFFFFF	0	0	0
+wan0	0A7100CB	0100140A	0007	0	0	0	FFFFFFFF	0	0	0
+`
+
+func TestTunnelUplink(t *testing.T) {
+	routes, err := parseProcRoutes(strings.NewReader(procRouteFullTunnel))
+	if err != nil || len(routes) != 4 {
+		t.Fatalf("routes %+v, %v", routes, err)
+	}
+	if _, err := defaultGateway(routes); !errors.Is(err, ErrNoDefaultRoute) {
+		t.Fatalf("the tunnel's default route has no gateway: got %v", err)
+	}
+	home := WGPeer{Endpoint: netip.MustParseAddrPort("203.0.113.10:51820"), AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}}
+	gw, ok := tunnelUplink(routes, []WGDevice{{Name: "wg0", Peers: []WGPeer{home}}})
+	if !ok || gw.IP != netip.MustParseAddr("10.20.0.1") || gw.Interface != "wan0" {
+		t.Errorf("uplink behind the tunnel: %+v, %v", gw, ok)
+	}
+
+	// Not the uplink: an interface that does not hold the default route,
+	// a peer that is not a full tunnel, and no route to the endpoint.
+	for name, devs := range map[string][]WGDevice{
+		"another interface": {{Name: "wg1", Peers: []WGPeer{home}}},
+		"split tunnel":      {{Name: "wg0", Peers: []WGPeer{{Endpoint: home.Endpoint, AllowedIPs: []netip.Prefix{netip.MustParsePrefix("192.168.50.0/24")}}}}},
+		"no route":          {{Name: "wg0", Peers: []WGPeer{{Endpoint: netip.MustParseAddrPort("198.51.100.7:51820"), AllowedIPs: home.AllowedIPs}}}},
+		"none":              nil,
+	} {
+		if gw, ok := tunnelUplink(routes, devs); ok {
+			t.Errorf("%s: got %+v", name, gw)
+		}
+	}
+}

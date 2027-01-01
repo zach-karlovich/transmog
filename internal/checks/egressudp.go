@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/config"
@@ -47,6 +48,9 @@ type EgressUDP struct {
 	Home    netip.Addr
 	// ExitEndpoint: as EgressV4.ExitEndpoint.
 	ExitEndpoint func(context.Context) netip.Addr
+	// Control, when set, is applied to each probe socket: the wiring uses
+	// it to bind them to a WireGuard interface. Name lookups are not bound.
+	Control func(network, address string, c syscall.RawConn) error
 }
 
 func (EgressUDP) Info() Info {
@@ -62,7 +66,7 @@ func (c EgressUDP) Run(ctx context.Context) Outcome {
 			defer wg.Done()
 			host, _, _ := net.SplitHostPort(s.Addr)
 			o := Observation{Operator: s.Operator, Host: host}
-			addr, err := stunBinding(ctx, s.Addr, c.Timeout)
+			addr, err := stunBinding(ctx, s.Addr, c.Timeout, c.Control)
 			switch {
 			case err != nil:
 				o.Err = err
@@ -76,11 +80,11 @@ func (c EgressUDP) Run(ctx context.Context) Outcome {
 	}
 	wg.Wait()
 	cons := agree(obs)
-	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint))
+	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint), c.Expect.ViaWireGuard())
 	if out.Status == Pass && c.Expect.Profile == config.ProfileHome {
 		out.Detail = "UDP exits through home too"
 	}
-	out = otherVPN(out, c.Expect)
+	out = otherVPN(viaWireGuard(out, c.Expect, "UDP", " too"), c.Expect)
 	out.Detail = joinDetail(out.Detail, "STUN: "+describeObservations(obs))
 	return out
 }
@@ -97,9 +101,10 @@ const (
 )
 
 // stunBinding sends one Binding request over IPv4 UDP and returns the
-// mapped address from the response.
-func stunBinding(ctx context.Context, server string, timeout time.Duration) (netip.Addr, error) {
-	d := net.Dialer{Timeout: timeout}
+// mapped address from the response. control, when set, is applied to the
+// probe socket (not to the name lookup).
+func stunBinding(ctx context.Context, server string, timeout time.Duration, control func(network, address string, c syscall.RawConn) error) (netip.Addr, error) {
+	d := net.Dialer{Timeout: timeout, Control: control}
 	conn, err := d.DialContext(ctx, "udp4", server)
 	if err != nil {
 		return netip.Addr{}, err

@@ -9,8 +9,8 @@ one green light, which means the light works.
 Is your travel router actually protecting you? I wanted to know, so I wrote transmog. It is a small
 status page that lives on the router and checks, every 15 minutes, what is really going on: where
 your traffic leaves, who answers your DNS, what the hotel network can reach, and, if you send
-traffic home over Tailscale, whether the tunnel held. It is for anyone who packs an OpenWrt router
-next to the toothbrush and would rather know than hope.
+traffic home over Tailscale or WireGuard, whether the tunnel held. It is for anyone who packs an
+OpenWrt router next to the toothbrush and would rather know than hope.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/run-dark.gif">
@@ -122,6 +122,10 @@ The protection checks light up once traffic goes home through a Tailscale exit n
 3. Open **settings** in the page header and set **Home IP**, so "Protected" can be proven. Or run
    `ssh root@192.168.8.1 transmog setup` while the exit node is on, and it measures your home IP
    for you.
+
+Plain WireGuard works too. Turn on the router's own WireGuard client, pointed at home, instead of
+step 2, and transmog checks that tunnel the same way. The
+[details](docs/configuration.md#wireguard-instead-of-tailscale) are short.
 
 Settings is also where you list your own gear at home, such as Home Assistant or a Pi, to check on
 every run. Anyone on the LAN can read it; saving needs the router admin password, which never

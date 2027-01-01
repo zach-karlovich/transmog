@@ -391,7 +391,7 @@
       box.appendChild(el("p", null, "Tunnel checks: they cover a Tailscale exit node, not the VPN this router uses (" +
         (report.tunnel_interface || "unknown") + ")."));
     } else if (report && report.expected_egress === "none") {
-      const p = el("p", null, "Tunnel checks: not configured, and optional. To send traffic home through a Tailscale exit node, set it up in ");
+      const p = el("p", null, "Tunnel checks: not configured, and optional. To send traffic home, turn on a WireGuard client in the router's own settings, or set up a Tailscale exit node in ");
       p.append(settingsLink("Settings", "expected_egress"), document.createTextNode("."));
       box.appendChild(p);
     }
@@ -517,6 +517,8 @@
       e.value = "other VPN";
       e.note = "not checked";
     }
+    // Home through the router's WireGuard client, not Tailscale's exit node.
+    if (report.tunnel === "wireguard" && report.expected_egress === mode && mode === "home" && !(want && want.moving)) e.note = "WireGuard";
     add("Mode", e.value, e.note);
     const up = uplinkParts(report.uplink);
     if (up) add("Uplink", up.value, up.note);

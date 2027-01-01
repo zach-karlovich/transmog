@@ -23,3 +23,20 @@ func MarkControl(mark uint32) func(network, address string, c syscall.RawConn) e
 		return serr
 	}
 }
+
+// BindControl returns a net.Dialer Control function that binds the socket
+// to one interface (SO_BINDTODEVICE, root on the router). The connection
+// can then leave only through that interface, whatever the routing rules
+// say about other traffic: bound to a WireGuard interface it goes into the
+// tunnel or nowhere, and bound to the uplink it goes around the tunnel.
+func BindControl(dev string) func(network, address string, c syscall.RawConn) error {
+	return func(_, _ string, c syscall.RawConn) error {
+		var serr error
+		if err := c.Control(func(fd uintptr) {
+			serr = syscall.BindToDevice(int(fd), dev)
+		}); err != nil {
+			return err
+		}
+		return serr
+	}
+}

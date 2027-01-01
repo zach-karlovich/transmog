@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -16,14 +17,31 @@ const (
 )
 
 // DefaultGateway reads /proc/net/route (the kernel's IPv4 FIB, as text) and
-// returns the default route with the lowest metric.
+// returns the default route with the lowest metric: the uplink.
+//
+// A full-tunnel WireGuard interface set up the stock OpenWrt way takes the
+// default route for itself and leaves the uplink one host route, to the
+// tunnel's endpoint (seen on OpenWrt 25.12). The uplink is then where that
+// route goes: the way the tunnel's own packets leave.
 func DefaultGateway() (Gateway, error) {
 	f, err := os.Open(procRoute)
 	if err != nil {
 		return Gateway{}, fmt.Errorf("read routing table: %w", err)
 	}
 	defer f.Close()
-	return parseProcRoute(f)
+	routes, err := parseProcRoutes(f)
+	if err != nil {
+		return Gateway{}, err
+	}
+	gw, err := defaultGateway(routes)
+	if !errors.Is(err, ErrNoDefaultRoute) {
+		return gw, err
+	}
+	devices, _ := ReadWireGuard() // none, or not readable: no default route
+	if gw, ok := tunnelUplink(routes, devices); ok {
+		return gw, nil
+	}
+	return Gateway{}, ErrNoDefaultRoute
 }
 
 // NeighborMAC returns the link-layer address in the ARP table for ip. An

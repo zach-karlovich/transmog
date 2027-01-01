@@ -141,6 +141,18 @@ func (p Policy) Without(drop func(Rule) bool, tables ...uint32) Policy {
 	return out
 }
 
+// WithoutDevice returns a copy of the policy minus every route through one
+// interface: the tables after that interface goes down or is removed.
+func (p Policy) WithoutDevice(dev string) Policy {
+	out := Policy{Rules: p.Rules}
+	for _, rt := range p.Routes {
+		if rt.Dev != dev {
+			out.Routes = append(out.Routes, rt)
+		}
+	}
+	return out
+}
+
 // Resolve walks the rules in priority order as fib_rules does.
 func (p Policy) Resolve(pkt Packet) Verdict {
 	for _, r := range p.Rules {

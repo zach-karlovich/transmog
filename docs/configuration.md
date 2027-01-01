@@ -58,8 +58,8 @@ what the headline may claim.
 | Value | Meaning |
 |---|---|
 | `""` (empty, the default), or `auto` | Decided on every run; see below. |
-| `home` | Traffic should exit at home through a Tailscale exit node. The public address must equal `home_ip`. |
-| `direct` | A tunnel exists, but the exit node is off. Traffic leaving directly is expected, and the headline says "Not protected: direct mode". |
+| `home` | Traffic should exit at home through a Tailscale exit node, or through the router's WireGuard client. The public address must equal `home_ip`. |
+| `direct` | A tunnel exists, but it is off (the exit node, or the WireGuard client). Traffic leaving directly is expected, and the headline says "Not protected: direct mode". |
 | `none` | No tunnel is expected. Tunnel checks skip; everything else still runs. Always honored, wherever transmog runs. |
 
 **How auto resolves**, in order:
@@ -73,25 +73,35 @@ what the headline may claim.
    is set up but turned off is unprotected, not absent. GL's setting wins over
    `home` and `direct` in the config, and over what Tailscale is doing right now: if Tailscale quietly
    lost the exit node, the run expects home and the egress check fails, as it should.
+   With no exit node set, GL's VPN client settings come next: a WireGuard client that is turned on is
+   `home`, through that tunnel. One that is set up but turned off, while Tailscale is off too, is
+   `direct` (set `expected_egress` to `none` if an unused client is only left over).
 4. **On another router:** Tailscale's own state. Running with an exit node: `home`. Running without
    one: `direct`. Not running (stopped, logged out, not installed or unreadable): `expected_egress` if
    set, otherwise `direct` when the config describes a tunnel (as above), otherwise `none`.
+   With no exit node in use, a WireGuard interface in `/etc/config/network` whose peer routes all
+   IPv4 (`route_allowed_ips` with `0.0.0.0/0`) counts as it does on GL: enabled is `home`, disabled
+   is `direct`. A WireGuard full tunnel set up by hand is found by the traffic it carries.
 5. **On a laptop:** `expected_egress` if set. Otherwise the laptop's own Tailscale, if it runs (and
    `client-tunnel` warns, since results then describe the laptop). Otherwise `none` when the config
    names no `home_ip`, `exit_node.host` or `nas.host`, and unset when it does: a laptop cannot read
    the router's exit node setting, so the headline reads "Not verified" until you set
    `expected_egress` or pass `--expect`.
 
-**Another VPN changes none of this.** transmog verifies a Tailscale exit node. When the router's
-routing tables send LAN traffic into some other VPN (GL.iNet's WireGuard or OpenVPN client, or any
-`wg`, `tun` or `ovpn` interface), the mode still resolves to `none` or `direct`, but the headline
-reads "Not verified: another VPN is in use" instead of saying that traffic exits directly, and the
-Mode on the page reads "other VPN". The egress checks then describe the router's own connection,
-and say so. This is read from the live routing tables, so while that VPN is down the page reads as
-it would without one.
+**A VPN transmog does not check changes none of this.** transmog verifies a Tailscale exit node or
+a WireGuard full tunnel. When the router sends LAN traffic into anything else (GL.iNet's OpenVPN
+client, more than one GL.iNet VPN client turned on at once, a WireGuard client on GL.iNet firmware
+older than 4.8, a WireGuard tunnel for a few subnets only, or any other `tun` or `ovpn`
+interface), the mode still resolves to `none` or
+`direct`, but the headline reads "Not verified: another VPN is in use" instead of saying that
+traffic exits directly, and the Mode on the page reads "other VPN". The egress checks then describe
+the router's own connection, and say so. GL.iNet's OpenVPN client is read from its settings, so it
+is named while it is down too. Any other VPN is read from the live routing tables, so while it is
+down the page reads as it would without one.
 
 The report records the resolved mode and where it came from (for example
-`router: exit node 100.64.0.20, switch on`, or `router: tailscale disabled, tunnel configured`).
+`router: exit node 100.64.0.20, switch on`, `router: WireGuard client on (wgclient1)`, or
+`router: tailscale disabled, tunnel configured`).
 Between runs the router follows the same rule for the page and for `leak-watch`'s pauses.
 
 ## Options
@@ -264,6 +274,31 @@ exit node and the services you check. A Tailscale policy with grants, for exampl
 `acl-blocked` and the `blocked` probes then prove the rest really is blocked. A tagged node's key also
 does not expire, which keeps `tailscale-key` quiet.
 
+### WireGuard instead of Tailscale
+
+A plain WireGuard tunnel home works too. transmog sets nothing up for it and changes nothing on the
+router: it reads the tunnel the router already has.
+
+1. **A WireGuard server at home** that forwards the router's traffic to the internet, reachable on
+   a UDP port from outside.
+2. **A WireGuard client on the router** whose peer allows `0.0.0.0/0` (all IPv4), with persistent
+   keepalive on (25 seconds is the usual value). On GL.iNet firmware 4.8 or newer: VPN, WireGuard
+   Client, in the admin page. On stock OpenWrt: a `wireguard` interface with `route_allowed_ips`.
+3. **Your home IP** in `home_ip`. If your ISP changes it later and traffic still exits at the
+   address the tunnel itself connects to, `egress-ipv4` warns and Settings offers the new address.
+
+The far end does not have to be your house. With a VPN provider, `home_ip` is the address that
+provider's server exits at, which changes when you pick another server.
+
+Nothing goes in the transmog config for the tunnel itself: the traffic mode follows the client's
+on/off setting, as it follows the exit node setting for Tailscale (see
+[Traffic mode](#traffic-mode)). What each check does with a WireGuard tunnel, and what is not
+covered yet, is in [checks.md](checks.md#with-a-wireguard-tunnel).
+
+On GL.iNet, turn on **Block Non-VPN Traffic** for the tunnel if you want your devices held while it
+is down; `fail-closed` reads that setting. transmog's own [kill switch](#kill-switch) is for
+Tailscale and is not used with WireGuard.
+
 ### Router-only services
 
 A check that says **router only** means the service answers the router but not devices on its
@@ -312,6 +347,10 @@ The rules live in the kernel and are kept in step by the service, which sets two
   restarted after a minute, for as long as it takes.
 
 `transmog failtest` stops Tailscale briefly while you browse and shows which behavior you get.
+
+The kill switch belongs to the Tailscale setup. With a WireGuard tunnel it is never applied, and
+`fail-closed` says so if `kill_switch` is on: GL.iNet's own **Block Non-VPN Traffic** does that job
+for its VPN client, and `fail-closed` reports which way it is set.
 
 ## Lending the router
 

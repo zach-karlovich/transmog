@@ -192,8 +192,8 @@ func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.Expecte
 	if up, ok := platform.ReadUptime(); ok && a.scope == checks.ScopeRouter {
 		report.UptimeS = int64(up.Seconds())
 	}
-	w := wiring{cfg: cfg, expect: expect, net: network, ts: ts, leakWatch: a.watcher(), carried: &a.carried}
-	pre := preconditions(a.scope)
+	w := wiring{cfg: cfg, expect: expect, net: network, ts: ts, wg: in.WireGuard, wgErr: in.WireGuardErr, leakWatch: a.watcher(), carried: &a.carried}
+	pre := preconditions(a.scope, expect)
 	list := w.checks()
 	if speed {
 		list = append(list, speedCheck(cfg, h.Speed))
@@ -236,7 +236,13 @@ func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.Expecte
 	}
 
 	if a.scope == checks.ScopeRouter && expect.Profile == config.ProfileHome {
-		report.KillSwitch = killSwitchState(cfg.KillSwitch, report.Results)
+		setting := cfg.KillSwitch
+		if expect.Tunnel.Kind == checks.TunnelWireGuard {
+			// transmog's own kill switch is for Tailscale; a WireGuard
+			// tunnel has GL's, or none.
+			setting = expect.Tunnel.KillSwitch
+		}
+		report.KillSwitch = killSwitchState(setting, report.Results)
 	}
 	report.OffRouter = checks.QualifyOffRouter(network, report.Results)
 	report.Summary = checks.Summary(report.Results)
@@ -245,8 +251,9 @@ func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.Expecte
 }
 
 // killSwitchState is the kill switch vital: what fail-closed found the LAN
-// does when Tailscale's rules drop ("on": held, "off": it leaks), read
-// from the rules, never assumed from the setting. When fail-closed did not
+// does when the tunnel drops ("on": held, "off": it leaks), read from the
+// rules (and, for GL's WireGuard client, its own setting), never assumed
+// from transmog's. When fail-closed did not
 // get that far (skipped, rules unreadable, leaking now), the setting is
 // shown and labeled as one: "on (setting)" or "off (setting)".
 func killSwitchState(setting bool, results []checks.Result) string {

@@ -1,8 +1,9 @@
 package main
 
-// The intent watcher reads GL's exit node setting and the side switch every
-// couple of seconds and hands them to the page, so a switch flip changes the
-// headline at once instead of when the next run lands.
+// The intent watcher reads GL's exit node setting, its VPN clients and the
+// side switch every couple of seconds and hands them to the page, so a
+// switch flip changes the headline at once instead of when the next run
+// lands.
 
 import (
 	"context"
@@ -28,21 +29,22 @@ const switchGrace = 45 * time.Second
 type intentReading struct {
 	exit    platform.ExitNodeIntent
 	exitErr error
-	sw      string // "home", "direct", or "" when unknown or not wired to transmog
+	vpn     []platform.VPNClient // GL's VPN clients, on or off
+	sw      string               // "home", "direct", or "" when unknown or not wired to transmog
 }
 
 // intentOf turns a reading into the page's intent. The profile is the
 // one a run would resolve (agent.Resolve) from base and whether config
 // describes a tunnel, so leak-watch pauses and the page agree with the
 // run: Tailscale off in GL is "none" only when no tunnel is configured,
-// else "direct". movedAt is when the switch last changed position (zero
-// if not since the service started). ok is false when GL's setting could
-// not be read.
+// else "direct", and a WireGuard client that is on is "home". movedAt is
+// when the switch last changed position (zero if not since the service
+// started). ok is false when GL's setting could not be read.
 func intentOf(r intentReading, base checks.ExpectedProfile, tunnel bool, movedAt, now time.Time) (serve.Intent, bool) {
 	if r.exitErr != nil {
 		return serve.Intent{}, false
 	}
-	p := agent.Resolve(base, agent.Inputs{Router: true, Intent: r.exit, SwitchErr: errSwitchUnused, TunnelConfigured: tunnel})
+	p := agent.Resolve(base, agent.Inputs{Router: true, GL: true, Intent: r.exit, SwitchErr: errSwitchUnused, TunnelConfigured: tunnel, VPN: r.vpn})
 	in := serve.Intent{Profile: string(p.Profile), Switch: r.sw}
 	if in.Switch != "" && in.Switch != in.Profile && !movedAt.IsZero() && now.Sub(movedAt) < switchGrace {
 		in.Moving = in.Switch
@@ -56,6 +58,7 @@ var errSwitchUnused = errors.New("not read here")
 func readIntent() intentReading {
 	var r intentReading
 	r.exit, r.exitErr = platform.ReadExitNodeIntent()
+	r.vpn, _ = platform.ReadVPNClients()
 	if fn, err := platform.SwitchFunc(); err == nil && fn == "transmog" {
 		if on, err := platform.SwitchOn(); err == nil {
 			r.sw = string(config.ProfileDirect)
