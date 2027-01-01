@@ -176,10 +176,11 @@ services (and STUN servers) for your public address, and looks up a handful of D
 
 ## Why the name
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/box-dark.svg">
-  <img src="docs/images/box-light.svg" alt="An upside-down cardboard box with a dial and an arrow drawn on its side" height="120">
-</picture>
+<p align="center">
+  <img src="https://static.wikia.nocookie.net/candh/images/9/96/Transmogrifier.png/revision/latest?cb=20060321211524" alt="The Transmogrifier, from Calvin and Hobbes">
+</p>
+<p align="center"><sub>The Transmogrifier. <i>Calvin and Hobbes</i> © Bill Watterson. Image from
+<a href="https://calvinandhobbes.fandom.com/wiki/File:Transmogrifier.png">the Calvin and Hobbes Wiki</a>.</sub></p>
 
 It is named after Calvin's Transmogrifier: a cardboard box that turns whoever steps inside into
 whatever the dial says, a tiger, an eel. A travel router is also a box with a promise: it should turn
