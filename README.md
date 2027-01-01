@@ -1,16 +1,16 @@
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-dark.svg"><img src="docs/images/icon-light.svg" alt="" height="30"></picture> transmog</h1>
 
-**Is your travel router actually protecting you?**
+**A second opinion for your travel router.**
 
 Hotel Wi-Fi is someone else's network. A travel router is supposed to fix that: it joins, and
 everything behind it goes out through a connection you trust. Then it sits behind the TV showing
 one green light, which means the light works.
 
-I wanted a second opinion, so I wrote transmog. It is a small status page that lives on the router
-and checks, every 15 minutes, what is actually happening: where your traffic leaves, who answers
-your DNS, what the hotel network can reach, and, if you send traffic home over Tailscale, whether
-the tunnel held. It is for anyone who packs an OpenWrt router next to the toothbrush and would
-rather know than hope.
+Is your travel router actually protecting you? I wanted to know, so I wrote transmog. It is a small
+status page that lives on the router and checks, every 15 minutes, what is really going on: where
+your traffic leaves, who answers your DNS, what the hotel network can reach, and, if you send
+traffic home over Tailscale, whether the tunnel held. It is for anyone who packs an OpenWrt router
+next to the toothbrush and would rather know than hope.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/run-dark.gif">
