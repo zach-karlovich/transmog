@@ -5,101 +5,9 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
-Fixes from an audit of what each check proves:
+Nothing yet.
 
-- **`dns-resolver` no longer passes on the upstream network's own resolver.** On the router, the
-  uplink's DNS server is asked before an allowed range can pass. When it resolves from the same
-  range (a hotel resolver that forwards to Cloudflare or Quad9), the result is a warning, since
-  the two paths cannot be told apart. An answer from one of AdGuard Home's own upstreams still
-  passes first. With no tunnel, a pass in an allowed range now says that it names the resolver
-  and not the path to it; it used to mention AdGuard Home on routers that have none.
-- **The tunnel checks say when they cover IPv4 only.** `fail-closed` and `leak-watch` now warn, as
-  `lan-leak` already did, on a router that has an IPv6 route to the internet: the routing rules
-  they read, the connections they judge and the kill switch are all IPv4. The docs no longer say
-  the kill switch means "no internet at all". The kill switch itself is unchanged.
-- **"Protected" says what was measured:** the sentence under the headline and the README now say
-  the router's own traffic exits at home and no LAN traffic was seen leaving outside the tunnel.
-- **The service always comes back:** procd now restarts it a minute after any exit and never gives
-  up (it used to stop after five quick exits), because the service is also what keeps the kill
-  switch rules in step. The kill switch docs say what happens around a reboot and while the
-  service is stopped.
-- **`wan-exposure` reads more of the firewall config:** rules whose source is `*` (every zone),
-  a forwarding from the wan zone and a default forward policy of ACCEPT now fail, where before
-  only rules and port forwards naming `wan` were read. A forwarding from wan into a Tailscale
-  zone that does not masquerade is noted, not failed; GL firmware 4.8 has one, and it lets
-  nothing in.
-- **Masking (`page.mask_ips`) closes three gaps:** the sentence under a failing headline lists the
-  checks without their values, so the run history no longer carries a public address; an IPv6
-  prefix such as `home_ipv6_prefix` is masked (it was shown in full); and the resolver's reverse
-  name, which can spell out a home address, is dropped from the masked view.
-- **Fewer writes to flash during a tunnel outage:** leaks go into the journal as one line a minute
-  at most (the first at once), where every new connection used to write a line. The journal file
-  is rewritten once per 200 additions; long entries used to make every addition rewrite it.
-- **One recheck while the uplink is blocked:** behind a login page or with no internet, checks run
-  again 30 seconds after each run, once. Each scheduled run and kick used to start a recheck
-  chain of its own, so a router left offline ran thousands of times a day and its 24 hours of
-  history shrank to minutes.
-- **`dns-resolver` still runs with no internet:** "No internet on the uplink" is decided by two
-  probes that are names, so it could not tell a dead uplink from a dead resolver, and it skipped
-  the one check that shows which.
-- **A network name with an apostrophe no longer breaks the Wi-Fi checks:** the reader of the
-  router's config files now understands how uci writes one (`'Joe'\''s Cafe'`). Before, the whole
-  file was rejected and `wifi-security` warned "unreadable" on every run.
-- **`dns-adguard` finds two more plain-DNS upstreams:** one set for some names only
-  (`[/example.org/]203.0.113.53`), which was skipped before the test, and an `sdns://` stamp for
-  plain DNS, which was taken as encrypted because of its prefix.
-- **`wan-identity` says "not the factory MAC", not "random MAC":** the check reads one bit that a
-  cloned or hand-set address also has, and such an address is the same on every network.
-- **Privacy page corrected:** on the router, the names of the services transmog connects to are
-  looked up through the router's system resolver, which can be the upstream network's own DNS
-  server. The page said every lookup went through the router's resolver.
-- **Smaller binaries:** HTTP/2, which nothing used, is left out of the build (about 600 KB on
-  each CPU), and so is the XML parser that read two attributes of Plex's identity (about
-  130 KB). The mips and mipsle binaries were over the project's 10 MiB limit and are now under
-  it, and `make release` fails, where it used to warn, if one goes over again.
-- **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
-  it, not the resolver each device ends up using. They also say that the leak checks watch one
-  uplink, the one holding the default route.
-- **`fail-closed` says when its model is incomplete:** a routing rule that selects by output
-  interface, protocol, ports or user was applied as if it matched all traffic, with no sign of
-  it. A pass with such a rule present is now a warning that names the rule.
-- **The Wi-Fi name is read through a typed pointer:** the request stored the address of a stack
-  buffer as a plain number, which the Go runtime does not update if the stack moves. No effect
-  was seen; the request now holds a real pointer.
-- **The installer writes less and cannot empty `/etc/hosts`:** an install with the same binary no
-  longer rewrites it to flash, and the in-place edits of `/etc/hosts` and `/etc/sysupgrade.conf`
-  are skipped when the temporary copy is empty (a full `/tmp` used to empty the file on uninstall).
-  It also syncs to flash before it reports success: a router unplugged seconds after an install
-  could come back with the binary and the init script empty.
-- **The leak watcher holds less memory, and forgets ended connections:** each tracked connection
-  kept its whole line of the kernel's table alive, about three times what it needs. The list of
-  connections carried over from an outage is now rebuilt when the tunnel returns; it only grew
-  before, and a stale entry could excuse a later connection with the same addresses and ports.
-- **The link watcher asks Tailscale for less:** every 10 seconds it read the status with every
-  peer and decoded it twice to use three fields; it now asks for the status without peers.
-- **A change during a run is not lost:** saving settings, switching the exit node or the tunnel
-  coming back while checks were running used to join that run, which may have read the old
-  state, and the page then showed it until the next scheduled run. Those causes now wait for the
-  run to end and start one more. The side switch no longer asks for a third run of its own.
-- **Two passes now need proof that the measurement worked:** `private-relay` first resolves
-  `dns.control_domain`, so a resolver that answers nothing is "inconclusive", not "blocked";
-  `remote-access` warns "unverified" when the process list cannot be read, where it used to
-  report no remote terminal.
-- **Docs say how the page is kept off the uplink:** by listening address, with the firewall's WAN
-  input policy doing the rest, not by interface.
-- **`http://transmog/` comes up on GL firmware:** the web server block limited source addresses
-  with `allow` and `deny`, which GL's web server is built without, so the installer's test
-  rejected the block and removed it. The block now relies on its other limit: it answers only
-  requests that arrived on the LAN address.
-- **Probes need Tailscale's interface, not only its address range:** a route whose source is in
-  100.64.0.0/10 counted as the tailnet on any interface. Carriers and phone hotspots hand out the
-  same range, so with Tailscale down the one proof request could leave toward a stranger. It is
-  now refused unless the interface is Tailscale's.
-- **`lan-leak` counts offloaded connections as active:** with flow offloading on, a connection's
-  packet counters stop while it carries traffic, so a leaking download could be read as an idle
-  leftover and pass.
-
-## v0.2.0 (unreleased: prepared 2026-10-05, dated when tagged)
+## v0.2.0 (unreleased: dated when tagged)
 
 The first public release. transmog now installs on any OpenWrt router, not only the GL.iNet Beryl
 AX, and is useful without a tunnel or a config.
@@ -239,6 +147,100 @@ Also in this release, from before the public preparation:
   full-screen with the transmog icon.
 - **README:** a quick start, one animated figure of a run, and details moved to `docs/`.
 - **Config:** new `services` list. Existing configs load unchanged.
+
+Fixes from an audit of what each check proves:
+
+- **`dns-resolver` no longer passes on the upstream network's own resolver.** On the router, the
+  uplink's DNS server is asked before an allowed range can pass. When it resolves from the same
+  range (a hotel resolver that forwards to Cloudflare or Quad9), the result is a warning, since
+  the two paths cannot be told apart. An answer from one of AdGuard Home's own upstreams still
+  passes first. With no tunnel, a pass in an allowed range now says that it names the resolver
+  and not the path to it; it used to mention AdGuard Home on routers that have none.
+- **The tunnel checks say when they cover IPv4 only.** `fail-closed` and `leak-watch` now warn, as
+  `lan-leak` already did, on a router that has an IPv6 route to the internet: the routing rules
+  they read, the connections they judge and the kill switch are all IPv4. The docs no longer say
+  the kill switch means "no internet at all". The kill switch itself is unchanged.
+- **"Protected" says what was measured:** the sentence under the headline and the README now say
+  the router's own traffic exits at home and no LAN traffic was seen leaving outside the tunnel.
+- **The service always comes back:** procd now restarts it a minute after any exit and never gives
+  up (it used to stop after five quick exits), because the service is also what keeps the kill
+  switch rules in step. The kill switch docs say what happens around a reboot and while the
+  service is stopped.
+- **`wan-exposure` reads more of the firewall config:** rules whose source is `*` (every zone),
+  a forwarding from the wan zone and a default forward policy of ACCEPT now fail, where before
+  only rules and port forwards naming `wan` were read. A forwarding from wan into a Tailscale
+  zone that does not masquerade is noted, not failed; GL firmware 4.8 has one, and it lets
+  nothing in.
+- **Masking (`page.mask_ips`) closes three gaps:** the sentence under a failing headline lists the
+  checks without their values, so the run history no longer carries a public address; an IPv6
+  prefix such as `home_ipv6_prefix` is masked (it was shown in full); and the resolver's reverse
+  name, which can spell out a home address, is dropped from the masked view.
+- **Fewer writes to flash during a tunnel outage:** leaks go into the journal as one line a minute
+  at most (the first at once), where every new connection used to write a line. The journal file
+  is rewritten once per 200 additions; long entries used to make every addition rewrite it.
+- **One recheck while the uplink is blocked:** behind a login page or with no internet, checks run
+  again 30 seconds after each run, once. Each scheduled run and kick used to start a recheck
+  chain of its own, so a router left offline ran thousands of times a day and its 24 hours of
+  history shrank to minutes.
+- **`dns-resolver` still runs with no internet:** "No internet on the uplink" is decided by two
+  probes that are names, so it could not tell a dead uplink from a dead resolver, and it skipped
+  the one check that shows which.
+- **A network name with an apostrophe no longer breaks the Wi-Fi checks:** the reader of the
+  router's config files now understands how uci writes one (`'Joe'\''s Cafe'`). Before, the whole
+  file was rejected and `wifi-security` warned "unreadable" on every run.
+- **`dns-adguard` finds two more plain-DNS upstreams:** one set for some names only
+  (`[/example.org/]203.0.113.53`), which was skipped before the test, and an `sdns://` stamp for
+  plain DNS, which was taken as encrypted because of its prefix.
+- **`wan-identity` says "not the factory MAC", not "random MAC":** the check reads one bit that a
+  cloned or hand-set address also has, and such an address is the same on every network.
+- **Privacy page corrected:** on the router, the names of the services transmog connects to are
+  looked up through the router's system resolver, which can be the upstream network's own DNS
+  server. The page said every lookup went through the router's resolver.
+- **Smaller binaries:** HTTP/2, which nothing used, is left out of the build (about 600 KB on
+  each CPU), and so is the XML parser that read two attributes of Plex's identity (about
+  130 KB). The mips and mipsle binaries were over the project's 10 MiB limit and are now under
+  it, and `make release` fails, where it used to warn, if one goes over again.
+- **Docs say what the DNS section covers:** the router's own DNS service and the resolver behind
+  it, not the resolver each device ends up using. They also say that the leak checks watch one
+  uplink, the one holding the default route.
+- **`fail-closed` says when its model is incomplete:** a routing rule that selects by output
+  interface, protocol, ports or user was applied as if it matched all traffic, with no sign of
+  it. A pass with such a rule present is now a warning that names the rule.
+- **The Wi-Fi name is read through a typed pointer:** the request stored the address of a stack
+  buffer as a plain number, which the Go runtime does not update if the stack moves. No effect
+  was seen; the request now holds a real pointer.
+- **The installer writes less and cannot empty `/etc/hosts`:** an install with the same binary no
+  longer rewrites it to flash, and the in-place edits of `/etc/hosts` and `/etc/sysupgrade.conf`
+  are skipped when the temporary copy is empty (a full `/tmp` used to empty the file on uninstall).
+  It also syncs to flash before it reports success: a router unplugged seconds after an install
+  could come back with the binary and the init script empty.
+- **The leak watcher holds less memory, and forgets ended connections:** each tracked connection
+  kept its whole line of the kernel's table alive, about three times what it needs. The list of
+  connections carried over from an outage is now rebuilt when the tunnel returns; it only grew
+  before, and a stale entry could excuse a later connection with the same addresses and ports.
+- **The link watcher asks Tailscale for less:** every 10 seconds it read the status with every
+  peer and decoded it twice to use three fields; it now asks for the status without peers.
+- **A change during a run is not lost:** saving settings, switching the exit node or the tunnel
+  coming back while checks were running used to join that run, which may have read the old
+  state, and the page then showed it until the next scheduled run. Those causes now wait for the
+  run to end and start one more. The side switch no longer asks for a third run of its own.
+- **Two passes now need proof that the measurement worked:** `private-relay` first resolves
+  `dns.control_domain`, so a resolver that answers nothing is "inconclusive", not "blocked";
+  `remote-access` warns "unverified" when the process list cannot be read, where it used to
+  report no remote terminal.
+- **Docs say how the page is kept off the uplink:** by listening address, with the firewall's WAN
+  input policy doing the rest, not by interface.
+- **`http://transmog/` comes up on GL firmware:** the web server block limited source addresses
+  with `allow` and `deny`, which GL's web server is built without, so the installer's test
+  rejected the block and removed it. The block now relies on its other limit: it answers only
+  requests that arrived on the LAN address.
+- **Probes need Tailscale's interface, not only its address range:** a route whose source is in
+  100.64.0.0/10 counted as the tailnet on any interface. Carriers and phone hotspots hand out the
+  same range, so with Tailscale down the one proof request could leave toward a stranger. It is
+  now refused unless the interface is Tailscale's.
+- **`lan-leak` counts offloaded connections as active:** with flow offloading on, a connection's
+  packet counters stop while it carries traffic, so a leaking download could be read as an idle
+  leftover and pass.
 
 ## v0.1.0 (2026-09-24)
 
