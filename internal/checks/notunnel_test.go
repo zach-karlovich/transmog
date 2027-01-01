@@ -35,6 +35,14 @@ func TestResolverWithoutTunnel(t *testing.T) {
 	if o.Status != Pass || o.Value != "198.51.100.53" || o.Fix != nil {
 		t.Errorf("none: %+v", o)
 	}
+	// An allowed resolver under none says nothing about AdGuard, which has
+	// no upstream here (seen on a stock OpenWrt VM whose uplink forwards to
+	// an allowed operator).
+	allowed := ResolverIdentity{Resolver: isp, Profile: config.ProfileNone, AllowNets: prefixes("198.51.100.0/24")}
+	if o := allowed.Run(context.Background()); o.Status != Pass || !strings.Contains(o.Detail, "matches 198.51.100.0/24") ||
+		!strings.Contains(o.Detail, "not the path to it") || strings.Contains(o.Detail, "AdGuard") {
+		t.Errorf("none, allowed range: %+v", o)
+	}
 	home := fakeResolver{hosts: map[string][]string{whoamiName: {"192.168.1.1"}}}
 	if o := (ResolverIdentity{Resolver: home, Profile: config.ProfileNone}).Run(context.Background()); o.Status != Pass {
 		t.Errorf("none, home router resolves: %+v", o)

@@ -11,7 +11,8 @@ Fixes from an audit of what each check proves:
   uplink's DNS server is asked before an allowed range can pass. When it resolves from the same
   range (a hotel resolver that forwards to Cloudflare or Quad9), the result is a warning, since
   the two paths cannot be told apart. An answer from one of AdGuard Home's own upstreams still
-  passes first.
+  passes first. With no tunnel, a pass in an allowed range now says that it names the resolver
+  and not the path to it; it used to mention AdGuard Home on routers that have none.
 - **The tunnel checks say when they cover IPv4 only.** `fail-closed` and `leak-watch` now warn, as
   `lan-leak` already did, on a router that has an IPv6 route to the internet: the routing rules
   they read, the connections they judge and the kill switch are all IPv4. The docs no longer say

@@ -179,8 +179,12 @@ func (c ResolverIdentity) Run(ctx context.Context) Outcome {
 	match := c.match(ip, names)
 	if c.Profile == config.ProfileNone && len(upstreams) == 0 {
 		if match != "" {
+			// No AdGuard upstream exists here, so the limit is about the
+			// path, not about AdGuard: the local network's resolver may be
+			// the one forwarding to this operator.
 			return Outcome{Status: Pass, Value: value, Expected: expected,
-				Detail: "upstream resolver matches " + match + "; " + limit}
+				Detail: "upstream resolver matches " + match + "; this names the resolver that answered, not the path to it: " +
+					"with no tunnel, lookups may cross the local network as plaintext DNS"}
 		}
 		return Outcome{Status: Pass, Value: value, Expected: "any (no tunnel)",
 			Detail: "no tunnel configured and no encrypted upstream set up, so the local network's resolver answers, as expected; " +
