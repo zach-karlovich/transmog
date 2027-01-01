@@ -163,6 +163,7 @@ if [ -f /etc/sysupgrade.conf ] && t=$(mktemp); then
 	[ -s "$t" ] && cat "$t" >/etc/sysupgrade.conf
 	rm -f "$t"
 fi
+sync
 echo "removed. Any exit node setting was left as it is. To remove the config too: rm -rf /etc/transmog"
 EOF
 	exit 0
@@ -454,6 +455,11 @@ done
 if [ "$cas" = no ]; then
 	echo "note: no CA certificates in /etc/ssl/certs/; the public IP and firmware checks will warn until they are installed: opkg install ca-bundle (apk add ca-bundle on OpenWrt 25 and later)"
 fi
+# Put the files on flash before saying they are installed. A router that
+# loses power seconds after an install otherwise comes back with the binary
+# and the init script empty (seen on an ext4 overlay), and a travel router
+# gets unplugged.
+sync
 echo "installed: $(/usr/bin/transmog version)"
 echo "$lan $name" >&3
 EOF
