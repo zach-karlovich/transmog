@@ -310,7 +310,7 @@ func (h *Handler) serveFavicon(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) serveManifest(w http.ResponseWriter, _ *http.Request) {
 	m := map[string]any{
 		"name": "transmog", "short_name": "transmog", "start_url": "/", "scope": "/",
-		"display": "standalone", "background_color": "#fffff8", "theme_color": "#fffff8",
+		"display": "standalone", "background_color": "#f6f3ee", "theme_color": "#f6f3ee",
 		"icons": []map[string]string{
 			{"src": h.byName["icon-180.png"].url, "sizes": "180x180", "type": "image/png"},
 			{"src": h.byName["icon-512.png"].url, "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},

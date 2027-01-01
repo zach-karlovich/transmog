@@ -1,16 +1,24 @@
 /* transmog. Ink on paper: color only where something needs attention. */
 
+/* One palette, a light set and a dark set. --faint names the page's least
+   important text; the palette has a single secondary text color, so it
+   shares --muted's value. Status colors come in two weights: --warn and
+   --fail are text, --warn-mark is the palette's warning for rules, ticks
+   and fills. Light --warn is that warning darkened, hue kept, until it
+   meets AA as text; the palette's own yellow is a fill, not a text color. */
 :root {
-  --paper: #fffff8;
-  --ink: #111111;
-  --muted: #5c5c57;
-  --faint: #75756e;
-  --rule: #e4e4dc;
-  --tick: #cfcfc6;
-  --track: #efefe6;
-  --warn: #935a08;
-  --fail: #b3261e;
-  --focus: #1f5fbf;
+  --paper: #f6f3ee;
+  --ink: #1a3265;
+  --muted: #546480;
+  --faint: var(--muted);
+  --rule: #cecac4;
+  --tick: #bbb7b0;
+  --track: #ede9e3;
+  --warn: #866504;
+  --warn-mark: #dca81c;
+  --fail: #ba2b28;
+  --focus: #7f1f2f;
+  --select: #f5dada;
   --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --cols: 1.2rem 12rem minmax(0, 1fr) 288px;
@@ -18,69 +26,75 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #151513;
-    --ink: #e9e7e0;
-    --muted: #adaca5;
-    --faint: #8c8b84;
-    --rule: #2c2c28;
-    --tick: #45443f;
-    --track: #22221f;
-    --warn: #e0a63f;
-    --fail: #f0736a;
-    --focus: #7fb0ff;
+    --paper: #0f1526;
+    --ink: #ebe8df;
+    --muted: #979287;
+    --rule: #2e3546;
+    --tick: #424853;
+    --track: #171e32;
+    --warn: #eebc4a;
+    --warn-mark: #eebc4a;
+    --fail: #ec5b57;
+    --focus: #dd5559;
+    --select: #442726;
   }
 }
 
 :root[data-theme="dark"] {
-  --paper: #151513;
-  --ink: #e9e7e0;
-  --muted: #adaca5;
-  --faint: #8c8b84;
-  --rule: #2c2c28;
-  --tick: #45443f;
-  --track: #22221f;
-  --warn: #e0a63f;
-  --fail: #f0736a;
-  --focus: #7fb0ff;
+  --paper: #0f1526;
+  --ink: #ebe8df;
+  --muted: #979287;
+  --rule: #2e3546;
+  --tick: #424853;
+  --track: #171e32;
+  --warn: #eebc4a;
+  --warn-mark: #eebc4a;
+  --fail: #ec5b57;
+  --focus: #dd5559;
+  --select: #442726;
 }
 
-/* Every text color meets WCAG AA (4.5:1) on --paper in both themes: ink,
-   muted, faint, warn and fail. --tick and --rule are lines, not text.
-   Warn and fail are close in lightness, so status never rests on hue
-   alone: rows carry a glyph (! or ✗), strips a tick height. */
+/* Every text color meets WCAG AA (4.5:1) in both themes, on --paper and
+   on the wash behind a warn or fail row: ink, muted, warn and fail.
+   --tick, --rule and --warn-mark are lines and fills, not text. Status
+   never rests on hue alone: rows carry a glyph (! or ✗), strips a tick
+   height. */
 
-/* "Increase contrast" in the OS: secondary text moves toward ink and
-   the rules darken. */
+/* "Increase contrast" in the OS: secondary text and the status colors
+   move toward ink (7:1), the rules darken, and the warning marks take
+   the text weight. */
 @media (prefers-contrast: more) {
   :root {
-    --muted: #3f3f3b;
-    --faint: #55554f;
-    --rule: #b8b8ae;
-    --tick: #8f8f86;
-    --warn: #7a4600;
-    --fail: #971a12;
+    --muted: #3b5283;
+    --rule: #a9a49d;
+    --tick: #546480;
+    --warn: #644a01;
+    --warn-mark: #644a01;
+    --fail: #98030e;
   }
 }
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --muted: #cdccc5;
-    --faint: #b3b2ab;
-    --rule: #55544e;
-    --tick: #77766f;
-    --warn: #ffc261;
-    --fail: #ff8f85;
+    --muted: #b2c1df;
+    --rule: #4e5566;
+    --tick: #979287;
+    --warn: #eebc4a;
+    --warn-mark: #eebc4a;
+    --fail: #ff847d;
   }
 }
 @media (prefers-contrast: more) {
   :root[data-theme="dark"] {
-    --muted: #cdccc5;
-    --faint: #b3b2ab;
-    --rule: #55544e;
-    --tick: #77766f;
-    --warn: #ffc261;
-    --fail: #ff8f85;
+    --muted: #b2c1df;
+    --rule: #4e5566;
+    --tick: #979287;
+    --warn: #eebc4a;
+    --warn-mark: #eebc4a;
+    --fail: #ff847d;
   }
 }
+
+::selection { background: var(--select); }
 
 * { box-sizing: border-box; }
 
@@ -188,7 +202,7 @@ main {
 .banner {
   margin: 1.4rem 0 0;
   padding: 0.35rem 0 0.35rem 0.9rem;
-  border-left: 2px solid var(--warn);
+  border-left: 2px solid var(--warn-mark);
   color: var(--warn);
   font-size: 0.92rem;
 }
@@ -341,13 +355,11 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 /* Anything that needs a look carries a status rule down its left edge and
    a faint wash of the same color, so it is found by scanning, not by
    reading. Passing rows stay ink on paper. */
-.row.warn, .perf .prow.warn, .perf h2.warn { --status: var(--warn); }
-.row.fail, .perf .prow.fail, .perf h2.fail { --status: var(--fail); }
+.row.warn, .perf .prow.warn, .perf h2.warn { --status: var(--warn); --status-mark: var(--warn-mark); }
+.row.fail, .perf .prow.fail, .perf h2.fail { --status: var(--fail); --status-mark: var(--fail); }
 .row.warn, .row.fail, .perf .prow.warn, .perf .prow.fail {
-  box-shadow: inset 3px 0 0 var(--status);
-  background: color-mix(in srgb, var(--status) 9%, transparent);
-  /* Faint text loses AA on the wash in light mode (4.1:1); muted keeps it. */
-  --faint: var(--muted);
+  box-shadow: inset 3px 0 0 var(--status-mark);
+  background: color-mix(in srgb, var(--status-mark) 9%, transparent);
 }
 .row.warn .mark, .row.fail .mark, .perf .prow .mark, .perf h2 .mark { font-weight: 700; color: var(--status); }
 .perf .prow .mark { text-align: center; }
@@ -363,7 +375,7 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 .sentence a.fail { --status: var(--fail); color: var(--fail); }
 .sentence span.warn { color: var(--warn); }
 .sentence span.fail { color: var(--fail); }
-.flash { outline: 2px solid var(--status, var(--focus)); outline-offset: 2px; }
+.flash { outline: 2px solid var(--status-mark, var(--focus)); outline-offset: 2px; }
 
 /* A section's own row. */
 .row.section { cursor: pointer; }
@@ -424,7 +436,7 @@ button:focus-visible, .tick-hit:focus-visible, [tabindex]:focus-visible, a:focus
 svg.strip { display: block; overflow: visible; }
 .t-pass { fill: var(--tick); }
 .t-skip { fill: var(--rule); }
-.t-warn { fill: var(--warn); }
+.t-warn { fill: var(--warn-mark); }
 .t-fail { fill: var(--fail); }
 .t-sel { fill: none; stroke: var(--ink); stroke-width: 1; }
 .tick-hit { fill: transparent; cursor: pointer; outline: none; }
@@ -460,7 +472,7 @@ svg.strip { display: block; overflow: visible; }
 }
 .bullet .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); }
 .bullet .fill.plain { background: var(--muted); }
-.bullet .fill.warn { background: var(--warn); }
+.bullet .fill.warn { background: var(--warn-mark); }
 .bullet .fill.fail { background: var(--fail); }
 .bullet .added-fill {
   position: absolute;
@@ -468,7 +480,7 @@ svg.strip { display: block; overflow: visible; }
   bottom: 0;
   background: repeating-linear-gradient(135deg, var(--muted) 0 1.5px, transparent 1.5px 4px);
 }
-.bullet .added-fill.warn { background: repeating-linear-gradient(135deg, var(--warn) 0 1.5px, transparent 1.5px 4px); }
+.bullet .added-fill.warn { background: repeating-linear-gradient(135deg, var(--warn-mark) 0 1.5px, transparent 1.5px 4px); }
 .bullet .mk { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--ink); }
 .bullet .mk-label {
   position: absolute;
@@ -639,7 +651,7 @@ button.primary { background: var(--ink); color: var(--paper); }
 button.primary:hover:not(:disabled) { opacity: 0.85; }
 button.primary:disabled { background: transparent; color: var(--faint); border-color: var(--faint); }
 
-.set-confirm { margin: 0.5rem 0 0.2rem; padding: 0.3rem 0 0.4rem 0.9rem; border-left: 2px solid var(--warn); }
+.set-confirm { margin: 0.5rem 0 0.2rem; padding: 0.3rem 0 0.4rem 0.9rem; border-left: 2px solid var(--warn-mark); }
 .set-confirm p { margin: 0 0 0.5rem; color: var(--warn); font-size: 0.9rem; max-width: 40em; }
 .set-confirm button { margin-right: 0.8rem; }
 
