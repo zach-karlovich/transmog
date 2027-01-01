@@ -298,7 +298,7 @@
     { title: "Protection", fields: [
       f("expected_egress", "Traffic mode", "select", {
         options: [["", "Auto (detect)"], ["home", "Home"], ["direct", "Direct"], ["none", "No tunnel"]],
-        hint: "Auto reads the router's exit node setting and Tailscale on every run. Home: traffic must exit at your home IP. Direct: a tunnel is set up but off. No tunnel: tunnel checks are skipped; everything else still runs.",
+        hint: "Auto reads the router's exit node setting, its WireGuard client and Tailscale on every run. Home: traffic must exit at your home IP. Direct: a tunnel is set up but off. No tunnel: tunnel checks are skipped; everything else still runs.",
       }),
       f("kill_switch", "Kill switch", "bool", {
         hint: "Cuts all internet whenever the tunnel drops. Off: the page reports it loudly and the internet stays up.",

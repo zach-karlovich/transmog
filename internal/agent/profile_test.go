@@ -364,7 +364,7 @@ func TestDirectAndNoneAreNeverProtected(t *testing.T) {
 	for _, c := range (wiring{cfg: config.Default()}).checks() {
 		ids[c.Info().ID] = true
 	}
-	for _, c := range preconditions(checks.ScopeRouter) {
+	for _, c := range preconditions(checks.ScopeRouter, checks.ExpectedProfile{}) {
 		ids[c.Info().ID] = true
 	}
 	for id := range ids {
@@ -570,5 +570,108 @@ func TestResolveNamesAnotherVPN(t *testing.T) {
 		if c.kind != "" && (got.Tunnel.Interface != c.in.OtherVPN || !strings.Contains(got.Source, c.in.OtherVPN)) {
 			t.Errorf("%s: the VPN should be named: %+v, source %q", c.name, got.Tunnel, got.Source)
 		}
+	}
+}
+
+// A WireGuard client in the router's settings is the tunnel when Tailscale's
+// exit node is not: on is home through it, off is direct, never none.
+func TestResolveWireGuard(t *testing.T) {
+	auto := checks.ExpectedProfile{Profile: config.ProfileUnset, Source: "auto"}
+	tsOff := platform.ExitNodeIntent{}
+	tsHome := platform.ExitNodeIntent{Enabled: true, ExitNode: exitNode}
+	noGL := errors.New("no GL settings")
+	absent := platform.TailscaleState{Absent: true}
+	glOn := platform.VPNClient{Kind: platform.VPNWireGuard, Interface: "wgclient1", Enabled: true, GL: true, Mark: 0x1000, KillSwitch: true}
+	glOff := glOn
+	glOff.Enabled = false
+	second := platform.VPNClient{Kind: platform.VPNWireGuard, Interface: "wgclient2", Enabled: true, GL: true, Mark: 0x2000}
+	ovpn := platform.VPNClient{Kind: platform.VPNOpenVPN, Interface: "ovpnclient1", Enabled: true, GL: true, Mark: 0xa000}
+	stock := platform.VPNClient{Kind: platform.VPNWireGuard, Interface: "wg0", Enabled: true}
+	full := func(name string) []platform.WGDevice {
+		return []platform.WGDevice{{Name: name, Peers: []platform.WGPeer{{AllowedIPs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}}}}}
+	}
+	split := []platform.WGDevice{{Name: "wg0", Peers: []platform.WGPeer{{AllowedIPs: []netip.Prefix{netip.MustParsePrefix("192.168.50.0/24")}}}}}
+	vpn := func(c ...platform.VPNClient) []platform.VPNClient { return c }
+
+	cases := []struct {
+		name   string
+		base   checks.ExpectedProfile
+		in     Inputs
+		want   config.Profile
+		tunnel checks.Tunnel
+		source string
+	}{
+		{"GL client on", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOn), OtherVPN: "wgclient1"}, config.ProfileHome,
+			checks.Tunnel{Kind: checks.TunnelWireGuard, Interface: "wgclient1", GL: true, Mark: 0x1000, KillSwitch: true}, "WireGuard client on (wgclient1)"},
+		{"GL client on, tunnel not up yet", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOn)}, config.ProfileHome,
+			checks.Tunnel{Kind: checks.TunnelWireGuard, Interface: "wgclient1", GL: true, Mark: 0x1000, KillSwitch: true}, "WireGuard client on"},
+		{"GL client on outranks direct in config", checks.ExpectedProfile{Profile: config.ProfileDirect, Source: "config"},
+			Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOn)}, config.ProfileHome,
+			checks.Tunnel{Kind: checks.TunnelWireGuard, Interface: "wgclient1", GL: true, Mark: 0x1000, KillSwitch: true}, "WireGuard client on"},
+		{"GL client off is direct, not none", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOff)}, config.ProfileDirect,
+			checks.Tunnel{}, "WireGuard client off"},
+		{"GL client off, home_ip set", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOff), TunnelConfigured: true}, config.ProfileDirect,
+			checks.Tunnel{}, "WireGuard client off"},
+		// GL splits traffic between the clients that are on: no one tunnel.
+		{"GL, two WireGuard clients on", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOn, second), OtherVPN: "wgclient2"},
+			config.ProfileNone, checks.Tunnel{Kind: checks.TunnelOther, Interface: "wgclient2"}, "another VPN"},
+		{"GL, WireGuard and OpenVPN clients on, both down", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOn, ovpn)},
+			config.ProfileNone, checks.Tunnel{Kind: checks.TunnelOther, Interface: "wgclient1"}, "another VPN"},
+		// The settings say on, the routing tables send the LAN elsewhere.
+		{"GL client on, LAN routed into another tunnel", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOn), OtherVPN: "tun0"},
+			config.ProfileNone, checks.Tunnel{Kind: checks.TunnelOther, Interface: "tun0"}, "another VPN"},
+		{"stock client on, LAN routed into another tunnel", auto,
+			Inputs{Router: true, IntentErr: noGL, TS: absent, VPN: vpn(stock), OtherVPN: "tun0", WireGuard: full("wg0")},
+			config.ProfileNone, checks.Tunnel{Kind: checks.TunnelOther, Interface: "tun0"}, "another VPN"},
+		{"--expect home, LAN routed into another tunnel: not the client's to claim", checks.ExpectedProfile{Profile: config.ProfileHome, Source: "flag"},
+			Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOn), OtherVPN: "tun0"}, config.ProfileHome, checks.Tunnel{}, "flag"},
+		{"GL client off, OpenVPN client on", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOff, ovpn)},
+			config.ProfileNone, checks.Tunnel{Kind: checks.TunnelOther, Interface: "ovpnclient1"}, "another VPN"},
+		{"GL client off, another tunnel carries the LAN", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOff), OtherVPN: "tun0"},
+			config.ProfileNone, checks.Tunnel{Kind: checks.TunnelOther, Interface: "tun0"}, "another VPN"},
+		// A leftover client that is off changes nothing for a Tailscale setup.
+		{"Tailscale on, exit node off, a WireGuard client that is off", auto,
+			Inputs{Router: true, GL: true, Intent: platform.ExitNodeIntent{Enabled: true}, VPN: vpn(glOff)}, config.ProfileDirect,
+			checks.Tunnel{}, "router: no exit node set"},
+		{"stock, two clients on: the one the routing table chose", auto,
+			Inputs{Router: true, IntentErr: noGL, TS: absent, VPN: vpn(stock, platform.VPNClient{Kind: platform.VPNWireGuard, Interface: "wg1", Enabled: true}),
+				OtherVPN: "wg1", WireGuard: full("wg1")},
+			config.ProfileHome, checks.Tunnel{Kind: checks.TunnelWireGuard, Interface: "wg1"}, "WireGuard client on (wg1)"},
+		{"Tailscale's exit node set: it is the tunnel", auto, Inputs{Router: true, GL: true, Intent: tsHome, VPN: vpn(glOn), OtherVPN: "wgclient1"},
+			config.ProfileHome, checks.Tunnel{}, "exit node"},
+		{"Tailscale on without an exit node: WireGuard is the tunnel", auto,
+			Inputs{Router: true, GL: true, Intent: platform.ExitNodeIntent{Enabled: true}, VPN: vpn(glOn)}, config.ProfileHome,
+			checks.Tunnel{Kind: checks.TunnelWireGuard, Interface: "wgclient1", GL: true, Mark: 0x1000, KillSwitch: true}, "WireGuard client on"},
+		{"--expect none wins, and the VPN is named", checks.ExpectedProfile{Profile: config.ProfileNone, Source: "flag"},
+			Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOn), OtherVPN: "wgclient1"}, config.ProfileNone,
+			checks.Tunnel{Kind: checks.TunnelOther, Interface: "wgclient1"}, "another VPN"},
+		{"--expect home uses the tunnel", checks.ExpectedProfile{Profile: config.ProfileHome, Source: "flag"},
+			Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(glOn)}, config.ProfileHome,
+			checks.Tunnel{Kind: checks.TunnelWireGuard, Interface: "wgclient1", GL: true, Mark: 0x1000, KillSwitch: true}, "flag"},
+		{"GL OpenVPN client on is named even while down", auto, Inputs{Router: true, GL: true, Intent: tsOff, VPN: vpn(ovpn)}, config.ProfileNone,
+			checks.Tunnel{Kind: checks.TunnelOther, Interface: "ovpnclient1"}, "another VPN"},
+		{"GL, a tunnel its settings do not explain stays another VPN", auto,
+			Inputs{Router: true, GL: true, Intent: tsOff, OtherVPN: "wgclient1", WireGuard: full("wgclient1")}, config.ProfileNone,
+			checks.Tunnel{Kind: checks.TunnelOther, Interface: "wgclient1"}, "another VPN"},
+		{"stock OpenWrt client on", auto, Inputs{Router: true, IntentErr: noGL, TS: absent, VPN: vpn(stock), OtherVPN: "wg0", WireGuard: full("wg0")},
+			config.ProfileHome, checks.Tunnel{Kind: checks.TunnelWireGuard, Interface: "wg0"}, "WireGuard client on (wg0)"},
+		{"stock OpenWrt, a tunnel set up by hand", auto, Inputs{Router: true, IntentErr: noGL, TS: absent, OtherVPN: "home", WireGuard: full("home")},
+			config.ProfileHome, checks.Tunnel{Kind: checks.TunnelWireGuard, Interface: "home"}, "WireGuard client on (home)"},
+		{"stock OpenWrt, WireGuard to one subnet is not the tunnel", auto, Inputs{Router: true, IntentErr: noGL, TS: absent, WireGuard: split},
+			config.ProfileNone, checks.Tunnel{}, "no tunnel"},
+		{"a laptop reads none of it", auto, Inputs{IntentErr: errNotRouter, TS: absent, VPN: vpn(stock)}, config.ProfileNone, checks.Tunnel{}, "no tunnel"},
+	}
+	for _, c := range cases {
+		got := Resolve(c.base, c.in)
+		if got.Profile != c.want || got.Tunnel != c.tunnel || !strings.Contains(got.Source, c.source) {
+			t.Errorf("%s: got %s with tunnel %+v", c.name, got, got.Tunnel)
+		}
+		if c.tunnel.Kind != checks.TunnelWireGuard && c.want != config.ProfileDirect && strings.Contains(got.Source, "WireGuard client o") {
+			t.Errorf("%s: the source must not credit the WireGuard client: %q", c.name, got.Source)
+		}
+	}
+	ts := Resolve(auto, Inputs{Router: true, GL: true, Intent: platform.ExitNodeIntent{Enabled: true}, VPN: vpn(glOff)})
+	if strings.Contains(ts.Source, "WireGuard") {
+		t.Errorf("Tailscale's own reason stands: %q", ts.Source)
 	}
 }

@@ -97,6 +97,28 @@ func TestResolveNoRoute(t *testing.T) {
 	}
 }
 
+// Taking an interface down removes its routes from every table and leaves
+// the rest, so what stands behind a tunnel's route shows.
+func TestWithoutDevice(t *testing.T) {
+	any := netip.MustParsePrefix("0.0.0.0/0")
+	p := Policy{
+		Rules: []Rule{{Priority: 32766, Action: ActLookup, Table: 254, SuppressPrefixLen: -1}},
+		Routes: []Route{
+			{Table: 254, Dst: any, Type: RouteUnicast, Dev: "wg0"},
+			{Table: 254, Dst: any, Type: RouteUnicast, Dev: "eth1", Metric: 10},
+			{Table: 1001, Dst: any, Type: RouteUnicast, Dev: "wg0"},
+		},
+	}
+	pkt := Packet{IIF: "br-lan", Src: netip.MustParseAddr("192.168.8.2"), Dst: netip.MustParseAddr("1.1.1.1")}
+	if got := p.Resolve(pkt).Dev(); got != "wg0" {
+		t.Fatalf("now: %q", got)
+	}
+	down := p.WithoutDevice("wg0")
+	if got := down.Resolve(pkt).Dev(); got != "eth1" || len(down.Routes) != 1 || len(p.Routes) != 3 {
+		t.Errorf("without wg0: %q, %d routes left, original has %d", got, len(down.Routes), len(p.Routes))
+	}
+}
+
 // ---- netlink encoding for the parser test -----------------------------
 
 func nlAttr(typ uint16, val []byte) []byte {

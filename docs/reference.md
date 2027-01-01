@@ -158,11 +158,11 @@ looks at IPv4 only.
 
 | The headline says | It means | Do this |
 |---|---|---|
-| **Protected** | A finished run proved the router's own traffic exits at your home IP, no traffic from your devices was seen leaving outside the tunnel, and no protection check had a problem | Nothing. |
+| **Protected** | A finished run proved the router's own traffic exits at your home IP (with a WireGuard tunnel: traffic sent into the tunnel), no traffic from your devices was seen leaving outside the tunnel, and no protection check had a problem | Nothing. |
 | **Protected, with warnings** | The router's traffic exits at home, but a protection check warned | Open the checks named under the headline. |
 | **No tunnel: traffic exits directly** | No tunnel is set up. The upstream network and its provider can see where traffic goes | Nothing, if that is your plan. Fix what the security line lists. To change it, see [Send traffic home](../README.md#send-traffic-home-optional). |
-| **Not verified: another VPN is in use** | The router sends LAN traffic into a VPN transmog does not check, such as the router's own WireGuard or OpenVPN client. Where that traffic exits, and whether any of it leaks, was not looked at | Nothing, if that is your plan: the router's security settings are still checked. Only a Tailscale exit node is verified. |
-| **Not protected: direct mode** | A tunnel is set up but the exit node is off (on GL.iNet, the side switch is toward the dot) | Move the switch away from the dot, or choose an exit node. |
+| **Not verified: another VPN is in use** | The router sends LAN traffic into a VPN transmog does not check, such as an OpenVPN client. Where that traffic exits, and whether any of it leaks, was not looked at | Nothing, if that is your plan: the router's security settings are still checked. A Tailscale exit node and a WireGuard full tunnel are what gets verified. |
+| **Not protected: direct mode** | A tunnel is set up but it is off: the exit node (on GL.iNet, the side switch is toward the dot), or the WireGuard client | Move the switch away from the dot, choose an exit node, or turn the WireGuard client on. |
 | **Checking protection…** | The router was just set to send traffic home | Wait. It says Protected only once a run proves it. |
 | **Checking…** or **Problem found, still checking…** | A run is in progress | Wait. The last result is shown below the headline. |
 | **Not verified: …** | transmog cannot prove the claim yet: no expected traffic mode, no home IP, or the IP echo services disagreed | Follow the sentence under the headline. It names the setting. |
@@ -170,6 +170,7 @@ looks at IPv4 only.
 | **Leak: traffic is leaving outside the tunnel** | Devices' traffic left through the upstream network instead of the tunnel | Check the tunnel. Read about the [kill switch](configuration.md#kill-switch). |
 | **Not protected yet: captive portal** | The network wants you to log in | Open any `http://` page on a device to get the login screen. With a tunnel, turn the exit node off first (side switch toward the dot), then back on. |
 | **No internet on the uplink** | Nothing answers through the network the router joined | Check that network. With a tunnel, turning the exit node off tells a tunnel problem from a network problem. |
+| **No internet through the tunnel** | (stock OpenWrt with a WireGuard tunnel) Nothing answers through the tunnel, which there carries the router's own traffic too, so the upstream network cannot be tested apart from it | Look at `wireguard` for the tunnel's last handshake. To log in to the upstream network, turn the WireGuard client off, log in, and turn it back on. |
 | **Not on the travel router** | (laptop) This laptop's gateway is a different router | Join the travel router's Wi-Fi. If the router is not at 192.168.8.1, set `router_lan_ip` in the laptop's config. |
 
 Health problems, such as a home server that is asleep or slow DNS, never change the headline. They
