@@ -22,6 +22,11 @@ type Report struct {
 	// tunnel found", "router: exit node 100.64.0.20, switch on").
 	ExpectedEgress string `json:"expected_egress"`
 	ExpectedSource string `json:"expected_source"`
+	// Tunnel is "other" when the router sends LAN traffic into a VPN
+	// transmog does not check, and TunnelInterface is its interface
+	// ("wgclient1"). Empty for Tailscale's tunnel or none.
+	Tunnel          string `json:"tunnel,omitempty"`
+	TunnelInterface string `json:"tunnel_interface,omitempty"`
 	// OffRouter is set when a client run happened on another router's
 	// network; travel-setup results were qualified by QualifyOffRouter.
 	// Reports written before 2026-10 call it off_beryl; both are read.

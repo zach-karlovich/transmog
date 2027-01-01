@@ -222,3 +222,35 @@ func TestParseRuleMarksUnreadSelectors(t *testing.T) {
 		t.Error("tos: not marked")
 	}
 }
+
+// Of two routes to the same prefix in one table, the lower metric wins,
+// whatever order the kernel lists them in: GL firmware keeps a blackhole
+// default at metric 254 behind each VPN client's default route.
+func TestResolvePrefersLowerMetric(t *testing.T) {
+	any := netip.MustParsePrefix("0.0.0.0/0")
+	hole := Route{Table: 1001, Dst: any, Type: RouteBlackhole, Metric: 254}
+	tunnel := Route{Table: 1001, Dst: any, Type: RouteUnicast, Dev: "wgclient1"}
+	rule := Rule{Priority: 6000, Action: ActLookup, Table: 1001, SuppressPrefixLen: -1}
+	pkt := Packet{IIF: "br-lan", Dst: netip.MustParseAddr("9.9.9.9")}
+	for _, routes := range [][]Route{{hole, tunnel}, {tunnel, hole}} {
+		if v := (Policy{Rules: []Rule{rule}, Routes: routes}).Resolve(pkt); v.Dev() != "wgclient1" {
+			t.Errorf("routes %+v: got %s", routes, v)
+		}
+	}
+	if v := (Policy{Rules: []Rule{rule}, Routes: []Route{hole}}).Resolve(pkt); !v.Blocked {
+		t.Errorf("with the tunnel's route gone the blackhole holds: got %s", v)
+	}
+}
+
+func TestParseRouteMetric(t *testing.T) {
+	// "blackhole default table 1001 metric 254"
+	hdr := []byte{2, 0, 0, 0, 252, 0, 0, byte(RouteBlackhole), 0, 0, 0, 0}
+	rt := append(append(append([]byte{}, hdr...), nlAttr(rtaTable, nlU32(1001))...), nlAttr(rtaPriority, nlU32(254))...)
+	p, err := ParsePolicy(nil, append(nlMsg(rtmNewRoute, rt), nlMsg(nlmsgDone, nil)...), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Routes) != 1 || p.Routes[0].Metric != 254 || p.Routes[0].Table != 1001 || p.Routes[0].Type != RouteBlackhole {
+		t.Errorf("got %+v", p.Routes)
+	}
+}

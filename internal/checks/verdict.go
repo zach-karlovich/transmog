@@ -12,7 +12,8 @@ package checks
 //
 // "Protected" is claimed only when a finished run proved that traffic exits
 // at home: profile home, and egress-ipv4 confirmed the home address. Direct
-// mode and "no tunnel" are never "Protected". What is measured is the
+// mode and "no tunnel" are never "Protected", and neither is a VPN transmog
+// does not check: that one is "Not verified". What is measured is the
 // router's own connection (on a laptop, the laptop's). The path of the LAN
 // devices is modeled by fail-closed and watched by lan-leak and leak-watch,
 // so the sentence under the headline says "the router's traffic" and "no
@@ -46,6 +47,7 @@ const (
 	TitlePortal     = "Not protected yet: captive portal"
 	TitleOffline    = "No internet on the uplink"
 	TitleNoTunnel   = "No tunnel: traffic exits directly"
+	TitleOtherVPN   = "Not verified: another VPN is in use"
 	TitleDirect     = "Not protected: direct mode"
 	TitleFailing    = "Not fully protected"
 	TitleOffRouter  = "Not on the travel router"
@@ -127,6 +129,14 @@ func (r Report) verdict() Verdict {
 		return Verdict{Status: Fail, Title: TitleLeak, IDs: failed}
 	case portal != "":
 		return Verdict{Status: Warn, Title: portal, IDs: append(failed, "captive-portal")}
+	case r.Tunnel == TunnelOther && (profile == config.ProfileNone || profile == config.ProfileDirect) && !r.OffRouter:
+		// The router sends LAN traffic into a VPN that no check looked
+		// at: neither "exits directly" nor "Protected" was shown.
+		v := Verdict{Status: Warn, Title: TitleOtherVPN, IDs: append(failed, warned...)}
+		if len(failed) > 0 {
+			v.Status = Fail
+		}
+		return v
 	case profile == config.ProfileNone && !r.OffRouter:
 		// Nothing to protect: the status is the security settings' own.
 		// Off the router the results describe another network, which
@@ -217,6 +227,16 @@ func (r Report) sentence(v Verdict) string {
 		s = directWhy(src)
 		if len(v.IDs) > 0 {
 			s += " Also needs a look: " + strings.Join(v.IDs, ", ") + "."
+		}
+		return s
+	case TitleOtherVPN:
+		s = "The router sends LAN traffic into a VPN that transmog does not check (" + r.TunnelInterface +
+			"), so where that traffic exits and whether any of it leaks are not verified. The router's security settings are still checked."
+		if len(v.IDs) > 0 {
+			s += " Needs a look: " + strings.Join(v.IDs, ", ") + "."
+		}
+		if len(v.Health) > 0 {
+			s = joinSentence(s, "Also needs a look, not a protection problem: "+strings.Join(v.Health, ", ")+".")
 		}
 		return s
 	case TitleNoTunnel:

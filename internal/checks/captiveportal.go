@@ -205,11 +205,16 @@ var tunnelChecks = map[string]bool{
 func IsTunnelCheck(id string) bool { return tunnelChecks[id] }
 
 // SkipTunnelChecks replaces the tunnel checks in list with a skip that says
-// no tunnel is configured.
-func SkipTunnelChecks(list []Check) {
+// no tunnel is configured, and names the VPN transmog does not check when
+// the router uses one.
+func SkipTunnelChecks(list []Check, tunnel Tunnel) {
+	reason := NoTunnelReason
+	if tunnel.Kind == TunnelOther {
+		reason += " that transmog checks: the router uses another VPN (" + tunnel.Interface + ")"
+	}
 	for i, c := range list {
 		if tunnelChecks[c.Info().ID] {
-			list[i] = Blocked{Check: c, Reason: NoTunnelReason}
+			list[i] = Blocked{Check: c, Reason: reason}
 		}
 	}
 }

@@ -20,6 +20,10 @@ runs with the old names still load. `make deploy-beryl` and friends are now `mak
 - **Works without a tunnel:** with no Tailscale exit node and no config, transmog checks the
   router's own security and privacy settings and reports the public IP traffic leaves from. The
   tunnel checks skip, saying what they need, until a tunnel is configured.
+- **Another VPN is named, not mistaken for none:** when the router sends LAN traffic into a VPN
+  transmog does not check (GL.iNet's WireGuard or OpenVPN client, or any `wg`, `tun` or `ovpn`
+  interface), the headline reads "Not verified: another VPN is in use" instead of "No tunnel:
+  traffic exits directly", and the egress checks say the address shown is the router's own.
 - **No config needed:** on the router its LAN address is found automatically (a laptop assumes the
   GL.iNet address 192.168.8.1 unless `router_lan_ip` says otherwise), and a missing or broken
   config no longer stops the service: it runs with defaults and the page says what to fix.

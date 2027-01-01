@@ -161,6 +161,7 @@ looks at IPv4 only.
 | **Protected** | A finished run proved the router's own traffic exits at your home IP, no traffic from your devices was seen leaving outside the tunnel, and no protection check had a problem | Nothing. |
 | **Protected, with warnings** | The router's traffic exits at home, but a protection check warned | Open the checks named under the headline. |
 | **No tunnel: traffic exits directly** | No tunnel is set up. The upstream network and its provider can see where traffic goes | Nothing, if that is your plan. Fix what the security line lists. To change it, see [Send traffic home](../README.md#send-traffic-home-optional). |
+| **Not verified: another VPN is in use** | The router sends LAN traffic into a VPN transmog does not check, such as the router's own WireGuard or OpenVPN client. Where that traffic exits, and whether any of it leaks, was not looked at | Nothing, if that is your plan: the router's security settings are still checked. Only a Tailscale exit node is verified. |
 | **Not protected: direct mode** | A tunnel is set up but the exit node is off (on GL.iNet, the side switch is toward the dot) | Move the switch away from the dot, or choose an exit node. |
 | **Checking protection…** | The router was just set to send traffic home | Wait. It says Protected only once a run proves it. |
 | **Checking…** or **Problem found, still checking…** | A run is in progress | Wait. The last result is shown below the headline. |

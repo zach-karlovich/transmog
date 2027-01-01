@@ -82,6 +82,14 @@ what the headline may claim.
    the router's exit node setting, so the headline reads "Not verified" until you set
    `expected_egress` or pass `--expect`.
 
+**Another VPN changes none of this.** transmog verifies a Tailscale exit node. When the router's
+routing tables send LAN traffic into some other VPN (GL.iNet's WireGuard or OpenVPN client, or any
+`wg`, `tun` or `ovpn` interface), the mode still resolves to `none` or `direct`, but the headline
+reads "Not verified: another VPN is in use" instead of saying that traffic exits directly, and the
+Mode on the page reads "other VPN". The egress checks then describe the router's own connection,
+and say so. This is read from the live routing tables, so while that VPN is down the page reads as
+it would without one.
+
 The report records the resolved mode and where it came from (for example
 `router: exit node 100.64.0.20, switch on`, or `router: tailscale disabled, tunnel configured`).
 Between runs the router follows the same rule for the page and for `leak-watch`'s pauses.

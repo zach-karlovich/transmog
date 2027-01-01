@@ -13,6 +13,8 @@ func TestInterfaceKinds(t *testing.T) {
 		{"linux", "utun3", false, true},
 		{"linux", "wg0", false, true},
 		{"linux", "tun0", false, true},
+		{"linux", "wgclient1", false, true},
+		{"linux", "ovpnclient1", false, true},
 		{"linux", "br-lan", false, false},
 		{"darwin", "utun3", true, true},
 		{"darwin", "tailscale0", true, true},
