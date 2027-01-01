@@ -279,10 +279,10 @@ over 10 MiB (10.5 MB), because router flash is small:
 
 | CPU | Size |
 |---|---|
-| arm64 | 8.4 MB |
-| armv7 | 8.9 MB |
-| amd64 | 9.1 MB |
-| mips, mipsle | 10.1 MB |
+| arm64 | 8.5 MB |
+| armv7 | 9.0 MB |
+| amd64 | 9.2 MB |
+| mips, mipsle | 10.2 MB |
 
 ## Plain Linux
 
