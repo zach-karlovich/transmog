@@ -58,21 +58,28 @@ type Report struct {
 	KillSwitch string `json:"kill_switch,omitempty"`
 }
 
-// MarshalJSON adds the verdict and the posture, computed from the results
-// as they are now (masked, if they were), so every reader of the JSON gets
-// the same headline, old stored runs included.
+// ReportSchema is the "schema" number in a report's JSON. It goes up when a
+// field is removed, renamed or changes meaning, so a script can tell that
+// what it reads is what it was written for. A new field does not change it.
+const ReportSchema = 1
+
+// MarshalJSON adds the schema number, the verdict and the posture. The last
+// two are computed from the results as they are now (masked, if they were),
+// so every reader of the JSON gets the same headline, old stored runs
+// included.
 func (r Report) MarshalJSON() ([]byte, error) {
 	type plain Report // without methods: no recursion
 	return json.Marshal(struct {
+		Schema int `json:"schema"`
 		plain
 		Verdict Verdict `json:"verdict"`
 		Posture Posture `json:"posture"`
-	}{plain(r), r.Verdict(), r.Posture()})
+	}{ReportSchema, plain(r), r.Verdict(), r.Posture()})
 }
 
 // UnmarshalJSON reads reports old and new: off_beryl and the on-beryl check
-// are the names before the router rename. verdict and posture are not read
-// back; they are computed again when needed.
+// are the names before the router rename. schema, verdict and posture are
+// not read back; the last two are computed again when needed.
 func (r *Report) UnmarshalJSON(b []byte) error {
 	type plain Report
 	var aux struct {

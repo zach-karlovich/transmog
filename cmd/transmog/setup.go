@@ -29,6 +29,7 @@ import (
 	"github.com/zach-karlovich/transmog/internal/agent"
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/paths"
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
@@ -37,11 +38,10 @@ const observerTimeout = 5 * time.Second
 
 func setupMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	path := fs.String("config", "/etc/transmog/config.json", "config file to create or update")
+	path := fs.String("config", paths.RouterConfig, "config file to create or update")
 	yes := fs.Bool("yes", false, "ask nothing: accept every discovered value and write a minimal config")
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
+	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
+		return code
 	}
 	if !platform.IsRouter() {
 		fmt.Fprintln(stderr, "setup: runs on the router (ssh root@<router> transmog setup)")

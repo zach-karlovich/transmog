@@ -18,6 +18,7 @@ import (
 	"github.com/zach-karlovich/transmog/internal/agent"
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/paths"
 	"github.com/zach-karlovich/transmog/internal/platform"
 	"github.com/zach-karlovich/transmog/internal/serve"
 	"github.com/zach-karlovich/transmog/internal/web"
@@ -75,11 +76,11 @@ type serveFlags struct {
 	listen                                  listenFlags
 }
 
-func parseServeFlags(args []string, stderr io.Writer) (serveFlags, bool) {
-	var o serveFlags
+// parseServeFlags parses and checks the flags. When ok is false serve
+// returns code: 0 after --help, 2 after a flag that is wrong.
+func parseServeFlags(args []string, stdout, stderr io.Writer) (o serveFlags, code int, ok bool) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.StringVar(&o.configPath, "config", defaultConfigPath(), "path to the config file")
+	configFlag(fs)
 	fs.StringVar(&o.expect, "expect", "", "expected egress, overrides config and tailscale: home, direct, none or auto")
 	fs.StringVar(&o.scope, "scope", "", "override scope detection: client or router")
 	fs.StringVar(&o.out, "out", "", "directory for reports (default: runs/, or /tmp/transmog on the router)")
@@ -87,30 +88,31 @@ func parseServeFlags(args []string, stderr io.Writer) (serveFlags, bool) {
 	fs.IntVar(&o.keep, "keep", -1, "number of runs to keep; 0 keeps every run (default 96 on the router, 0 elsewhere)")
 	fs.StringVar(&o.journal, "journal", "", "file for the change journal (default: /etc/transmog/journal.log on the router, memory elsewhere)")
 	fs.Var(&o.listen, "listen", "address to serve on, repeatable (default: the router's LAN and tailnet IPs on the router, 127.0.0.1 elsewhere)")
-	if err := fs.Parse(args); err != nil {
-		return o, false
+	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
+		return o, code, false
 	}
+	o.configPath, _ = configFile(fs)
 	for _, ap := range o.listen {
 		if err := serve.ValidListenAddr(ap); err != nil {
 			fmt.Fprintln(stderr, "--listen:", err)
-			return o, false
+			return o, exitUsage, false
 		}
 	}
 	if o.interval < time.Minute {
 		fmt.Fprintln(stderr, "--interval: at least 1m")
-		return o, false
+		return o, exitUsage, false
 	}
 	keepSet := false
 	fs.Visit(func(f *flag.Flag) { keepSet = keepSet || f.Name == "keep" })
 	if keepSet && o.keep < 0 {
 		fmt.Fprintln(stderr, "--keep: 0 (keep every run) or more")
-		return o, false
+		return o, exitUsage, false
 	}
 	if _, err := config.ParseProfile(o.expect); err != nil {
 		fmt.Fprintln(stderr, "--expect:", err)
-		return o, false
+		return o, exitUsage, false
 	}
-	return o, true
+	return o, exitOK, true
 }
 
 // serveConfig loads the config for serve, which never exits over it: a
@@ -123,18 +125,18 @@ func serveConfig(path string, logger *log.Logger) (*config.Config, []string) {
 	}
 	switch {
 	case err != nil:
-		logger.Printf("config error, running with defaults until it is fixed:\n%v", err)
-		return config.Default(), config.Errors(err)
+		logger.Printf("config error, running with defaults until it is fixed:\n%s", shownIn(err.Error(), path))
+		return config.Default(), shownProblems(err, path)
 	case !found:
-		logger.Printf("note: %s not found; using defaults, site-specific checks will skip", path)
+		logger.Printf("note: %s not found; using defaults, site-specific checks will skip", shown(path))
 	}
 	return cfg, nil
 }
 
-func serveMain(args []string, stderr io.Writer) int {
-	o, ok := parseServeFlags(args, stderr)
+func serveMain(args []string, stdout, stderr io.Writer) int {
+	o, code, ok := parseServeFlags(args, stdout, stderr)
 	if !ok {
-		return exitUsage
+		return code
 	}
 	configPath, expectFlag, outFlag, journalFlag := o.configPath, o.expect, o.out, o.journal
 	interval, keep, listen := o.interval, o.keep, o.listen
@@ -165,7 +167,7 @@ func serveMain(args []string, stderr io.Writer) int {
 
 	hub := serve.NewHub()
 	if journalFlag == "" && scope == checks.ScopeRouter {
-		journalFlag = "/etc/transmog/journal.log"
+		journalFlag = paths.RouterJournal
 	}
 	journal := serve.OpenJournal(journalFlag, hub)
 	var intent *serve.IntentBox // nil off the router: the page goes by each report

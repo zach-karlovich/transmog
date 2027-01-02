@@ -30,7 +30,10 @@ import (
 // Verdict is the one-line conclusion of a report.
 type Verdict struct {
 	Status Status `json:"status"`
-	Title  string `json:"title"`
+	// Code names the headline for scripts, which should match it rather
+	// than the title: a title is prose and may be reworded.
+	Code  string `json:"code"`
+	Title string `json:"title"`
 	// Sentence explains the title in plain words. Check IDs in it are
 	// written as is, so the page can link them to their rows.
 	Sentence string   `json:"sentence,omitempty"`
@@ -60,6 +63,25 @@ const (
 	TitleProtected  = "Protected"
 	directEgressPfx = "direct " // see DirectByDesign
 )
+
+// verdictCodes gives each headline its Verdict.Code. A code, once
+// released, keeps its meaning: scripts match on it.
+var verdictCodes = map[string]string{
+	TitleLeak:       "leak",
+	TitlePortal:     "portal",
+	TitleOffline:    "offline",
+	TitleNoTunnelUp: "tunnel-no-internet",
+	TitleNoTunnel:   "no-tunnel",
+	TitleOtherVPN:   "other-vpn",
+	TitleDirect:     "direct",
+	TitleFailing:    "failing",
+	TitleOffRouter:  "off-router",
+	TitleNoProfile:  "no-profile",
+	TitleNoHomeIP:   "no-home-ip",
+	TitleUnproven:   "unproven",
+	TitleWarnings:   "warnings",
+	TitleProtected:  "protected",
+}
 
 // status returns the status of one check, or "" when it is not in the report.
 func (r Report) status(id string) Status {
@@ -98,6 +120,7 @@ func (r Report) portal() string {
 // health checks that need a look.
 func (r Report) Verdict() Verdict {
 	v := r.verdict()
+	v.Code = verdictCodes[v.Title]
 	for _, res := range r.Results {
 		if res.ID != SpeedID && res.IsHealth() && (res.Status == Fail || res.Status == Warn) {
 			v.Health = append(v.Health, res.ID)

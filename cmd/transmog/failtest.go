@@ -30,6 +30,7 @@ import (
 	"github.com/zach-karlovich/transmog/internal/agent"
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/paths"
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
@@ -40,12 +41,11 @@ func failtestMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		yes        bool
 	)
 	fs := flag.NewFlagSet("failtest", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.StringVar(&configPath, "config", "/etc/transmog/config.json", "path to the config file")
+	fs.StringVar(&configPath, "config", paths.RouterConfig, "path to the config file")
 	fs.IntVar(&seconds, "seconds", 20, "how long to keep Tailscale down (5 to 120)")
 	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
+	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
+		return code
 	}
 	if seconds < 5 || seconds > 120 {
 		fmt.Fprintln(stderr, "--seconds: 5 to 120")
