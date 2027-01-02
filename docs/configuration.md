@@ -9,7 +9,12 @@ The config is a JSON file:
 | Where | File |
 |---|---|
 | On the router | `/etc/transmog/config.json` (mode 600). The installer never overwrites it unless you pass `CONFIG=file`, and then it keeps a `.bak`. |
-| On a laptop | `config.local.json` in the current directory, or `--config <file>`. `transmog run` falls back to `/etc/transmog/config.json` when there is no `config.local.json` (handy over SSH on the router). |
+| On a laptop | `--config <file>`, or the first of these that exists: `config.local.json` in the current directory, then your own `~/.config/transmog/config.json`, then `/etc/transmog/config.json`. |
+
+On macOS and Linux your own file moves with `XDG_CONFIG_HOME` when that holds an absolute path. On
+Windows it is `%AppData%\transmog\config.json`. The router never reads one: there, `transmog run`
+over SSH uses `config.local.json` in the current directory when there is one, else the installed
+file.
 
 Change it in any of three ways:
 

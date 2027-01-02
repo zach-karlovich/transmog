@@ -6,17 +6,27 @@ router. Bug reports with router details are as welcome as code.
 
 ## Build and test
 
-Needs Go (the version in `go.mod`) and make. macOS's own GNU make 3.81 works.
+Needs Go and make. macOS's own GNU make 3.81 works. `go.mod` names the compiler (`toolchain`)
+and the Makefile builds with exactly that one: a different Go fetches it the first time, and
+`GOTOOLCHAIN=local make ...` uses yours instead. `make release` and CI refuse any other.
 
 ```sh
-make test          # vet (this machine and linux/arm64), style lint, gofmt, go test -race
-make shellcheck    # the shell scripts (skipped, with a note, without shellcheck)
-make build         # bin/transmog for this machine
-make build-router  # dist/transmog-linux-{arm64,armv7,mipsle,mips,amd64}
-make release       # dist/release: one archive for every router, and SHA256SUMS
+make test            # vet (this machine, linux/arm64, windows/amd64), style lint, gofmt, go test -race
+make shellcheck      # the shell scripts (skipped, with a note, without shellcheck)
+make build           # bin/transmog for this machine
+make build-router    # dist/transmog-linux-{arm64,armv7,mipsle,mips,amd64}
+make size            # after build-router: fails when a router binary is over 10 MiB
+make build-computer  # compiles for macOS and Windows; nothing is kept
+make release         # dist/release: one archive for every router, and SHA256SUMS
 ```
 
-CI runs `make test` on Linux and macOS, the router builds, shellcheck and a secret scan.
+CI runs `make test` on Linux and macOS, the router builds and their size limit, the macOS and
+Windows compile, shellcheck and a secret scan.
+
+Two tests pin what the router does, so that work on other platforms cannot change it unnoticed:
+`TestCheckListIsPinned` (which checks run, in what order, where, and what a profile skips) and
+`TestHeadlinesArePinned` (every headline and its code). When one fails, the change is a decision:
+update the pinned list and say so in the CHANGELOG.
 
 ## Try it without a router
 

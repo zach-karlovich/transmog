@@ -14,15 +14,19 @@ Commands, the status page, the installer and building. For settings see
 | `transmog killswitch` | GL.iNet router | Apply the kill switch setting now |
 | `transmog failtest` | GL.iNet router | Stop Tailscale briefly while you browse, and report anything that leaks |
 | `transmog version` | Anywhere | Print the version |
+| `transmog help [command]` | Anywhere | Print the usage, or one command's flags |
 
-`transmog` with no arguments prints a short usage. Each command takes `-h` for its flags. Flags are
-written `--flag` or `-flag`.
+`transmog help` prints the usage, and `transmog help run` or `transmog run --help` prints one
+command's flags. Help you asked for goes to standard output and exits 0, so it can be piped to a
+pager. `transmog` with no arguments prints the usage on standard error and exits 2. An unknown
+command or a wrong flag does the same, and says what was wrong first. Flags are written `--flag`
+or `-flag`.
 
 ### `transmog run`
 
 | Flag | Default | Purpose |
 |---|---|---|
-| `--config file` | `config.local.json`, else `/etc/transmog/config.json` | Config file. A named file that does not load is an error. |
+| `--config file` | the first that exists, see [configuration.md](configuration.md) | Config file. A named file that does not load is an error. |
 | `--expect mode` | from the config | `home`, `direct`, `none` or `auto`. Overrides the config, and on a laptop is the way to say what the router should be doing. |
 | `--scope client\|router` | detected | Force laptop or router behavior. The router is detected by `/etc/openwrt_release`. |
 | `--speed` | off | Also run the speed test (about 15 s, 50 to 150 MB). |
@@ -31,6 +35,32 @@ written `--flag` or `-flag`.
 | `--out dir` | `runs/`, or `/tmp/transmog` on the router | Where the JSON report is saved. |
 
 Exit code: `0` nothing failed, `1` something failed, `2` usage or config error.
+
+**For scripts.** `--json` prints the whole report. Two of its fields are there for scripts:
+
+- `schema` is `1`. It goes up when a field is removed, renamed or changes meaning, and never when
+  one is added.
+- `verdict.code` names the headline. Match it instead of `verdict.title`, whose wording may
+  change. A code keeps its meaning once released.
+
+| `verdict.code` | Headline |
+|---|---|
+| `protected` | Protected |
+| `warnings` | Protected, with warnings |
+| `no-tunnel` | No tunnel: traffic exits directly |
+| `other-vpn` | Not verified: another VPN is in use |
+| `direct` | Not protected: direct mode |
+| `no-profile` | Not verified: traffic mode not set |
+| `no-home-ip` | Not verified: home IP not set |
+| `unproven` | Not verified: public IP not proven |
+| `failing` | Not fully protected |
+| `leak` | Leak: traffic is leaving outside the tunnel |
+| `portal` | Not protected yet: captive portal |
+| `offline` | No internet on the uplink |
+| `tunnel-no-internet` | No internet through the tunnel |
+| `off-router` | Not on the travel router |
+
+[Every headline](#every-headline) says what each one means.
 
 **From a laptop.** A laptop on the router's LAN adds checks only a client can make: its gateway,
 its own VPN, its DNS. Copy the router's config, then run with it:
@@ -50,7 +80,7 @@ cannot see the router's exit node setting, so pass `--expect`.
 
 | Flag | Default | Purpose |
 |---|---|---|
-| `--config file` | `config.local.json`, else `/etc/transmog/config.json` | Config file. One that does not load never stops the service; see [configuration.md](configuration.md#when-the-config-has-a-problem). |
+| `--config file` | as for `run` | Config file. One that does not load never stops the service; see [configuration.md](configuration.md#when-the-config-has-a-problem). |
 | `--expect mode` | auto | `home`, `direct`, `none` or `auto`. Overrides the config and Tailscale. |
 | `--scope client\|router` | detected | As for `run`. |
 | `--listen addr:port` | the router's LAN and tailnet addresses on the router, `127.0.0.1:8088` elsewhere | Where to serve the page. Repeatable; when given, it replaces the defaults. |
@@ -253,12 +283,15 @@ Works with GNU make 3.81 (macOS's own).
 |---|---|
 | `make build` | `bin/transmog` for this machine |
 | `make build-router` | `dist/transmog-linux-<arch>` for every router CPU. One CPU: `ARCHS=arm64` |
+| `make size` | The size of each router binary that is in `dist/` now, and a failure when one is over 10 MiB. It builds nothing: run `make build-router` first |
+| `make check-go` | Fail unless the compiler in use is the one `go.mod` names |
+| `make build-computer` | Compile for macOS and Windows, both CPUs, to prove they still build. Nothing is kept |
 | `make deploy ROUTER=root@<router>` | Build the router binaries and install with `install.sh`. Also takes `ARCHS=` and `INSTALL_FLAGS=--setup` |
 | `make uninstall ROUTER=root@<router>` | Remove it from the router (keeps `/etc/transmog`) |
 | `make release` | Run the tests, then build `dist/release/transmog.tar.gz` (every router binary, the installer, docs and example config) and `SHA256SUMS` |
 | `make demo` | Build and run the demo on http://127.0.0.1:8088/ |
 | `make demo-gif` | Re-record the README animation in light and dark (needs Chrome, Node 22+ and ffmpeg) |
-| `make test` | `go vet` (this machine and linux/arm64), the style lint, gofmt, and `go test -race`, with the build's tag |
+| `make test` | `go vet` (this machine, linux/arm64 and windows/amd64), the style lint, gofmt, and `go test -race`, with the build's tag |
 | `make lint` | The style lint alone: no em dashes or emoji anywhere, no en dashes in prose |
 | `make shellcheck` | shellcheck on the shell scripts (skipped, with a note, when it is not installed) |
 | `make clean` | Remove `bin/` and `dist/` |
@@ -268,14 +301,19 @@ Works with GNU make 3.81 (macOS's own).
 
 ## Building
 
-Needs Go (the version in `go.mod`) and make. Every build is `CGO_ENABLED=0`, trimmed and stripped,
-with the version from `git describe`. Dependencies are the standard library plus `golang.org/x/net`
+Needs Go and make. `go.mod` names the compiler in its `toolchain` line, and every make target
+builds with exactly that one, so that a build on your machine and a build in CI are the same
+build. A Go that is older or newer fetches it the first time; `GOTOOLCHAIN=local make ...` uses
+the installed Go instead. `make check-go` fails when the compiler in use is not the one `go.mod`
+names, and `make release` and CI both run it.
+
+Every build is `CGO_ENABLED=0`, trimmed and stripped, with the version from `git describe`. Dependencies are the standard library plus `golang.org/x/net`
 and `golang.org/x/sys`. The binary never runs other programs. It is built with the
 `nethttpomithttp2` tag, which leaves HTTP/2 out of Go's `net/http`: the page and every probe speak
 HTTP/1.1, and the tag saves about 600 KB. `make test` uses the same tag.
 
-Measured sizes for this release (1 MB is 1,000,000 bytes). `make release` fails if a binary is
-over 10 MiB (10.5 MB), because router flash is small:
+Measured sizes for this release (1 MB is 1,000,000 bytes). `make size` fails if a router binary
+is over 10 MiB (10.5 MB), because router flash is small. `make release` and every CI run call it:
 
 | CPU | Size |
 |---|---|

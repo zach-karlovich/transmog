@@ -5,7 +5,30 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
-Nothing yet.
+Groundwork for running transmog on a computer of its own, not only on the router and the laptop
+behind it. Nothing changes in which checks run, what a headline says or what an exit code means.
+
+- **Help is no longer an error:** `transmog help`, `--help` and `-h` print the usage on standard
+  output and exit 0, and `transmog help run` or `transmog run --help` does the same for one
+  command's flags. Before, all of them went to standard error with exit code 2, like a mistake. A
+  mistake still exits 2, and now says what was wrong first (`there is no "sevre" command`).
+- **Your own config file on a laptop:** without `--config` and without a `config.local.json` in
+  the current directory, a laptop reads `~/.config/transmog/config.json`
+  (`%AppData%\transmog\config.json` on Windows; on macOS and Linux an absolute
+  `XDG_CONFIG_HOME` moves it). The note about a missing config names that file.
+  `config.local.json` still wins where there is one, and the router reads what it always did.
+- **For scripts, two new fields in the JSON report:** `schema` (1) and `verdict.code`, a short
+  name for the headline such as `protected`, `warnings` or `leak`, which stays the same when a
+  headline is reworded. The list is in [docs/reference.md](docs/reference.md). Nothing is removed.
+- **The compiler is pinned:** `go.mod` names it (`toolchain go1.27.5`) and every make target
+  builds with exactly that one, so a build on your machine and a build in CI are the same build.
+  A different Go fetches it the first time; `GOTOOLCHAIN=local make ...` uses the installed one.
+  `make release` and CI refuse any other (`make check-go`).
+- **More is checked on every push:** the 10 MiB limit on router binaries (`make size`, until now
+  only at release), a compile for macOS and Windows on both CPUs (`make build-computer`), and
+  `go vet` for Windows. Two tests pin the list of checks and every headline, so that the router's
+  behavior cannot change unnoticed.
+- **`transmog version --help`** prints its usage line. It used to print the version.
 
 ## v0.3.0 (2027-01-01)
 
