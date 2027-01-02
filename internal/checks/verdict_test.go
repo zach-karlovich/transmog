@@ -2,6 +2,10 @@ package checks
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -48,7 +52,95 @@ func TestVerdict(t *testing.T) {
 		if v.Sentence == "" {
 			t.Errorf("%s: no sentence", c.name)
 		}
+		if v.Code == "" || v.Code != verdictCodes[v.Title] {
+			t.Errorf("%s: code %q for %q", c.name, v.Code, v.Title)
+		}
 	}
+}
+
+// The headlines and their codes are pinned. The page and the journal
+// compare the titles, scripts match the codes, and work on other platforms
+// must not change what the router says by accident. A difference here is a
+// decision: update the list and say so in the CHANGELOG. A code that has
+// been released keeps its meaning.
+func TestHeadlinesArePinned(t *testing.T) {
+	pinned := []struct{ code, title string }{
+		{"leak", "Leak: traffic is leaving outside the tunnel"},
+		{"portal", "Not protected yet: captive portal"},
+		{"offline", "No internet on the uplink"},
+		{"tunnel-no-internet", "No internet through the tunnel"},
+		{"no-tunnel", "No tunnel: traffic exits directly"},
+		{"other-vpn", "Not verified: another VPN is in use"},
+		{"direct", "Not protected: direct mode"},
+		{"failing", "Not fully protected"},
+		{"off-router", "Not on the travel router"},
+		{"no-profile", "Not verified: traffic mode not set"},
+		{"no-home-ip", "Not verified: home IP not set"},
+		{"unproven", "Not verified: public IP not proven"},
+		{"warnings", "Protected, with warnings"},
+		{"protected", "Protected"},
+	}
+	if len(verdictCodes) != len(pinned) {
+		t.Errorf("%d headlines have a code, %d are pinned", len(verdictCodes), len(pinned))
+	}
+	seen := map[string]bool{}
+	for _, p := range pinned {
+		if got := verdictCodes[p.title]; got != p.code {
+			t.Errorf("%q: code %q, pinned %q", p.title, got, p.code)
+		}
+		if seen[p.code] {
+			t.Errorf("code %q names two headlines", p.code)
+		}
+		seen[p.code] = true
+	}
+	// Every Title constant in verdict.go has a code. The constants are read
+	// from the source, so a headline added later cannot be forgotten here:
+	// without a code it would reach scripts as an empty string.
+	titles := titleConstants(t)
+	if len(titles) != len(pinned) {
+		t.Errorf("verdict.go declares %d Title constants, %d are pinned", len(titles), len(pinned))
+	}
+	for name, title := range titles {
+		if verdictCodes[title] == "" {
+			t.Errorf("%s (%q) has no code in verdictCodes", name, title)
+		}
+	}
+}
+
+// titleConstants reads the Title... string constants from verdict.go.
+func titleConstants(t *testing.T) map[string]string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), "verdict.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := map[string]string{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		spec, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		for i, name := range spec.Names {
+			if !strings.HasPrefix(name.Name, "Title") || i >= len(spec.Values) {
+				continue
+			}
+			lit, ok := spec.Values[i].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				t.Errorf("%s is not a plain string constant", name.Name)
+				continue
+			}
+			value, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Errorf("%s: %v", name.Name, err)
+			}
+			titles[name.Name] = value
+		}
+		return true
+	})
+	if len(titles) == 0 {
+		t.Fatal("no Title constants found in verdict.go")
+	}
+	return titles
 }
 
 // Health problems (a service down, the NAS asleep) are listed apart and
@@ -183,6 +275,11 @@ func TestReportJSON(t *testing.T) {
 	p, _ := doc["posture"].(map[string]any)
 	if v["title"] != TitleOffRouter || v["sentence"] == "" || p["title"] == nil || doc["off_router"] != true {
 		t.Fatalf("got %s", b)
+	}
+	// For scripts: the schema number comes first, and the headline has a
+	// code to match instead of its wording.
+	if doc["schema"] != float64(ReportSchema) || !strings.HasPrefix(string(b), `{"schema":1,`) || v["code"] != "off-router" {
+		t.Fatalf("schema or verdict code: %s", b)
 	}
 
 	old := `{"tool":"transmog","expected_egress":"home","off_beryl":true,"results":[{"id":"on-beryl","status":"warn"}]}`
