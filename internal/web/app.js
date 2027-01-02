@@ -1093,6 +1093,7 @@
 
   function renderPerf() {
     const section = $("perf"), rows = $("perf-rows"), meta = $("perf-meta");
+    markFit.disconnect(); // the bars are rebuilt below: stop watching the old ones
     rows.replaceChildren();
     const live = running() && running().speed ? running() : null;
     const hist = state.speed;
@@ -1198,19 +1199,34 @@
     fill.style.width = isNum(v) ? Math.min(100, (100 * v) / top).toFixed(1) + "%" : "0";
     b.appendChild(fill);
     const shown = marks.filter(([at]) => at && at <= top);
-    shown.forEach(([at, label], i) => {
+    for (const [at, label] of shown) {
       const mk = el("span", "mk");
-      const pct = (100 * at) / top;
-      mk.style.left = pct.toFixed(1) + "%";
-      // Marks closer than a label's width: only the higher one is labeled.
-      const next = shown[i + 1];
-      if (!next || (100 * next[0]) / top - pct >= 12) mk.appendChild(el("span", "mk-label", label));
+      mk.style.left = ((100 * at) / top).toFixed(1) + "%";
+      mk.appendChild(el("span", "mk-label", label));
       mk.title = label + ": " + at + " Mbps";
       b.appendChild(mk);
-    });
+    }
     b.appendChild(el("span", "top", String(top)));
+    if (shown.length > 1) markFit.observe(b);
     return b;
   }
+
+  // Labels are centered under their marks, so two marks close together
+  // would print one label over the other. How close is too close depends
+  // on the bar's width on screen, which follows the window: measure it,
+  // and where two labels would touch keep the higher mark's. The mark
+  // itself stays, with its value in the tooltip.
+  function fitMarkLabels(b) {
+    let left = Infinity; // left edge of the nearest label kept so far
+    for (const l of [...b.querySelectorAll(".mk-label")].reverse()) {
+      const r = l.getBoundingClientRect();
+      const fits = r.right + 2 <= left;
+      l.style.visibility = fits ? "" : "hidden";
+      if (fits) left = r.left;
+    }
+  }
+  // Runs when a bar is first laid out and whenever its width changes.
+  const markFit = new ResizeObserver((entries) => entries.forEach((e) => fitMarkLabels(e.target)));
 
   // Latency: solid to idle, hatched for what load adds, a mark where video
   // starts to stutter.

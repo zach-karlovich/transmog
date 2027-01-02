@@ -456,7 +456,13 @@ svg.strip { display: block; overflow: visible; }
 .perf-meta .grade.fail { color: var(--fail); }
 .perf .prow { align-items: center; padding: 0.45rem 0; }
 .perf .prow.foot { border-top: 0; padding-top: 0.1rem; }
-.perf .measure { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); align-items: center; column-gap: 0.8rem; }
+/* The bar sits beside the number while it has room to be read. In a column
+   too narrow for both (a window between phone and full width) it drops
+   under the number and takes the whole column, so it never shrinks to
+   nothing with its labels piled on one spot. */
+.perf .measure { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; }
+.perf .measure > .value { flex: 0 1 7.5rem; }
+.perf .measure > .bullet { flex: 1 1 6rem; min-width: 0; }
 .perf .num { font-size: 1.2rem; }
 .perf .unit { color: var(--muted); font-size: 0.82rem; }
 .set-in .none { color: var(--faint); font-style: italic; }
