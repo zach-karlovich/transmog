@@ -7,34 +7,73 @@ Commands, the status page, the installer and building. For settings see
 
 | Command | Where | What it does |
 |---|---|---|
-| `transmog run` | Anywhere | Run every check once, print a table, save the JSON report |
-| `transmog serve` | Router (any Linux) | Run on a schedule and serve the status page. The installed service runs this. |
+| `transmog run` | Anywhere | Check now and show the result |
+| `transmog setup` | A computer, or the router | On a computer of its own: two questions that set transmog up. On the router: discover settings and write the config, confirming each value |
+| `transmog config` | Anywhere | Show the settings in plain words, and where the file is. Contacts nothing |
+| `transmog serve` | Router (any Linux), or a laptop behind it | Run on a schedule and serve the status page. The installed service runs this. |
 | `transmog demo` | Anywhere | The status page with a made-up router; nothing is probed |
-| `transmog setup [--yes]` | Router | Discover settings and write the config, confirming each value |
 | `transmog killswitch` | GL.iNet router | Apply the kill switch setting now |
 | `transmog failtest` | GL.iNet router | Stop Tailscale briefly while you browse, and report anything that leaks |
 | `transmog version` | Anywhere | Print the version |
-| `transmog help [command]` | Anywhere | Print the usage, or one command's flags |
+| `transmog help` | Anywhere | Explain a command, a topic or a headline |
 
-`transmog help` prints the usage, and `transmog help run` or `transmog run --help` prints one
-command's flags. Help you asked for goes to standard output and exits 0, so it can be piped to a
-pager. `transmog` with no arguments prints the usage on standard error and exits 2. An unknown
-command or a wrong flag does the same, and says what was wrong first. Flags are written `--flag`
-or `-flag`.
+**Three modes.** What `transmog run` checks depends on where it runs, and it works that out each
+time:
+
+1. On an OpenWrt router: the router.
+2. Elsewhere, when the settings name a travel router (`router_lan_ip` or `router_mac`): that
+   router's network, from the laptop behind it.
+3. Otherwise: this computer on its own, with its VPN or exit node. See
+   [On a computer of its own](#on-a-computer-of-its-own).
+
+`--scope` overrides it, and `transmog run -v` on a computer says which mode was chosen and why.
+
+**Help** is part of the program and needs no network:
+
+| Command | Prints |
+|---|---|
+| `transmog help` | What transmog is, its commands and its topics, on one screen. Commands that do not work where you are (the router's, on a Mac) are left out |
+| `transmog help run`, or `transmog run --help` | One command: what it does, its options, examples |
+| `transmog help headlines` | Every headline of this mode, with the name scripts match |
+| `transmog help checks` | What each row checks, and on a computer what a pass does not prove |
+| `transmog help settings` | Every line of the settings file, with an example |
+| `transmog help scripts` | Exit codes and the JSON |
+| `transmog help privacy` | Everything transmog contacts, and why |
+| `transmog help untunneled`, and so on | One headline, by its name: what it means, what to do, what decides it. A result that is not green ends by naming this command |
+
+Help you asked for goes to standard output and exits 0, so it can be piped to a pager. `transmog`
+with nothing after it prints the same first page on standard error, exits 2 and checks nothing. A
+mistake gets two lines on standard error and exits 2: what was wrong, with a suggestion when a
+command or option was mistyped (`there is no "rnu" command. Did you mean "run"?`), and where its
+help is. A stray word after a command is a mistake too, so `transmog run help` no longer starts a
+run. Options are written `--option` or `-option`.
 
 ### `transmog run`
 
-| Flag | Default | Purpose |
+| Option | Default | Purpose |
 |---|---|---|
-| `--config file` | the first that exists, see [configuration.md](configuration.md) | Config file. A named file that does not load is an error. |
-| `--expect mode` | from the config | `home`, `direct`, `none` or `auto`. Overrides the config, and on a laptop is the way to say what the router should be doing. |
-| `--scope client\|router` | detected | Force laptop or router behavior. The router is detected by `/etc/openwrt_release`. |
+| `-v`, `--verbose` | off | Every detail line, including for passing checks. On a computer of its own, also each row's internal name and why this mode was chosen. |
+| `-q`, `--quiet` | off | Print only the headline, on one line. |
+| `--json` | off | Print the JSON report instead of the screen. It is saved to a file only with `--out`. |
 | `--speed` | off | Also run the speed test (about 15 s, 50 to 150 MB). |
-| `-v` | off | Every detail line, including for passing checks. |
-| `--json` | off | Print the JSON report instead of the table. It is saved to a file only with `--out`. |
-| `--out dir` | `runs/`, or `/tmp/transmog` on the router | Where the JSON report is saved. |
+| `--out dir` | `runs/`, or `/tmp/transmog` on the router; none on a computer of its own | Where the JSON report is saved. A computer of its own saves nothing unless this is given. |
+| `--config file` | the first that exists, see [configuration.md](configuration.md) | Settings file. A named file that does not load is an error. On a computer of its own so is a named file that does not exist, and any settings file that does not load: the settings say what was approved, so without them there is nothing to judge with. |
+| `--expect mode` | from the settings | `home`, `direct`, `none` or `auto`. Overrides the settings, and on a laptop behind the router is the way to say what the router should be doing. |
+| `--scope computer\|client\|router` | worked out | Force one of the three modes. The router is detected by `/etc/openwrt_release`. |
 
-Exit code: `0` nothing failed, `1` something failed, `2` usage or config error.
+**Exit codes** follow the color of the headline, in every mode, so a script does not have to read
+the text:
+
+| Code | Means |
+|---|---|
+| `0` | Green: Protected, or no tunnel expected and nothing wrong |
+| `1` | Red: not protected |
+| `3` | Amber: not verified, off on purpose, or protected with warnings |
+| `2` | Could not run: a wrong option, or settings that do not load |
+
+Amber is not `0` on purpose: a result that was not proven should not read as success. Through
+0.3.0 the code was `1` when any check failed and `0` otherwise, so a script that tests for `0`
+now stops on amber too. `transmog run -q || echo "check the VPN"` is the shortest use of it.
 
 **For scripts.** `--json` prints the whole report. Two of its fields are there for scripts:
 
@@ -59,6 +98,15 @@ Exit code: `0` nothing failed, `1` something failed, `2` usage or config error.
 | `offline` | No internet on the uplink |
 | `tunnel-no-internet` | No internet through the tunnel |
 | `off-router` | Not on the travel router |
+| `route-unknown` | Not verified: cannot tell whether the default route is a tunnel |
+| `no-tunnel-here` | No tunnel on this computer's default route |
+| `untunneled` | Not protected: default route is not tunneled |
+| `exit-unapproved` | Not protected: exit is not an address you approved |
+| `ipv6-unapproved` | Not protected: IPv6 exits at an address you did not approve |
+| `exit-unpinned` | Not verified: no exit address approved yet |
+
+The last six appear only on a computer of its own. `transmog help headlines` lists the ones of the
+mode you are in, and `transmog help <code>` explains one.
 
 [Every headline](#every-headline) says what each one means.
 
@@ -76,7 +124,65 @@ the travel router"; set `router_mac` to verify which router it is (see
 [configuration.md](configuration.md#the-routers-address)). A laptop
 cannot see the router's exit node setting, so pass `--expect`.
 
+### On a computer of its own
+
+A Mac or a Linux computer with no travel router in its settings is judged on its own: does its
+traffic really leave through your VPN or exit node? Built from a checkout (`make build`); the
+Homebrew package comes with 0.4.0. On Windows it builds but has not been run: the route reads as
+"Not verified" there until transmog can classify Windows interfaces.
+
+**The first run.** `transmog run` with no settings file, at a terminal, first says what transmog
+is and offers setup, before anything is sent over the network. "Not now" is remembered as a
+settings file with nothing approved in it, so the question is asked once. Closing the input
+without an answer (Ctrl-D) checks nothing and saves nothing, and the question comes back next
+time. A script, a pipe, `--json` and `-q` never get a question.
+
+**Settings that do not load stop the run** (exit code 2, with each problem named). The settings
+say which mode this is and what you approved; judged without them, a computer whose file says "a
+tunnel must be up" would read "no tunnel expected". The router, and a run with `--scope client`,
+go on with the defaults as before.
+
+**`transmog setup`** looks at the connection and asks two questions: whether to approve the
+address your traffic comes out at, and whether the DNS resolver that answers is the one you
+expect. You do not have to know either address. Turn your VPN or exit node on first, and setup
+shows what it sees; what you need to know is only whether the VPN that is on is the one you use.
+The resolver is shown as the internet sees it, at its public address: a Pi-hole or router that
+does the lookups itself shows up at the public address of its network, and one that passes them
+on to a DNS service shows up at that service's address. At each question `?` explains how to
+decide and `s` skips. Each answer is a typed letter; Enter
+alone approves nothing. It then writes the settings file
+(`~/.config/transmog/config.json`, readable by you only) and checks again. Run it again when your
+VPN or its address changes: it shows what is approved, adds to it or replaces it, and keeps a copy
+of the settings as they were beside the new ones as `config.json.bak`. A settings file that is a
+link stays a link, and one it cannot read or load is left alone. While your traffic is not going
+into a tunnel it offers no exit address to approve, because that address would be your own connection;
+you can turn the VPN on and have it look again, or type the VPN's address yourself. It always
+needs a person at a terminal.
+
+**`transmog config`** shows what is approved and where the file is.
+
+**Help** is `transmog help`, then `transmog help run` for a command, a topic or a headline. The
+other way round works too: `transmog run help` and `transmog run --help` show the same page.
+
+**Color.** On a terminal, questions and headings are bold, what you can type has a color of its
+own, and the marks are green, amber and red. In a pipe or a file, with `NO_COLOR` set or with
+`TERM=dumb`, there is none. No word, mark or space depends on it.
+
+**The result** opens with the headline, then a sentence, then one row per check, named as the
+status page names them, and ends with what to do when something needs doing. It fits one screen
+of 80 columns. "Protected" is claimed only when the default route leads into a tunnel, two services
+agree on an exit address you approved, over TCP and over UDP, and IPv6 has no route or comes out at
+an approved address too. Every green result says what it does not cover: apps set to bypass the
+VPN, and what happens if the tunnel drops. [checks.md](checks.md#on-a-computer-of-its-own) says
+what each row proves.
+
+**Not there yet:** `transmog serve` and the status page (0.5.0), reading Tailscale's own state on
+the Mac (0.4.1), and a menu bar icon.
+
 ### `transmog serve`
+
+On a computer of its own `serve` does not start yet and says so; the page for computers comes with
+0.5.0. Behind a travel router, name the router in the settings or pass `--scope client`.
 
 | Flag | Default | Purpose |
 |---|---|---|
@@ -110,17 +216,24 @@ It serves the real page and API with a day of made-up history. Runs and speed te
 
 ### `transmog setup`
 
-Runs on the router. It discovers the LAN address and MAC, and with Tailscale up the exit node, your
+On a computer of its own, see [above](#on-a-computer-of-its-own). On the router it discovers the LAN address and MAC, and with Tailscale up the exit node, your
 home IP (while the exit node is on) and a Plex server (by asking online tailnet devices for Plex's
 identity), then asks you to confirm each one. An existing config is the starting point, and
 anything setup does not manage is kept. The result must load before it replaces the file.
 
 | Flag | Default | Purpose |
 |---|---|---|
-| `--config file` | `/etc/transmog/config.json` | The file to create or update. |
-| `--yes` | off | Ask nothing: accept every discovered value. |
+| `--config file` | `/etc/transmog/config.json` on the router, elsewhere the file `run` reads | The file to create or update. |
+| `--yes` | off | On the router: ask nothing, and accept every discovered value. Refused on a computer, where setup asks before it approves anything. |
 
 `sh install.sh --setup` runs it for you after installing.
+
+### `transmog config`
+
+Prints where the settings file is and what it says, in the words of the result screen: on a
+computer of its own the approved exit addresses and resolvers, on the router the home IP, the exit
+node and the home server. It contacts nothing. Settings that do not load are listed with what is
+wrong, and the exit code is 2. Option: `--config file`.
 
 ### `transmog killswitch` and `transmog failtest`
 

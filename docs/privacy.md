@@ -15,6 +15,14 @@ minutes, when the uplink, the tunnel or the exit node setting changes, after a s
 seconds after any run that found a login page in the way or no internet on the uplink, and when
 someone presses Run checks on the page. `transmog run` on a laptop runs once.
 
+On a computer of its own (no travel router in its settings), a run contacts only the public
+services in the next two sections: the two login-page probes, the IPv4 echo services, the IPv6
+ones when there is an IPv6 route, the three STUN servers, and the `whoami.akamai.net` lookup. The
+ad and Private Relay names are looked up only with `dns.expect_filtered`. It contacts no router
+and no tailnet device, and sends no load test. `transmog setup` there makes the echo requests and
+the `whoami.akamai.net` lookup once, before it asks anything, and the first run says so before it
+offers setup. `transmog help privacy` prints this list from the values the checks use.
+
 ## Public services, on every run
 
 | Destination | What is sent | Why |
@@ -135,8 +143,14 @@ On the router:
 | `/tmp/transmog/speed.json` (RAM) | Speed test results and which network each was measured on. | The last 48 tests | Until reboot. |
 | System log (`logread`) | Start-up and warning lines. | OpenWrt's log buffer | Until reboot. |
 
-On a laptop, `transmog run` writes each report as JSON to `runs/` in the current directory (or
-`--out`), and keeps nothing else.
+On a laptop behind the router, `transmog run` writes each report as JSON to `runs/` in the current
+directory (or `--out`), and keeps nothing else.
+
+On a computer of its own, `transmog run` writes no report unless `--out` is given. The only file
+is the settings file, `~/.config/transmog/config.json` (mode 600, in a folder only you can read),
+which holds what you approved: the exit addresses and the resolver ranges. `transmog setup` keeps
+the settings as they were beside it as `config.json.bak`. Nothing else is stored, and nothing is
+logged.
 
 To wipe everything: `sh install.sh --uninstall`, then `rm -rf /etc/transmog` on the router, and
 reboot to clear `/tmp`.

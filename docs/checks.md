@@ -228,6 +228,58 @@ A speed test moves 50 to 150 MB, so it never runs on a schedule, and the page al
 - **Not GL.iNet firmware:** `remote-access` and `firmware` skip. The traffic mode comes from Tailscale,
   or from a WireGuard interface's own settings, instead of GL's, and there is no side switch.
 
+## On a computer of its own
+
+A Mac or Linux computer whose settings name no travel router is judged on its own
+([reference.md](reference.md#on-a-computer-of-its-own)). It gets a short list of rows, and none of
+the router's. "Approved" means an address in `exit_ips` (or `home_ip`, `home_ipv6_prefix`), which
+`transmog setup` writes.
+
+| Row | ID | A pass proves | A pass does not prove |
+|---|---|---|---|
+| Wi-Fi login page | `captive-portal` | Two services, Apple's and Google's, answered untouched, so nothing is in the way. Behind a login page, or with no internet, every other row that needs the internet is skipped with that reason | That no login page is waiting while a VPN is on: from inside a tunnel the network underneath cannot be seen |
+| Default route | `tunnel-route` | The routing table sends traffic for the internet into a tunnel: on macOS an interface the system names `utun` or `ipsec`, on Linux a WireGuard or tun device. Two addresses are looked up, one in each half of the address space, so a VPN that took only half is caught as a split. Nothing is sent over the network | That every app follows the default route (an app can be set to bypass a VPN, or bind to the Wi-Fi interface), or what happens if the tunnel drops |
+| Public IP | `egress-ipv4` | The route is a tunnel, each request to a service left this computer by that tunnel's interface, and at least two of three services, run by different operators, saw your traffic arrive from an address you approved | Anything about traffic that does not follow the default route |
+| Public IP for UDP | `egress-udp` | The same over UDP (STUN), asked of three other services | The same |
+| IPv6 | `egress-ipv6` | IPv6 cannot go around the tunnel: there is no IPv6 route, or the tunnel takes IPv6 and drops it, or it comes out at an approved address | That it stays so: a network that hands out IPv6 later changes the answer |
+| DNS resolver | `dns-resolver` | The resolver that asks the internet on this computer's behalf is one you approved (`dns.resolver_cidrs`) | That lookups reach it privately, or what a browser with its own encrypted DNS does |
+| Ad blocking | `dns-sinkhole` | Only with `dns.expect_filtered`: known ad domains are blocked while an ordinary name resolves | That every ad domain is blocked |
+| iCloud Private Relay | `private-relay` | Only with `dns.expect_filtered`: your DNS blocks Private Relay's two names | Anything about this Mac's own Private Relay setting |
+| Clock | `clock` | This clock is within a minute of the services' | |
+| Speed | `speed` | Only with `--speed`: what was measured | |
+
+How the rows are judged:
+
+- **No pass without a tunnel.** At home with the VPN off, your address is the approved one and the
+  rows still do not pass, because the route is not a tunnel. That is the false pass the Default
+  route row exists to stop.
+- **Tailscale's tunnel is named.** On a Mac every VPN's interface is called `utun` and a number.
+  When the interface holds an address from the range Tailscale numbers its devices from, the rows
+  say "utun4, Tailscale", and a Tailscale that is up without an exit node is said that way. It is
+  read from this computer's own interfaces, nothing is sent for it, and no row is judged by it.
+- **An interface transmog cannot classify is never a tunnel.** The headline is then "Not verified".
+  An interface named `ppp` is never classified, because a VPN and a plain internet line both use
+  that name. Neither is a Linux tap device, which is also the only network of many containers and
+  virtual machines. Windows interfaces are not classified yet.
+- **The answers are tied to the tunnel.** The routing table is read for a few sample addresses, and
+  a VPN set to carry only some destinations could carry exactly those. So each answer from a
+  service counts as "through the tunnel" only when its own connection left from the tunnel's
+  interface. One that did not makes the route a split: "Not verified", never a pass. Setup applies
+  the same rule before it offers an address.
+- **IPv6 that goes around the tunnel is red**, whether or not anything is approved yet.
+- **`dns-resolver` warns and never fails** on a computer: the resolver that answers changes with
+  the network you are on, and a wrong one is reported, not blocked. With nothing approved it shows
+  who answered: as a warning when a tunnel is in use or expected, and without judging it when no
+  tunnel is expected.
+- **Clock, Ad blocking, iCloud Private Relay and Speed never change the headline.**
+- **What is expected** is worked out on every run: `expected_egress` or `--expect` when set; else a
+  tunnel on the default route is judged; else, with an exit address approved (IPv4 or IPv6), the
+  tunnel counts as off (amber, "default route is not tunneled"); else no tunnel is expected (green, "No tunnel on
+  this computer's default route", which claims nothing either way). Set `expected_egress` to `home`
+  to make a missing tunnel a failure.
+- **Nothing is tried twice.** The 10 second recheck is the router's; a run on a computer is one
+  pass.
+
 ## The rules behind them
 
 - **No pass without proof.** Every pass is backed by a positive control: something that shows the
