@@ -29,6 +29,11 @@ behind it. Nothing changes in which checks run, what a headline says or what an 
   `go vet` for Windows. Two tests pin the list of checks and every headline, so that the router's
   behavior cannot change unnoticed.
 - **`transmog version --help`** prints its usage line. It used to print the version.
+- **Speed bar labels no longer overlap:** in a window between phone and full width (about 705 to
+  850 px) the bar had no room left, so "1080p" printed over "4K" and the scale ran into the history
+  chart. The bar now drops under the number when its column is narrow. The labels are also measured
+  on screen: when two marks are too close for both labels, only the higher one is labeled, at any
+  width. Before, a fast link could overlap them on a phone.
 
 ## v0.3.0 (2027-01-01)
 
