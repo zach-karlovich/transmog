@@ -136,8 +136,8 @@ var (
 	}
 	helpResolver = []string{
 		`A DNS resolver turns the names of sites into addresses, so whoever runs it sees every site this computer looks up. Once one is approved, transmog warns when another answers, a hotel network's for example.`,
-		`transmog sees the resolver the way the internet does, at its public address. A Pi-hole or router that does the lookups itself shows up at the public address of its network, which at home is your home's. One that passes them on to a service such as Cloudflare or Quad9 shows up at that service's address.`,
-		`Answer y if that is the resolver you expect. It is approved as a range, because a resolver answers from several addresses close together.`,
+		`transmog sees the resolver the way the internet does, at its public address, and says what that address shows. The same address as your exit: it runs on your exit's network, a Pi-hole or a router there. This computer's own address: this computer does the lookups itself. The same public address as this computer, or on its network: a machine in this network does. No words: a service elsewhere, such as Cloudflare or Quad9. A resolver that uses IPv4 and IPv6 shows up at an address of each.`,
+		`Answer y if that is the resolver you expect. One in your own network or at your exit is approved at that address alone. When the address changes, "transmog run" shows the new one beside the approved one and setup asks again. A service elsewhere is approved as a range, because it answers from several addresses close together.`,
 		`Answer s if you are not sure. "transmog run" then shows the resolver without judging it, and the best headline is "Protected, with warnings".`,
 	}
 )
@@ -314,13 +314,15 @@ func (a asker) askExit(now agent.ExitNow, look func() agent.ExitNow, have []stri
 		case hop.State == checks.RouteDirect:
 			text := "Right now your traffic does not go into a tunnel. It leaves through " + hop.Via()
 			if now.V4.Addr.IsValid() {
-				text += " and comes out at " + now.V4.Addr.String() + ". That is most likely your own connection, not your VPN."
+				text += " and comes out at " + now.V4.Addr.String() + ", most likely this network's own address."
 			} else {
 				text += "."
 			}
 			a.para(text)
 			a.blank()
-			opts = []option{{"r", "I have turned the VPN on: look again"}, {"e", "enter the VPN's address myself"}, {"s", "skip for now"}}
+			// Not every computer has a VPN: one at home may only want its
+			// resolver watched. Skipping is an answer, not an omission.
+			opts = []option{{"r", "my VPN is on now: look again"}, {"e", "enter the VPN's address myself"}, {"s", "skip: no VPN on this computer, or not now"}}
 		case hop.State == checks.RouteNone:
 			a.para("Right now this computer has no route to the internet, so there is nothing to look at.")
 			a.blank()
@@ -357,9 +359,9 @@ func (a asker) askResolver(now agent.ExitNow, have []string, approved []netip.Pr
 			a.blank()
 		}
 		var opts []option
-		var offer netip.Prefix
+		var offers, fresh []netip.Prefix
 		switch {
-		case !now.Resolver.IsValid():
+		case len(now.Resolvers) == 0:
 			why := ""
 			if now.ResolverErr != nil {
 				why = because(now.ResolverErr.Error())
@@ -368,41 +370,61 @@ func (a asker) askResolver(now agent.ExitNow, have []string, approved []netip.Pr
 			a.blank()
 			opts = []option{{"e", "enter the resolver's address or range myself"}, {"s", "skip for now"}}
 		default:
-			offer = checks.ResolverRange(now.Resolver)
-			tunnel := now.Route.V4.State == checks.RouteTunnel
-			// One fact a person can use without knowing any address: a
-			// resolver seen at the exit's own address runs on the exit's
-			// network. transmog sees it from outside, so a Pi-hole at home
-			// shows up at the home's public address.
-			atExit := tunnel && (now.Resolver == now.V4.Addr || now.Resolver == now.V6.Addr)
-			a.para("Right now your lookups are done by a resolver at")
+			// One fact a person can use without knowing any address: where
+			// the resolver sits. transmog sees it from outside, so a
+			// Pi-hole at home shows up at the home's public address, and a
+			// computer that does its own lookups at its own.
+			place, width := "", 0
+			for _, r := range now.Resolvers {
+				offers = append(offers, resolverOffer(now, r))
+				if !checks.Pins(approved).Contains(r) {
+					fresh = append(fresh, resolverOffer(now, r))
+				}
+				width = max(width, len(r.String()))
+				if p, _ := resolverPlace(now, r); place == "" || p == "here" {
+					place = p
+				}
+			}
+			at := "Right now your lookups are done by a resolver at"
+			if len(now.Resolvers) > 1 {
+				at = "Right now your lookups are done by a resolver that uses IPv4 and IPv6, at"
+			}
+			a.para(at)
 			a.blank()
-			if atExit {
-				a.shown(now.Resolver.String(), "the same address as your exit")
-			} else {
-				a.shown(now.Resolver.String(), "")
+			for _, r := range now.Resolvers {
+				_, note := resolverPlace(now, r)
+				a.shown(r.String()+strings.Repeat(" ", width-len(r.String())), note)
 			}
 			a.blank()
-			expect := "If that is the one you expect, approve it."
+			// The words beside an address say where it sits, and that is
+			// all a person needs to decide; "?" has the rest. A sentence is
+			// spent only where the address says nothing.
+			hint := ""
 			switch {
-			case atExit:
-				expect = "So it runs on your exit's own network: a Pi-hole or a router there, for example. " + expect
-			case !tunnel:
-				expect = "Your traffic is not going into a tunnel right now, so this may not be the resolver your VPN uses. " + expect
+			case place != "":
+			case now.Route.V4.State != checks.RouteTunnel:
+				hint = "If you use a VPN, a different resolver may answer while it is on."
+			default:
+				hint = "If that is the one you expect, approve it."
 			}
-			as := ", as " + offer.String()
+			// "as" names a range wider than the address shown; an address
+			// approved as itself needs no words.
+			as := ""
+			if !slices.ContainsFunc(fresh, netip.Prefix.IsSingleIP) || len(fresh) > 1 {
+				as = ", as " + strings.Join(checks.Pins(fresh).Strings(), " and ")
+			}
+			if len(fresh) > 0 && hint != "" {
+				a.para(hint)
+				a.blank()
+			}
 			switch {
-			case checks.Pins(approved).Contains(now.Resolver):
+			case len(fresh) == 0:
 				a.para("That is already approved.")
 				a.blank()
 				opts = []option{{"e", "enter another address or range"}, {"s", "skip: keep what is approved"}}
 			case len(have) == 0:
-				a.para(expect)
-				a.blank()
 				opts = []option{{"y", "approve it" + as}, {"e", "enter a different address or range"}, {"s", "skip for now"}}
 			default:
-				a.para(expect)
-				a.blank()
 				opts = []option{
 					{"y", "approve it too" + as},
 					{"o", "approve only it: drop " + strings.Join(have, ", ")},
@@ -414,9 +436,9 @@ func (a asker) askResolver(now agent.ExitNow, have []string, approved []netip.Pr
 
 		switch a.choose(opts, helpResolver...) {
 		case "y":
-			return addAll(have, offer.String()), true
+			return addAll(have, ranges(fresh)...), true
 		case "o":
-			return []string{offer.String()}, true
+			return ranges(offers), true
 		case "e":
 			if value, ok := a.enter(resolverEntry); ok {
 				return addAll(have, value), true
@@ -451,6 +473,68 @@ func (a asker) addresses(now agent.ExitNow, offered []netip.Prefix) {
 	if len(offered) > 1 {
 		a.shown(now.V6.Addr.String(), pad(now.V6.Addr)+fmt.Sprintf("IPv6, %d of %d agree", now.V6.Agree, now.V6.Asked))
 	}
+}
+
+// resolverPlace says where a resolver sits, as far as its address alone
+// can: at the exit, on this computer ("here") or inside this network, with
+// the few words shown next to the address. Both are empty when the address
+// says nothing. It is an aid to the person deciding, never a verdict.
+func resolverPlace(now agent.ExitNow, r netip.Addr) (place, note string) {
+	direct4 := now.Route.V4.State == checks.RouteDirect
+	direct6 := now.Route.V6.State == checks.RouteDirect
+	switch {
+	case now.Route.V4.State == checks.RouteTunnel:
+		if r == now.V4.Addr || r == now.V6.Addr {
+			return "exit", "the same address as your exit"
+		}
+	case r.Is6() && direct6 && r == now.V6.Addr:
+		// No address translation stands between an IPv6 address and the
+		// machine that holds it.
+		return "here", "this computer's own address"
+	case r.Is4() && direct4 && r == now.V4.Addr:
+		return "network", "the same public address as this computer"
+	case r.Is6() && direct6 && now.V6.Addr.IsValid() && sameSubnet(r, now.V6.Addr):
+		return "network", "on this computer's own network"
+	}
+	return "", ""
+}
+
+// resolverOffer is the range approved for a resolver seen at r. One whose
+// place is known is approved as narrowly as its address allows: the one
+// IPv4 address, or the IPv6 network it is in (an IPv6 address changes
+// within its network). When that changes, the next run shows the new
+// address beside the approved one and setup asks again: a change of
+// resolver is what this check is for, so it is put to the person, not
+// absorbed by a wide range. A resolver elsewhere is a service that answers
+// from many addresses close together, and keeps the wider range.
+func resolverOffer(now agent.ExitNow, r netip.Addr) netip.Prefix {
+	if place, _ := resolverPlace(now, r); place != "" {
+		bits := r.BitLen()
+		if r.Is6() {
+			bits = 64
+		}
+		if p, err := r.Prefix(bits); err == nil {
+			return p
+		}
+	}
+	return checks.ResolverRange(r)
+}
+
+// ranges writes prefixes the way the settings file holds them: always with
+// their length, a single address too.
+func ranges(ps []netip.Prefix) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p.String()
+	}
+	return out
+}
+
+// sameSubnet reports whether two IPv6 addresses share their first 64 bits,
+// the part that names one network.
+func sameSubnet(a, b netip.Addr) bool {
+	p, err := a.Prefix(64)
+	return err == nil && p.Contains(b)
 }
 
 // because is " (reason)", or nothing without one.

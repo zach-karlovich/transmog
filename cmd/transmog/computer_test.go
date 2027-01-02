@@ -35,13 +35,13 @@ func seenAt(addr string) checks.Seen {
 // vpnOn is a computer whose traffic goes into a tunnel and comes out at
 // 203.0.113.7, with DNS answered from 198.51.100.53.
 func vpnOn() agent.ExitNow {
-	return agent.ExitNow{Route: viaTunnel, V4: seenAt("203.0.113.7"), Resolver: netip.MustParseAddr("198.51.100.53")}
+	return agent.ExitNow{Route: viaTunnel, V4: seenAt("203.0.113.7"), Resolvers: []netip.Addr{netip.MustParseAddr("198.51.100.53")}}
 }
 
 // vpnOff is the same computer with the VPN off: it leaves through Wi-Fi
 // and comes out at its own connection's address.
 func vpnOff() agent.ExitNow {
-	return agent.ExitNow{Route: viaWiFi, V4: seenAt("198.51.100.24"), Resolver: netip.MustParseAddr("198.51.100.53")}
+	return agent.ExitNow{Route: viaWiFi, V4: seenAt("198.51.100.24"), Resolvers: []netip.Addr{netip.MustParseAddr("198.51.100.53")}}
 }
 
 // home gives the test a home folder and a current folder of its own, and
@@ -209,8 +209,9 @@ func TestSetupExplainsHowToDecide(t *testing.T) {
 		"You do not need to recognize the number: with an exit node at home it is your home's own address.",
 		"Answer s if you are not sure. Nothing is approved",
 		"Once one is approved, transmog warns when another answers",
-		"transmog sees the resolver the way the internet does, at its public address.",
-		"A Pi-hole or router that does the lookups itself shows up at the public address of its network",
+		"transmog sees the resolver the way the internet does, at its public address, and says what that address shows.",
+		"This computer's own address: this computer does the lookups itself.",
+		`When the address changes, "transmog run" shows the new one beside the approved one and setup asks again.`,
 		`the best headline is "Protected, with warnings"`,
 	} {
 		if !strings.Contains(flat, want) {
@@ -245,16 +246,16 @@ func TestSetupExplainsHowToDecide(t *testing.T) {
 func TestSetupNamesWhatItCan(t *testing.T) {
 	now := vpnOn()
 	now.Route.V4.Software = "Tailscale"
-	now.Resolver = now.V4.Addr
+	now.Resolvers = []netip.Addr{now.V4.Addr}
 	sees(t, now)
 	out, _, _, _ := setup(t, home(t), "s\ns\n")
 	flat := strings.Join(strings.Fields(out), " ")
 	for _, want := range []string{
 		"Right now it goes into Tailscale (utun4) and comes out at",
 		"If that is the exit node you use, approve it.",
-		"203.0.113.7 the same address as your exit",
-		"So it runs on your exit's own network: a Pi-hole or a router there, for example. If that is the one you expect, approve it.",
-		"y approve it, as 203.0.113.0/24",
+		// The words beside the address are the explanation: no sentence
+		// repeats them, and an address approved as itself needs no "as".
+		"203.0.113.7 the same address as your exit y approve it e enter",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the screen lacks %q:\n%s", want, out)
@@ -265,12 +266,117 @@ func TestSetupNamesWhatItCan(t *testing.T) {
 	// With the VPN off that address is this network's own, and nothing is
 	// said about an exit.
 	off := vpnOff()
-	off.Resolver = off.V4.Addr
+	off.Resolvers = []netip.Addr{off.V4.Addr}
 	sees(t, off)
 	out, _, _, _ = setup(t, home(t), "s\ns\n")
 	if strings.Contains(out, "exit's own network") || strings.Contains(out, "same address as your exit") {
 		t.Errorf("no tunnel, so no exit to speak of:\n%s", out)
 	}
+}
+
+// A computer with no VPN of its own is a case, not a mistake: a server at
+// home, say, whose owner wants its resolver watched. Setup does not talk to
+// it about a VPN it does not have, and says what the resolver's address
+// shows: the computer's own IPv6 address means it does its own lookups.
+func TestSetupOnAComputerThatDoesItsOwnLookups(t *testing.T) {
+	wired := checks.Route{
+		V4: checks.Hop{State: checks.RouteDirect, Interface: "eth0", Link: "ethernet"},
+		V6: checks.Hop{State: checks.RouteDirect, Interface: "eth0", Link: "ethernet"},
+	}
+	own := netip.MustParseAddr("2001:db8:1:2::7")
+	now := agent.ExitNow{Route: wired, V4: seenAt("198.51.100.24"), V6: checks.Seen{Addr: own, Agree: 2, Asked: 2}, Resolvers: []netip.Addr{own}}
+	path := home(t)
+	sees(t, now)
+	out, _, saved, _ := setup(t, path, "s\ny\n")
+	for _, want := range []string{
+		"            s  skip: no VPN on this computer, or not now\n",
+		// The words beside the address say it; no sentence follows. It is
+		// approved as its own network, not as a range that holds others.
+		"              2001:db8:1:2::7     this computer's own address\n" +
+			"\n" +
+			"            y  approve it, as 2001:db8:1:2::/64\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the screen lacks:\n%s\ngot:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "while it is on") {
+		t.Errorf("a resolver on this computer is the same one with a VPN on or off:\n%s", out)
+	}
+	if !saved {
+		t.Fatalf("not saved:\n%s", out)
+	}
+	wantList(t, settings(t, path), []string{"2001:db8:1:2::/64"}, "dns", "resolver_cidrs")
+	fits(t, "setup without a VPN", out, false)
+
+	// The same resolver on another machine of this network: the same public
+	// IPv4 address, approved alone, or an IPv6 address next to this
+	// computer's, approved as that network.
+	for addr, want := range map[string][2]string{
+		"198.51.100.24":    {"the same public address as this computer", "198.51.100.24/32"},
+		"2001:db8:1:2::53": {"on this computer's own network", "2001:db8:1:2::/64"},
+	} {
+		now.Resolvers = []netip.Addr{netip.MustParseAddr(addr)}
+		path = home(t)
+		sees(t, now)
+		out, _, _, _ = setup(t, path, "s\ny\n")
+		if !strings.Contains(out, want[0]) || strings.Contains(out, "while it is on") {
+			t.Errorf("%s should read %q and nothing about a VPN:\n%s", addr, want[0], out)
+		}
+		wantList(t, settings(t, path), []string{want[1]}, "dns", "resolver_cidrs")
+	}
+
+	// A resolver elsewhere gets no such words, keeps the caution, and is
+	// approved as the range a DNS service answers from.
+	now.Resolvers = []netip.Addr{netip.MustParseAddr("2001:db8:9::53")}
+	path = home(t)
+	sees(t, now)
+	out, _, _, _ = setup(t, path, "s\ny\n")
+	if strings.Contains(out, "this computer's own") || strings.Contains(out, "same public address") || !strings.Contains(out, "while it is on") {
+		t.Errorf("a resolver outside this network is not called this network's:\n%s", out)
+	}
+	wantList(t, settings(t, path), []string{"2001:db8:9::/48"}, "dns", "resolver_cidrs")
+}
+
+// A resolver that uses IPv4 and IPv6 is seen at an address of each, and
+// which one a lookup shows can differ from run to run. Setup shows both
+// and approves both, so the next run does not find half of it unapproved.
+func TestSetupApprovesEveryAddressOfTheResolver(t *testing.T) {
+	now := vpnOn()
+	now.Resolvers = []netip.Addr{netip.MustParseAddr("198.51.100.53"), netip.MustParseAddr("2001:db8:53::1")}
+	path := home(t)
+	sees(t, now)
+	out, _, saved, _ := setup(t, path, "s\ny\n")
+	for _, want := range []string{
+		"          Right now your lookups are done by a resolver that uses IPv4 and\n" +
+			"          IPv6, at\n",
+		"              198.51.100.53 \n",
+		"              2001:db8:53::1\n",
+		"            y  approve it, as 198.51.100.0/24 and 2001:db8:53::/48\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the screen lacks:\n%s\ngot:\n%s", want, out)
+		}
+	}
+	if !saved {
+		t.Fatalf("not saved:\n%s", out)
+	}
+	wantList(t, settings(t, path), []string{"198.51.100.0/24", "2001:db8:53::/48"}, "dns", "resolver_cidrs")
+
+	// With one of them approved already, only the other is offered.
+	sees(t, now)
+	path = home(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"dns":{"resolver_cidrs":["198.51.100.0/24"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, _, _ = setup(t, path, "s\ny\n")
+	if !strings.Contains(out, "y  approve it too, as 2001:db8:53::/48\n") {
+		t.Errorf("only the address not yet approved is offered:\n%s", out)
+	}
+	wantList(t, settings(t, path), []string{"198.51.100.0/24", "2001:db8:53::/48"}, "dns", "resolver_cidrs")
 }
 
 // Color makes a question easier to follow, and carries no meaning: with it
@@ -339,7 +445,7 @@ func TestColorAddsNothingButColor(t *testing.T) {
 func TestSetupNeverOffersAnAddressWithoutATunnel(t *testing.T) {
 	for name, now := range map[string]agent.ExitNow{
 		"the VPN is off":      vpnOff(),
-		"an unknown route":    {Route: viaOdd, V4: seenAt("198.51.100.24"), Resolver: netip.MustParseAddr("198.51.100.53")},
+		"an unknown route":    {Route: viaOdd, V4: seenAt("198.51.100.24"), Resolvers: []netip.Addr{netip.MustParseAddr("198.51.100.53")}},
 		"no route":            {Route: checks.Route{V4: checks.Hop{State: checks.RouteNone}, V6: checks.Hop{State: checks.RouteNone}}},
 		"a split route":       {Route: checks.Route{V4: checks.Hop{State: checks.RouteSplit, Interface: "utun4", Also: "en0"}}, V4: seenAt("198.51.100.24")},
 		"services disagree":   {Route: viaTunnel, V4: checks.Seen{Asked: 3, Reason: "the services disagree"}},
@@ -350,7 +456,7 @@ func TestSetupNeverOffersAnAddressWithoutATunnel(t *testing.T) {
 		// "y" and "o" are typed anyway, at both questions where the second
 		// has no resolver to offer; then the input ends.
 		answers := "y\no\nyes\n\ns\ns\n"
-		if now.Resolver.IsValid() {
+		if len(now.Resolvers) > 0 {
 			answers = "y\no\nyes\n\ns\ns\n"
 		}
 		out, _, saved, code := setup(t, path, answers)
@@ -381,11 +487,11 @@ func TestSetupWithTheVPNOff(t *testing.T) {
 	out, _, saved, _ := setup(t, path, "r\ny\ns\n")
 	for _, want := range []string{
 		"          Right now your traffic does not go into a tunnel. It leaves\n" +
-			"          through Wi-Fi (en0) and comes out at 198.51.100.24. That is most\n" +
-			"          likely your own connection, not your VPN.\n",
-		"            r  I have turned the VPN on: look again\n",
+			"          through Wi-Fi (en0) and comes out at 198.51.100.24, most likely\n" +
+			"          this network's own address.\n",
+		"            r  my VPN is on now: look again\n",
 		"            e  enter the VPN's address myself\n",
-		"            s  skip for now\n",
+		"            s  skip: no VPN on this computer, or not now\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the screen lacks:\n%s\ngot:\n%s", want, out)
@@ -416,7 +522,7 @@ func TestSetupWithTheVPNOff(t *testing.T) {
 	wantList(t, settings(t, path), []string{"203.0.113.0/24"}, "exit_ips")
 	// The resolver seen without a tunnel can be approved, with a caution:
 	// people who rely on filtered DNS and no VPN need that.
-	if !strings.Contains(strings.Join(strings.Fields(out), " "), "Your traffic is not going into a tunnel right now, so this may not be the resolver your VPN uses.") {
+	if !strings.Contains(strings.Join(strings.Fields(out), " "), "If you use a VPN, a different resolver may answer while it is on.") {
 		t.Errorf("the resolver question should caution that the VPN is off:\n%s", out)
 	}
 }
@@ -499,7 +605,7 @@ func TestSetupAgain(t *testing.T) {
 	t.Run("a second resolver", func(t *testing.T) {
 		path := write(t)
 		now := vpnOn()
-		now.Resolver = netip.MustParseAddr("2001:db8:53::1")
+		now.Resolvers = []netip.Addr{netip.MustParseAddr("2001:db8:53::1")}
 		sees(t, now)
 		setup(t, path, "s\ny\n")
 		wantList(t, settings(t, path), []string{"198.51.100.0/24", "2001:db8:53::/48"}, "dns", "resolver_cidrs")

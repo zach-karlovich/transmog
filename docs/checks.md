@@ -271,6 +271,10 @@ How the rows are judged:
   the network you are on, and a wrong one is reported, not blocked. With nothing approved it shows
   who answered: as a warning when a tunnel is in use or expected, and without judging it when no
   tunnel is expected.
+- **Every address of the resolver is judged.** The lookup is answered in the address family the
+  resolver used to ask, so a resolver that uses IPv4 and IPv6 is seen at an address of either, or
+  of both, and which one can differ from run to run. Each address in the answer must be approved;
+  one approved address does not vouch for another.
 - **Clock, Ad blocking, iCloud Private Relay and Speed never change the headline.**
 - **What is expected** is worked out on every run: `expected_egress` or `--expect` when set; else a
   tunnel on the default route is judged; else, with an exit address approved (IPv4 or IPv6), the

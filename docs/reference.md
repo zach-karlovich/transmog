@@ -148,7 +148,14 @@ expect. You do not have to know either address. Turn your VPN or exit node on fi
 shows what it sees; what you need to know is only whether the VPN that is on is the one you use.
 The resolver is shown as the internet sees it, at its public address: a Pi-hole or router that
 does the lookups itself shows up at the public address of its network, and one that passes them
-on to a DNS service shows up at that service's address. At each question `?` explains how to
+on to a DNS service shows up at that service's address. Setup says so when the address shows it:
+the same address as your exit, this computer's own address (it does its own lookups), or an
+address inside this network. A resolver that uses IPv4 and IPv6 is shown, and approved, at an
+address of each. A resolver in your own network or at your exit is approved at that address alone
+(for IPv6, its network): when it changes, `transmog run` shows the new address beside the approved
+one, and setup asks whether to approve it too or in its place. A DNS service elsewhere is approved
+as a range, because it answers from many addresses. A computer with no VPN of its own skips the
+first question and can still approve its resolver. At each question `?` explains how to
 decide and `s` skips. Each answer is a typed letter; Enter
 alone approves nothing. It then writes the settings file
 (`~/.config/transmog/config.json`, readable by you only) and checks again. Run it again when your

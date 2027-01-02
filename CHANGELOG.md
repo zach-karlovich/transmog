@@ -24,6 +24,13 @@ everyone: the exit code of `transmog run`, and a laptop with no travel router in
   know either address: it shows what it sees, and `?` at a question explains how to decide. It
   never offers an exit address to approve while your traffic is not going into a tunnel. The first `transmog run` offers it, once, and only to a
   person at a terminal. New settings: `exit_ips` and `dns.expect_filtered`.
+- **The DNS resolver is judged at every address it answers from** on a computer. A resolver that
+  uses IPv4 and IPv6 is seen at an address of each, and which one can differ between runs. Setup
+  shows and approves them together, and says what an address shows: the same as your exit, this
+  computer's own (it does its own lookups), or inside this network. Such a resolver is approved at
+  that address alone (for IPv6, its network), not as a range that also holds other people's
+  networks: when the address changes, the run shows it and setup asks again. The first question no
+  longer assumes the computer has a VPN.
 - **`transmog config`** shows the settings in plain words and where the file is.
 - **Help you can use:** `transmog help` fits one screen and lists only the commands that work
   where you are; `transmog help run` explains a command and its options; `transmog help headlines`,

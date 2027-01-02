@@ -689,31 +689,74 @@ func (c ApprovedResolver) Run(ctx context.Context) Outcome {
 		return Outcome{Status: Warn, Value: "no answer", Expected: expected,
 			Detail: fmt.Sprintf("could not find out who answers DNS (%s did not resolve: %v)", whoamiName, err)}
 	}
-	ip, err := netip.ParseAddr(addrs[0])
-	if err != nil {
+	ips := resolversIn(addrs)
+	if len(ips) == 0 {
 		return Outcome{Status: Warn, Value: addrs[0], Expected: expected, Detail: "the answer is not an IP address"}
 	}
 	detail := "the resolver that asked for " + whoamiName + " on this computer's behalf"
+	if len(ips) > 1 {
+		detail += ", seen at one address for IPv4 and one for IPv6"
+	}
 	ptrCtx, cancel := context.WithTimeout(ctx, dnsTimeout)
-	if names, _ := c.Resolver.LookupAddr(ptrCtx, ip.String()); len(names) > 0 {
+	if names, _ := c.Resolver.LookupAddr(ptrCtx, ips[0].String()); len(names) > 0 {
 		detail += ", which calls itself " + strings.TrimSuffix(names[0], ".")
 	}
 	cancel()
+	// Every answer is judged: one approved address does not vouch for
+	// another that answered the same lookup.
+	var unapproved []netip.Addr
+	for _, ip := range ips {
+		if !Pins(c.Approved).Contains(ip) {
+			unapproved = append(unapproved, ip)
+		}
+	}
 	switch {
 	case len(c.Approved) == 0 && c.Expect == ExpectNone:
 		// As with the public address when no tunnel is expected: with
 		// nothing to hold it against, it is shown and not judged, and
 		// "No tunnel on this computer's default route" stays green.
-		return Outcome{Status: Pass, Value: ip.String(), Expected: "any (none approved, no tunnel expected)",
+		return Outcome{Status: Pass, Value: addrList(ips), Expected: "any (none approved, no tunnel expected)",
 			Detail: joinDetail("no resolver is approved and no tunnel is expected, so this one is reported, not judged", detail)}
 	case len(c.Approved) == 0:
-		return Outcome{Status: Warn, Value: ip.String() + ", nothing approved yet", Expected: expected, Fix: resolverFix(ip),
+		return Outcome{Status: Warn, Value: addrList(ips) + ", nothing approved yet", Expected: expected, Fix: resolverFix(ips[0]),
 			Detail: joinDetail("no resolver is approved, so this one is reported, not judged", detail)}
-	case Pins(c.Approved).Contains(ip):
-		return Outcome{Status: Pass, Value: ip.String() + ", approved", Expected: expected, Detail: detail}
+	case len(unapproved) == 0:
+		return Outcome{Status: Pass, Value: addrList(ips) + ", approved", Expected: expected, Detail: detail}
 	}
-	return Outcome{Status: Warn, Value: ip.String() + ", approved is " + Pins(c.Approved).String(), Expected: expected, Fix: resolverFix(ip),
-		Detail: joinDetail("a resolver you have not approved answers; resolvers answer from several addresses, so approve this one too if it is yours", detail)}
+	why := "a resolver you have not approved answers; resolvers answer from several addresses, so approve this one too if it is yours"
+	if len(unapproved) < len(ips) {
+		why = "the lookup was answered from an approved address and from this one, which is not; a resolver that uses IPv4 and IPv6 is seen at an address of each, so approve this one too if it is yours"
+	}
+	return Outcome{Status: Warn, Value: addrList(unapproved) + ", approved is " + Pins(c.Approved).String(), Expected: expected, Fix: resolverFix(unapproved[0]),
+		Detail: joinDetail(why, detail)}
+}
+
+// resolversIn reads the answers to the whoami lookup: every address, each
+// once, IPv4 first. The name answers in the family its asker used, so a
+// resolver that uses IPv4 and IPv6 is seen at an address of either or of
+// both, and which the system lists first says nothing about it.
+func resolversIn(addrs []string) []netip.Addr {
+	var ips []netip.Addr
+	for _, a := range addrs {
+		ip, err := netip.ParseAddr(a)
+		if err != nil {
+			continue
+		}
+		if ip = ip.Unmap().WithZone(""); !slices.Contains(ips, ip) {
+			ips = append(ips, ip)
+		}
+	}
+	slices.SortFunc(ips, netip.Addr.Compare)
+	return ips
+}
+
+// addrList is "a" or "a and b".
+func addrList(ips []netip.Addr) string {
+	s := make([]string, len(ips))
+	for i, ip := range ips {
+		s[i] = ip.String()
+	}
+	return strings.Join(s, " and ")
 }
 
 // ResolverRange is the range approved for a resolver seen at ip: resolvers
@@ -724,16 +767,18 @@ func ResolverRange(ip netip.Addr) netip.Prefix {
 	return p
 }
 
-// WhoAnswers asks which resolver answers DNS on the far end, for setup.
-func WhoAnswers(ctx context.Context, r Resolver) (netip.Addr, error) {
+// WhoAnswers asks which resolver answers DNS on the far end, for setup:
+// every address the lookup named, IPv4 first.
+func WhoAnswers(ctx context.Context, r Resolver) ([]netip.Addr, error) {
 	addrs, err := lookup(ctx, r, whoamiName)
 	if err != nil {
-		return netip.Addr{}, err
+		return nil, err
 	}
-	if len(addrs) == 0 {
-		return netip.Addr{}, fmt.Errorf("%s did not resolve", whoamiName)
+	ips := resolversIn(addrs)
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("%s did not resolve", whoamiName)
 	}
-	return netip.ParseAddr(addrs[0])
+	return ips, nil
 }
 
 // Seen is what services said about where traffic comes out, for setup.

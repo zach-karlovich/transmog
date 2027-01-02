@@ -237,10 +237,12 @@ func computerSkipWords(r *checks.Result) {
 // ExitNow is what setup reads before it asks anything: the route, where
 // traffic comes out over IPv4 and IPv6, and who answers DNS.
 type ExitNow struct {
-	Route    checks.Route
-	V4, V6   checks.Seen
-	Resolver netip.Addr
-	// ResolverErr is why Resolver is not known.
+	Route  checks.Route
+	V4, V6 checks.Seen
+	// Resolvers is every address the resolver was seen at, IPv4 first: one
+	// that uses IPv4 and IPv6 can be seen at an address of each.
+	Resolvers []netip.Addr
+	// ResolverErr is why Resolvers is empty.
 	ResolverErr error
 }
 
@@ -262,7 +264,7 @@ func LookAtExit(ctx context.Context, cfg *config.Config) ExitNow {
 		done <- struct{}{}
 	}()
 	go func() {
-		now.Resolver, now.ResolverErr = checks.WhoAnswers(ctx, net.DefaultResolver)
+		now.Resolvers, now.ResolverErr = checks.WhoAnswers(ctx, net.DefaultResolver)
 		done <- struct{}{}
 	}()
 	for range 3 {

@@ -306,7 +306,7 @@ func computerChecks() []checkEntry {
 			`Makes sure IPv6 cannot go around the tunnel: it has no route, or it comes out at an approved address.`,
 			`that it stays that way: a network that hands out IPv6 later changes the answer.`},
 		{"dns-resolver",
-			`Looks up a name whose answer is the address of the resolver that asked. That is who answers DNS for this computer, on the far end.`,
+			`Looks up a name whose answer is the address of the resolver that asked. That is who answers DNS for this computer, on the far end. A resolver that uses IPv4 and IPv6 answers with an address of each, and each must be approved.`,
 			`that lookups reach it privately, or what a browser with its own encrypted DNS does.`},
 		{"dns-sinkhole",
 			`Only with dns.expect_filtered. Looks up known ad domains: your DNS should block them while an ordinary name still resolves.`,

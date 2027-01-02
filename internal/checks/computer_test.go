@@ -875,6 +875,12 @@ func TestApprovedResolver(t *testing.T) {
 		{"another IPv6 resolver answers", answers("2001:db8:54::1"), approved, Warn, "2001:db8:54::/48"},
 		{"the local network's own resolver answers", answers("10.20.0.1"), approved, Warn, "10.20.0.0/24"},
 		{"nothing approved yet", answers("203.0.113.9"), nil, Warn, "203.0.113.0/24"},
+		// A resolver that uses IPv4 and IPv6 answers with an address of
+		// each. Every one is judged, whichever the system lists first.
+		{"both addresses of an approved resolver", answers("2001:db8:53::1", "198.51.100.20"), approved, Pass, ""},
+		{"an approved address and another", answers("198.51.100.20", "2001:db8:54::1"), approved, Warn, "2001:db8:54::/48"},
+		{"another address listed first", answers("2001:db8:54::1", "198.51.100.20"), approved, Warn, "2001:db8:54::/48"},
+		{"the same address twice", answers("198.51.100.20", "198.51.100.20"), approved, Pass, ""},
 		{"the lookup fails", fakeResolver{errs: map[string]error{whoamiName: servfail}}, approved, Warn, ""},
 		{"the name does not resolve", fakeResolver{}, approved, Warn, ""},
 		{"an empty answer", answers(), approved, Warn, ""},
