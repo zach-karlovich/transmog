@@ -233,49 +233,20 @@ func TestLoadConfigLenient(t *testing.T) {
 	}
 }
 
-// config.local.json: it must use the installed config, not defaults.
-func TestPickConfigPath(t *testing.T) {
-	has := func(paths ...string) func(string) bool {
-		return func(p string) bool {
-			for _, x := range paths {
-				if x == p {
-					return true
-				}
-			}
-			return false
-		}
-	}
-	cases := []struct {
-		name   string
-		exists func(string) bool
-		want   string
-	}{
-		{"laptop checkout", has(localConfig), localConfig},
-		{"router over ssh", has(installedConfig), installedConfig},
-		{"both: the local file wins", has(localConfig, installedConfig), localConfig},
-		{"neither: local, so the not-found note names it", has(), localConfig},
-	}
-	for _, c := range cases {
-		if got := pickConfigPath(c.exists); got != c.want {
-			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
-		}
-	}
-}
-
 // --keep 0 keeps every run; a negative --keep is a usage error, and
 // leaving it out picks the default for the scope.
 func TestServeKeepFlag(t *testing.T) {
-	var errOut bytes.Buffer
+	var out, errOut bytes.Buffer
 	for _, bad := range []string{"-1", "-5"} {
 		errOut.Reset()
-		if _, ok := parseServeFlags([]string{"--keep", bad}, &errOut); ok || !strings.Contains(errOut.String(), "--keep") {
-			t.Errorf("--keep %s accepted: %q", bad, errOut.String())
+		if _, code, ok := parseServeFlags([]string{"--keep", bad}, &out, &errOut); ok || code != exitUsage || !strings.Contains(errOut.String(), "--keep") {
+			t.Errorf("--keep %s accepted: %d %q", bad, code, errOut.String())
 		}
 	}
-	if o, ok := parseServeFlags([]string{"--keep", "0"}, &errOut); !ok || o.keep != 0 {
+	if o, _, ok := parseServeFlags([]string{"--keep", "0"}, &out, &errOut); !ok || o.keep != 0 {
 		t.Errorf("--keep 0: %+v %v", o, ok)
 	}
-	if o, ok := parseServeFlags(nil, &errOut); !ok || o.keep >= 0 {
+	if o, _, ok := parseServeFlags(nil, &out, &errOut); !ok || o.keep >= 0 {
 		t.Errorf("no --keep should leave the scope default: %+v %v", o, ok)
 	}
 }

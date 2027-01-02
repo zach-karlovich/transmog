@@ -40,6 +40,7 @@ import (
 
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/paths"
 	"github.com/zach-karlovich/transmog/internal/serve"
 	"github.com/zach-karlovich/transmog/internal/web"
 )
@@ -90,11 +91,10 @@ var (
 
 func demoMain(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	listen := fs.String("listen", "127.0.0.1:8088", "address to serve on")
 	scenario := fs.String("scenario", scenarioHome, "the router to show: home, direct or unconfigured")
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
+	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
+		return code
 	}
 	switch *scenario {
 	case scenarioHome, scenarioDirect, scenarioUnconfigured:
@@ -182,7 +182,7 @@ func demoMain(args []string, stdout, stderr io.Writer) int {
 			StutterMS: float64(checks.BufferbloatLimit.Milliseconds())},
 		Config: serve.ConfigSource{
 			Current:  func() *config.Config { return cfg },
-			Path:     "/etc/transmog/config.json",
+			Path:     paths.RouterConfig,
 			ViewOnly: "this is a demo; on a router, sign in with its admin password to edit",
 		},
 	})

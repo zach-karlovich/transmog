@@ -40,6 +40,7 @@ import (
 
 	"github.com/zach-karlovich/transmog/internal/checks"
 	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/paths"
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
@@ -181,10 +182,9 @@ func lanBridges() []string {
 // killSwitchMain is `transmog killswitch`: reconcile once and report.
 func killSwitchMain(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("killswitch", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	configPath := fs.String("config", "/etc/transmog/config.json", "path to the config file")
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
+	configPath := fs.String("config", paths.RouterConfig, "path to the config file")
+	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
+		return code
 	}
 	if !platform.IsRouter() {
 		fmt.Fprintln(stderr, "killswitch: only runs on the router")
