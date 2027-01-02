@@ -9,6 +9,17 @@ VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # binary. vet and the tests use the same tag, so what is tested is what ships.
 TAGS := nethttpomithttp2
 
+# The compiler go.mod names in its toolchain line. Every target here builds
+# with exactly that one, so a build on a laptop and a build in CI are the
+# same build: a Go that is older or newer fetches it the first time. To use
+# the installed Go instead (offline, say): GOTOOLCHAIN=local make ...
+# `make check-go` fails when the two differ, and a release needs it to pass.
+GO_PIN := $(shell awk '$$1 == "toolchain" { print $$2 }' go.mod 2>/dev/null)
+ifneq ($(GO_PIN),)
+GOTOOLCHAIN ?= $(GO_PIN)
+export GOTOOLCHAIN
+endif
+
 # Static, reproducible, stripped builds. -mod=readonly refuses to touch
 # go.mod/go.sum, so a build can never pull in an unpinned dependency.
 GOFLAGS_BUILD := -trimpath -mod=readonly -tags $(TAGS)
@@ -31,10 +42,15 @@ ARCHS        ?= $(ROUTER_ARCHS)
 OUT          ?= dist
 INSTALL_FLAGS ?=
 
-# A release with a binary over this size (10 MiB) fails: router flash is small.
+# A router binary over this size (10 MiB) fails `make size`, which the
+# release and every CI run call: router flash is small.
 MAX_BYTES := 10485760
 
-.PHONY: build build-router build-linux-amd64 deploy uninstall release demo demo-gif \
+# The computers transmog must keep compiling for, besides the routers:
+# macOS and Windows, both CPUs. A Linux PC runs the router builds.
+COMPUTERS := darwin/arm64 darwin/amd64 windows/amd64 windows/arm64
+
+.PHONY: build build-router build-linux-amd64 build-computer size check-go deploy uninstall release demo demo-gif \
 	test vet lint shellcheck clean build-beryl deploy-beryl uninstall-beryl
 
 build:
@@ -56,6 +72,38 @@ build-router:
 
 build-linux-amd64:
 	@$(MAKE) --no-print-directory build-router ARCHS=amd64
+
+# Proof that the macOS and Windows builds compile. Nothing is kept: the
+# binary for this machine is `make build`.
+build-computer:
+	@for t in $(COMPUTERS); do \
+		echo "$$t"; \
+		env GOOS=$${t%/*} GOARCH=$${t#*/} $(GOBUILD) -o /dev/null $(PKG) || exit 1; \
+	done
+
+# The size of each router binary that is in $(SIZE_DIR) now, and a failure
+# when one is over MAX_BYTES. It builds nothing: run build-router first
+# (which puts them in $(OUT)), or it measures what an older build left.
+SIZE_DIR ?= $(OUT)
+size:
+	@found=0; for f in $(SIZE_DIR)/$(BINARY)-linux-*; do \
+		[ -f "$$f" ] || continue; found=1; \
+		size=`wc -c <"$$f" | tr -d ' '`; \
+		if [ $$size -gt $(MAX_BYTES) ]; then \
+			echo "  `basename $$f`  $$((size / 1024)) KB is over 10 MiB; router flash is small"; exit 1; \
+		fi; \
+		echo "  `basename $$f`  $$((size / 1024)) KB, $$(( ($(MAX_BYTES) - size) / 1024 )) KB under the cap"; \
+	done; \
+	if [ $$found = 0 ]; then echo "size: no router binaries in $(SIZE_DIR); run make build-router first"; exit 1; fi
+
+# Fails unless the compiler in use is the one go.mod names. A release can
+# only be rebuilt byte for byte with the same compiler.
+check-go:
+	@have=`go env GOVERSION`; \
+	echo "go.mod names $(GO_PIN); building with $$have"; \
+	if [ -z "$(GO_PIN)" ] || [ "$$have" != "$(GO_PIN)" ]; then \
+		echo "check-go: not the compiler go.mod names (is GOTOOLCHAIN set to something else?)"; exit 1; \
+	fi
 
 # Install or update on a router: binary, procd service, WAN hotplug, and on
 # GL.iNet the side switch and http://transmog/. Keeps the router's config,
@@ -83,7 +131,7 @@ uninstall-beryl: uninstall
 # It holds install.sh at the top, bin/transmog-linux-<arch> for each router
 # CPU (install.sh copies only the one the router needs), the deploy scripts,
 # the example config, the docs and a VERSION file. Plus SHA256SUMS.
-release: test shellcheck
+release: check-go test shellcheck
 	rm -rf dist/release
 	@noxattrs=; if tar --no-xattrs -cf - Makefile >/dev/null 2>&1; then noxattrs=--no-xattrs; fi; \
 	name=$(BINARY); dir=dist/release/$$name; \
@@ -94,11 +142,7 @@ release: test shellcheck
 	cp deploy/transmog.init deploy/transmog.hotplug deploy/transmog.switch deploy/transmog.nginx $$dir/deploy/ && \
 	cp -R docs $$dir/ && cp config.local.json.example README.md CHANGELOG.md LICENSE $$dir/ && \
 	echo "binaries:" && \
-	for f in $$dir/bin/*; do \
-		size=`wc -c <$$f | tr -d ' '`; \
-		echo "  `basename $$f`  $$((size / 1024)) KB"; \
-		if [ $$size -gt $(MAX_BYTES) ]; then echo "  `basename $$f` is over 10 MiB; router flash is small"; exit 1; fi; \
-	done && \
+	$(MAKE) --no-print-directory size SIZE_DIR=$$dir/bin && \
 	COPYFILE_DISABLE=1 tar $$noxattrs -C dist/release -czf dist/release/$$name.tar.gz $$name && \
 	rm -rf $$dir
 	cd dist/release && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } >SHA256SUMS
@@ -111,6 +155,7 @@ demo: build
 vet:
 	go vet -tags $(TAGS) ./...
 	GOOS=linux GOARCH=arm64 go vet -tags $(TAGS) ./...
+	GOOS=windows GOARCH=amd64 go vet -tags $(TAGS) ./...
 
 # Style rules from CONTRIBUTING.md, checked byte by byte so BSD and GNU grep
 # agree: no em dash (U+2014) or emoji anywhere in the sources, docs and

@@ -23,11 +23,19 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: make test (vet, lint, gofmt, go test -race)
+      - name: The compiler is the one go.mod names
+        run: make check-go
+      - name: make test (vet for this system, the router and Windows; lint, gofmt, go test -race)
         run: make test
       - name: Router builds (arm64, armv7, mipsle, mips, amd64)
         if: runner.os == 'Linux'
         run: make build-router
+      - name: Router binaries fit in 10 MiB
+        if: runner.os == 'Linux'
+        run: make size
+      - name: macOS and Windows builds compile
+        if: runner.os == 'Linux'
+        run: make build-computer
       - name: shellcheck
         if: runner.os == 'Linux'
         run: |
