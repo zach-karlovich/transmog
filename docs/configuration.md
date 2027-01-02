@@ -121,6 +121,7 @@ Unknown keys are an error, so a typo never silently falls back to a default.
 | `expected_egress` | string | `""` (auto) | `home`, `direct`, `none`, or empty/`auto`. See [Traffic mode](#traffic-mode). |
 | `home_ip` | IPv4 | none | Your home's public IPv4 address, as an IP literal. Under `home`, traffic must exit here. A documentation address (198.51.100.x, 203.0.113.x, as in these docs) loads, with a note that it looks like an example. |
 | `home_ipv6_prefix` | IPv6 prefix | none | Under `home`, public IPv6 outside this prefix fails (a tunnel bypass). Example `2001:db8:1::/48`. |
+| `exit_ips` | list of addresses or ranges | `[]` | On a computer of its own: where your traffic may come out, IPv4 or IPv6, as numbers and never as names, such as `["203.0.113.7", "2001:db8:1::/48"]`. Each must be public, and no wider than /16 (IPv4) or /32 (IPv6). `transmog setup` writes it. `home_ip` and `home_ipv6_prefix` count as approved exits too, so one file works on the router and on a computer. The router's own checks do not use it. |
 | `router_lan_ip` | private IPv4 | detected on the router, 192.168.8.1 on a laptop | The router's LAN address. See [The router's address](#the-routers-address). Takes effect after a restart. |
 | `router_mac` | MAC | none | The router's LAN MAC, such as `aa:bb:cc:dd:ee:ff`. Lets a laptop prove its gateway is this router. |
 | `tailnet_routes` | list of CIDR | `[]` | Private subnets a tailnet node at home advertises, exactly as the Tailscale admin console shows them (for example `192.168.50.0/24`). Only needed when the home server is reached by a subnet route. Must not overlap the router's LAN. |
@@ -162,6 +163,11 @@ is signed in as a user, other members' untagged devices are left alone.
 | `dns.control_domain` | string | `example.com` | A name that must resolve, proving DNS works at all. |
 | `dns.resolver_cidrs` | list of CIDR | Quad9's `74.63.16.0/20` and Cloudflare's published IPv4 ranges | Resolver addresses that count as yours (`dns-resolver`). |
 | `dns.resolver_ptr_suffixes` | list | `quad9.net`, `pch.net` | Reverse DNS names that count as yours. |
+| `dns.expect_filtered` | bool | `false` | On a computer of its own: also check that your DNS blocks ads and iCloud Private Relay (`dns-sinkhole`, `private-relay`). The router always checks both. |
+
+On a computer of its own, only the ranges you list in `dns.resolver_cidrs` count as approved: the
+defaults above are the router's upstreams and are not used there. `transmog setup` writes the range
+of the resolver it sees.
 
 If you use another upstream resolver, `dns-resolver` prints the address it saw; add its range here.
 On the router, a resolver that belongs to one of AdGuard Home's upstreams passes without this.
@@ -192,9 +198,11 @@ quorum counts distinct operators, so list at least two; three lets one be down. 
 defaults, and the page shows the errors in a banner that points to Settings. A save from Settings
 always loads, so saving a fixed config clears it.
 
-`transmog run` does the same with its default file. With `--config <file>` named explicitly, a file
-that does not load is an error (exit code 2). A config readable by other users gets a warning:
-`chmod 600` it.
+`transmog run` does the same with its default file on the router, and with `--scope client`. With
+`--config <file>` named explicitly, a file that does not load is an error (exit code 2). On a
+computer of its own every settings file that does not load is an error, and so is a named file
+that does not exist: the settings say what was approved, and a result judged without them would
+mislead. A config readable by other users gets a warning: `chmod 600` it.
 
 ## The router's address
 

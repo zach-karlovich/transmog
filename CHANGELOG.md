@@ -5,13 +5,63 @@ report format; the notes say how to move over.
 
 ## Unreleased
 
-Groundwork for running transmog on a computer of its own, not only on the router and the laptop
-behind it. Nothing changes in which checks run, what a headline says or what an exit code means.
+transmog now also runs on a computer of its own, not only on the router and the laptop behind it.
+On the router, which checks run and what a headline says are unchanged. Two things change for
+everyone: the exit code of `transmog run`, and a laptop with no travel router in its settings.
 
-- **Help is no longer an error:** `transmog help`, `--help` and `-h` print the usage on standard
-  output and exit 0, and `transmog help run` or `transmog run --help` does the same for one
-  command's flags. Before, all of them went to standard error with exit code 2, like a mistake. A
-  mistake still exits 2, and now says what was wrong first (`there is no "sevre" command`).
+- **A computer of its own:** on a Mac or a Linux computer whose settings name no travel router,
+  `transmog run` checks whether that computer's traffic really leaves through your VPN or exit
+  node: the default route must lead into a tunnel, two services must agree on an exit address you
+  approved, over TCP and UDP, and IPv6 must have no route or an approved exit. The result is one
+  screen: the headline, a sentence, a row per check and what to do. Six new headlines, listed in
+  [docs/reference.md](docs/reference.md); [docs/checks.md](docs/checks.md) says what each pass
+  proves and does not. Nothing is saved unless you pass `--out`. A settings file that does not load
+  stops the run there (exit code 2) instead of being replaced by the defaults, because the settings
+  say what you approved. On Windows it builds but has not been run, and the route reads as "Not
+  verified" until its interfaces can be classified.
+- **`transmog setup` on a computer** asks two questions (approve the address your traffic comes
+  out at, approve the DNS resolver that answers) and writes the settings file. You do not have to
+  know either address: it shows what it sees, and `?` at a question explains how to decide. It
+  never offers an exit address to approve while your traffic is not going into a tunnel. The first `transmog run` offers it, once, and only to a
+  person at a terminal. New settings: `exit_ips` and `dns.expect_filtered`.
+- **The DNS resolver is judged at every address it answers from** on a computer. A resolver that
+  uses IPv4 and IPv6 is seen at an address of each, and which one can differ between runs. Setup
+  shows and approves them together, and says what an address shows: the same as your exit, this
+  computer's own (it does its own lookups), or inside this network. Such a resolver is approved at
+  that address alone (for IPv6, its network), not as a range that also holds other people's
+  networks: when the address changes, the run shows it and setup asks again. The first question no
+  longer assumes the computer has a VPN.
+- **`transmog config`** shows the settings in plain words and where the file is.
+- **Help you can use:** `transmog help` fits one screen and lists only the commands that work
+  where you are; `transmog help run` explains a command and its options; `transmog help headlines`,
+  `checks`, `settings`, `scripts` and `privacy` are topics; `transmog help untunneled` explains one
+  headline. `transmog run help` shows the same page as `transmog help run`. A mistyped command or
+  option gets a suggestion, and a stray word is a mistake (`transmog run now` used to start a run).
+- **A little color** in setup and help on a terminal: bold questions and headings, and a color
+  for what you can type. None in a pipe, with `NO_COLOR` or with `TERM=dumb`, and no word depends
+  on it.
+- **Tailscale's tunnel is named** on a computer. A Mac calls every VPN's interface `utun` and a
+  number; when the interface holds one of Tailscale's own addresses the result says "utun4,
+  Tailscale", and a Tailscale that is up with no exit node in use is said in those words.
+- **A service that did not answer in time** reads "timed out" in a check's details, on the router
+  too, in place of the library's wording.
+- **Changed: exit codes follow the headline,** in every mode: `0` green, `1` red, `3` amber, `2`
+  could not run. Until now `run` exited `1` when any check failed and `0` otherwise, so a script
+  that tests for `0` now stops on amber (not verified, direct mode, warnings) as well.
+- **Changed: a laptop with no travel router in its settings** is judged as a computer of its own.
+  Until now it was checked as if it sat behind a router at 192.168.8.1. To keep that, set
+  `router_lan_ip` or `router_mac` in its settings, or pass `--scope client`. `transmog serve` on
+  such a laptop does not start until the page for computers arrives in 0.5.0. A laptop whose
+  settings file has a mistake in it now gets exit code 2 and the list of problems from
+  `transmog run`, where it used to run with the defaults; `--scope client` keeps the old way.
+- **New options for `run`:** `-q`/`--quiet` prints only the headline, and `--verbose` is the long
+  form of `-v`.
+
+The groundwork under it:
+
+- **Help is no longer an error:** `transmog help`, `--help` and `-h` print on standard output and
+  exit 0, and `transmog help run` or `transmog run --help` does the same for one command. Before,
+  all of them went to standard error with exit code 2, like a mistake. A mistake still exits 2.
 - **Your own config file on a laptop:** without `--config` and without a `config.local.json` in
   the current directory, a laptop reads `~/.config/transmog/config.json`
   (`%AppData%\transmog\config.json` on Windows; on macOS and Linux an absolute

@@ -1,26 +1,28 @@
-// Command transmog checks the privacy and security of a travel router setup:
-// the router's own settings, where traffic exits, and, when a tunnel home is
-// configured, that it holds.
+// Command transmog checks whether traffic really leaves the way it should:
+// on a travel router, on the laptop behind one, or on a computer judged on
+// its own (a VPN or an exit node).
 //
-//	transmog run [flags]    run checks once, print a table, write JSON
-//	transmog serve [flags]  run on a schedule and serve a status page
-//	transmog killswitch     match the LAN kill switch to GL's exit node (router)
-//	transmog setup          create or update the router's config (router)
-//	transmog failtest       stop Tailscale briefly and watch for leaks (router)
-//	transmog demo           serve the status page with made-up data
-//	transmog version        print the version
-//	transmog help [command] print the usage, or one command's flags
+//	transmog run       check now and show the result
+//	transmog setup     set transmog up, or change an answer
+//	transmog config    show the settings and where they are kept
+//	transmog serve     keep checking on a schedule, with a status page
+//	transmog demo      the status page with made-up data
+//	transmog version   print the version
+//	transmog help      explain a command, a topic or a headline
+//
+// and on the router also killswitch and failtest. helptext.go has the list.
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/zach-karlovich/transmog/internal/agent"
@@ -34,11 +36,13 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-// Exit codes.
+// Exit codes. After a run they follow the color of the headline, so a
+// script does not have to read the text.
 const (
-	exitOK    = 0 // no check failed
-	exitFail  = 1 // at least one check failed
-	exitUsage = 2 // bad flags or config
+	exitOK    = 0 // green
+	exitFail  = 1 // red
+	exitUsage = 2 // could not run: a wrong option, or settings that do not load
+	exitWarn  = 3 // amber: not proven, or off on purpose
 )
 
 func main() {
@@ -46,11 +50,12 @@ func main() {
 }
 
 func dispatch(args []string, stdout, stderr io.Writer) int {
-	// An empty router_lan_ip is detected for where this runs; run and serve
-	// set it again if --scope overrides the detection.
-	setRouterDetector(platformScope())
+	// An empty router_lan_ip is detected on the router; run and serve set
+	// the detector again if --scope overrides where this runs.
+	setRouterDetector(startScope(""))
 	if len(args) == 0 {
-		usage(stderr)
+		// Nothing is checked before a person asks for it.
+		mainHelp(stderr, hereNow())
 		return exitUsage
 	}
 	name := args[0]
@@ -67,82 +72,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 	return c.run(args[1:], stdout, stderr)
 }
 
-// command is one thing transmog does: its name, its usage line as `transmog
-// help` prints it, and what runs it.
-type command struct {
-	name  string
-	usage string
-	run   func(args []string, stdout, stderr io.Writer) int
-}
-
-// commands lists every command, in the order the usage prints them.
-// dispatch and the help read this one list, so a command cannot exist
-// without its usage line. It is a function, not a variable, because the
-// help command reads the list it is in.
-func commands() []command {
-	return []command{
-		{"run", "transmog run [--config file] [--expect home|direct|none|auto] [--scope client|router] [--speed] [-v] [--json] [--out dir]", run},
-		{"serve", "transmog serve [--config file] [--expect home|direct|none|auto] [--scope client|router] [--listen addr:port]... [--interval 15m] [--keep 96] [--out dir] [--journal file]", serveMain},
-		{"killswitch", "transmog killswitch   (router: match the LAN kill switch to GL's exit node)", killSwitchMain},
-		{"setup", "transmog setup [--yes]   (router: create or update the config)", func(args []string, stdout, stderr io.Writer) int {
-			return setupMain(args, os.Stdin, stdout, stderr)
-		}},
-		{"failtest", "transmog failtest [--seconds 20] [--yes]   (router: stop Tailscale, watch for leaks)", func(args []string, stdout, stderr io.Writer) int {
-			return failtestMain(args, os.Stdin, stdout, stderr)
-		}},
-		{"demo", "transmog demo [--listen 127.0.0.1:8088] [--scenario home|direct|unconfigured]   (the status page with made-up data)", demoMain},
-		{"version", "transmog version", versionMain},
-		{"help", "transmog help [command]   (this text, or one command's flags)", helpMain},
-	}
-}
-
-func lookup(name string) (command, bool) {
-	for _, c := range commands() {
-		if c.name == name {
-			return c, true
-		}
-	}
-	return command{}, false
-}
-
-func isHelpFlag(arg string) bool {
-	return arg == "-h" || arg == "-help" || arg == "--help"
-}
-
-func usage(w io.Writer) {
-	for i, c := range commands() {
-		lead := "       "
-		if i == 0 {
-			lead = "usage: "
-		}
-		fmt.Fprintln(w, lead+c.usage)
-	}
-}
-
-func unknownCommand(name string, stderr io.Writer) int {
-	fmt.Fprintf(stderr, "transmog: there is no %q command\n", name)
-	usage(stderr)
-	return exitUsage
-}
-
-// helpMain is `transmog help [command]`. Help that was asked for is the
-// answer, not an error: it goes to standard output and exits 0, so it can
-// be piped to a pager. With a command it prints what `<command> --help`
-// does.
-func helpMain(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || isHelpFlag(args[0]) || args[0] == "help" {
-		usage(stdout)
-		return exitOK
-	}
-	c, ok := lookup(args[0])
-	if !ok {
-		return unknownCommand(args[0], stderr)
-	}
-	return c.run([]string{"--help"}, stdout, stderr)
-}
-
 func versionMain(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	fs := newFlags("version")
 	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
 		return code
 	}
@@ -150,42 +81,17 @@ func versionMain(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// parseFlags parses the flags of one command. stop is true when the command
-// should return code without doing anything: 0 after --help, with the flags
-// on standard output, and 2 after a flag that does not parse, with the
-// reason and the flags on standard error.
-func parseFlags(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) (code int, stop bool) {
-	fs.SetOutput(stderr) // where the flag package writes the reason
-	fs.Usage = func() {} // the flags are printed below, on the stream that fits
-	err := fs.Parse(args)
-	switch {
-	case err == nil:
-		return exitOK, false
-	case errors.Is(err, flag.ErrHelp):
-		commandHelp(stdout, fs)
-		return exitOK, true
-	}
-	commandHelp(stderr, fs)
-	return exitUsage, true
-}
-
-// commandHelp prints the usage line and the flags of fs's command.
-func commandHelp(w io.Writer, fs *flag.FlagSet) {
-	c, _ := lookup(fs.Name())
-	fmt.Fprintln(w, "usage: "+c.usage)
-	fs.SetOutput(w)
-	fs.PrintDefaults()
-}
-
 // options are the parsed flags of `transmog run`.
 type options struct {
-	configPath string
-	expect     string
-	scope      string
-	speed      bool
-	verbose    bool
-	json       bool
-	outDir     string
+	configPath     string
+	explicitConfig bool
+	expect         string
+	scope          checks.Scope // "" means work it out
+	speed          bool
+	verbose        bool
+	quiet          bool
+	json           bool
+	outDir         string
 }
 
 // defaultConfigPath is the config used when --config names none: see
@@ -216,59 +122,180 @@ func shownIn(text, path string) string {
 	return strings.ReplaceAll(text, path, shown(path))
 }
 
-// configFlag registers --config on fs. Its value is read with configFile,
-// once fs is parsed. The flag package is not given the default, which it
-// would print in full: --help shows it as a person would type it
-// (~/.config/...), without the account name.
-func configFlag(fs *flag.FlagSet) {
-	fs.String("config", "", "path to the config file (default "+shown(defaultConfigPath())+")")
-}
-
-// configFile is the config to load, once fs is parsed: the file --config
-// named, or the default. explicit says which.
-func configFile(fs *flag.FlagSet) (path string, explicit bool) {
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "config" {
-			path, explicit = f.Value.String(), true
-		}
-	})
-	if !explicit {
-		path = defaultConfigPath()
-	}
-	return path, explicit
-}
-
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
 
+// atKeyboard reports whether a person is there to answer a question: the
+// input and the output are both a terminal. A variable, so tests can say.
+var atKeyboard = func(stdin io.Reader, stdout io.Writer) bool {
+	in, ok := stdin.(*os.File)
+	out, ok2 := stdout.(*os.File)
+	return ok && ok2 && ui.IsTerminal(in) && ui.IsTerminal(out)
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
+	return runMain(args, os.Stdin, stdout, stderr)
+}
+
+func runMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var opt options
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	var scope string
+	fs := newFlags("run")
+	fs.BoolVar(&opt.verbose, "verbose", false, "Show every detail, and each row's internal name")
+	fs.Short("v", "verbose")
+	fs.BoolVar(&opt.quiet, "quiet", false, "Print only the headline")
+	fs.Short("q", "quiet")
+	fs.BoolVar(&opt.json, "json", false, "Print the whole result as JSON, for scripts")
+	fs.BoolVar(&opt.speed, "speed", false, "Also measure the speed (15 s, 50 to 150 MB)")
+	fs.StringVar(&opt.outDir, "out", "", "`dir` Also save the result as JSON in this folder")
 	configFlag(fs)
-	fs.StringVar(&opt.expect, "expect", "", "expected egress, overrides config: home, direct, none or auto")
-	fs.StringVar(&opt.scope, "scope", "", "override scope detection: client or router")
-	fs.BoolVar(&opt.speed, "speed", false, "also run the throughput test (~15s, uses ~50-150 MB of data)")
-	fs.BoolVar(&opt.verbose, "v", false, "show every detail line, including for passing checks")
-	fs.BoolVar(&opt.json, "json", false, "print the JSON report instead of the table (saved to a file only with --out)")
-	fs.StringVar(&opt.outDir, "out", "", "directory for the JSON report (default: runs/, or /tmp/transmog on the router)")
+	fs.StringVar(&opt.expect, "expect", "", "`mode` What should be true: home, direct, none or auto")
+	scopes := "computer, client or router"
+	if !platform.ComputerMode {
+		scopes = "client or router"
+	}
+	fs.StringVar(&scope, "scope", "", "`mode` Judge as "+scopes+" (default: worked out)")
 	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
 		return code
 	}
-	var explicitConfig bool
-	opt.configPath, explicitConfig = configFile(fs)
+	opt.configPath, opt.explicitConfig = configFile(fs)
+	var err error
+	if opt.scope, err = parseScope(scope); err != nil {
+		return mistake(stderr, "run", err.Error())
+	}
+	if _, err := config.ParseProfile(opt.expect); err != nil {
+		return mistake(stderr, "run", "--expect takes home, direct, none or auto.")
+	}
 
-	scope, err := detectScope(opt.scope)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
+	if platform.ComputerMode && firstRun(opt, stdin, stdout) {
+		in := bufio.NewReader(stdin)
+		setUp, answered := welcome(in, stdout)
+		if !answered {
+			// No answer is not "check anyway": nothing is sent, nothing
+			// is written, and the question comes back next time.
+			fmt.Fprintf(stdout, "%sNo answer, so nothing was checked and nothing was saved.\n", helpPad)
+			return exitUsage
+		}
+		if setUp {
+			saved, code := computerSetup(opt.configPath, in, stdout, stderr)
+			if code != exitOK {
+				return code
+			}
+			if saved {
+				fmt.Fprintf(stdout, "\n%s%s\n", helpPad, styleFor(stdout).Faint("Checking with these settings ..."))
+			}
+		}
+		// Whatever the answer, the question is asked once: a settings file
+		// with nothing approved in it records that it was.
+		if !fileExists(opt.configPath) {
+			if err := writeSettings(opt.configPath, map[string]any{}); err != nil {
+				fmt.Fprintf(stderr, "transmog: could not create %s (%v), so this question comes back next time.\n", shown(opt.configPath), err)
+			}
+		}
+	}
+	return checkNow(opt, stdout, stderr)
+}
+
+// checkNow is check. A variable, so tests of what comes before a run (the
+// first-run offer, setup) need no network.
+var checkNow = check
+
+// firstRun reports whether this run should open with the offer to set
+// transmog up: a computer judged on its own, no settings file yet, and a
+// person at the keyboard who asked for the ordinary screen. A script, a
+// pipe, --json and -q never get a question.
+func firstRun(opt options, stdin io.Reader, stdout io.Writer) bool {
+	computer := opt.scope == checks.ScopeComputer || (opt.scope == "" && !platform.IsRouter())
+	return computer && !opt.explicitConfig && !opt.json && !opt.quiet &&
+		!fileExists(opt.configPath) && atKeyboard(stdin, stdout)
+}
+
+// welcome is the first screen a person sees. Nothing has been sent over
+// the network when it asks. setUp: set up now. answered is false when the
+// input ended without an answer (Ctrl-D).
+func welcome(in *bufio.Reader, stdout io.Writer) (setUp, answered bool) {
+	h := newHelp(stdout)
+	h.blank()
+	h.line(h.s.Title("Welcome to transmog."))
+	h.blank()
+	h.para(`It checks that this computer's traffic really leaves through your VPN or exit node. Setup is two questions, and you do not need to know any addresses: it shows what it sees, and you say yes or no.`)
+	h.blank()
+	h.faint(`To look, it asks a few public services where your traffic comes from. "transmog help privacy" lists them.`)
+	h.blank()
+	h.line(h.s.Title("Set up now?"))
+	h.line("  " + h.s.Key("y") + "  yes")
+	h.line("  " + h.s.Key("n") + "  not now: check anyway, and do not ask again")
+	for {
+		answer, ok := prompt(in, stdout, helpPad)
+		switch {
+		case !ok:
+			return false, false
+		case answer == "n", answer == "no":
+			return false, true
+		case answer == "y", answer == "yes":
+			return true, true
+		}
+		h.line("Type y or n, then Enter.")
+	}
+}
+
+// prompt prints "> " and reads one answer, lower-cased. ok is false when
+// the input has ended.
+func prompt(in *bufio.Reader, stdout io.Writer, pad string) (answer string, ok bool) {
+	fmt.Fprintf(stdout, "%s> ", pad)
+	line, err := in.ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(stdout)
+		return "", false
+	}
+	return strings.ToLower(strings.TrimSpace(line)), true
+}
+
+// check is one run: load the settings, decide the mode, run the checks,
+// show the result.
+func check(opt options, stdout, stderr io.Writer) int {
+	setRouterDetector(startScope(opt.scope))
+	var said []string
+	cfg, configErrs, found, ok := loadConfig(opt.configPath, opt.explicitConfig, func(s string) { said = append(said, s) })
+	if !ok {
+		for _, s := range said {
+			fmt.Fprintln(stderr, s)
+		}
 		return exitUsage
 	}
-	setRouterDetector(scope)
-
-	cfg, configErrs, ok := loadConfig(opt.configPath, explicitConfig, func(s string) { fmt.Fprintln(stderr, s) })
-	if !ok {
+	scope, why := scopeFor(opt.scope, cfg)
+	computer := platform.ComputerMode && scope == checks.ScopeComputer
+	if computer && (len(configErrs) > 0 || (opt.explicitConfig && !found)) {
+		// The settings say which mode this is and what was approved. With
+		// a file that does not load, or a named one that is not there, a
+		// computer would be judged as if nothing had been set up: "no
+		// tunnel expected" where the file says one must be up. So there
+		// is no result. On the router, and with --scope client or router,
+		// the run goes on with the defaults, as it always has.
+		if !found {
+			fmt.Fprintf(stderr, "transmog run: %s does not exist. Check the path given to --config.\n", shown(opt.configPath))
+			return exitUsage
+		}
+		fmt.Fprintf(stderr, "transmog run: %s does not load, so there is nothing to judge with:\n", shown(opt.configPath))
+		for _, p := range configErrs {
+			fmt.Fprintln(stderr, "  "+p)
+		}
+		fmt.Fprintln(stderr, `Fix the file. "transmog help settings" lists every setting.`)
 		return exitUsage
+	}
+	for _, s := range said {
+		// A computer's screen shows the settings notes itself. What is
+		// left for standard error is what it does not show, such as a
+		// settings file that other users can read.
+		if computer && !opt.json && !opt.quiet && slices.Contains(cfg.Notes(), strings.TrimPrefix(s, "warning: ")) {
+			continue
+		}
+		fmt.Fprintln(stderr, s)
+	}
+	if !computer && !found {
+		fmt.Fprintln(stderr, "note: "+shown(opt.configPath)+" not found; using defaults, site-specific checks will skip")
 	}
 	expect, err := agent.ExpectedProfile(cfg, opt.expect)
 	if err != nil {
@@ -282,7 +309,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var spinner *ui.Spinner
 	if !opt.json {
 		spinner = ui.NewSpinner(stderr, ui.Detect(stderr))
-		progress := &progress{spinner: spinner}
+		progress := &progress{spinner: spinner, rowNames: computer}
 		hooks = agent.Hooks{Started: progress.start, CheckDone: progress.done, Speed: spinner.Set}
 	}
 	report := a.Run(context.Background(), cfg, expect, opt.speed, hooks)
@@ -290,50 +317,79 @@ func run(args []string, stdout, stderr io.Writer) int {
 		spinner.Stop()
 	}
 
-	if opt.json {
+	term := ui.Detect(stdout)
+	switch {
+	case opt.json:
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
-			fmt.Fprintln(stderr, "write JSON:", err)
-		}
-	} else if err := ui.Render(stdout, ui.Detect(stdout), report, ui.Options{Verbose: opt.verbose}); err != nil {
-		fmt.Fprintln(stderr, "write report:", err)
+		err = enc.Encode(report)
+	case computer:
+		err = ui.RenderComputer(stdout, term, report, ui.Options{
+			Verbose: opt.verbose, Quiet: opt.quiet, ModeWhy: why, SettingsNote: settingsNote(opt.configPath, found),
+		})
+	case opt.quiet:
+		_, err = fmt.Fprintln(stdout, report.Verdict().Title)
+	default:
+		err = ui.Render(stdout, term, report, ui.Options{Verbose: opt.verbose})
 	}
-	if !opt.json || opt.outDir != "" {
+	if err != nil {
+		fmt.Fprintln(stderr, "write the result:", err)
+	}
+
+	// A computer keeps no record unless asked: what a run finds (where you
+	// are, which VPN) is nobody's business but the screen's.
+	if opt.outDir != "" || (!computer && !opt.json) {
 		path := filepath.Join(outDir(opt.outDir, scope), "run-"+report.StartedAt.Format("20060102T150405Z")+".json")
 		if err := checks.WriteJSON(path, report); err != nil {
 			fmt.Fprintln(stderr, "write JSON:", err)
-		} else if !opt.json {
+		} else if !opt.json && !opt.quiet {
 			fmt.Fprintf(stdout, "  report %s\n", path)
 		}
 	}
+	return exitFor(report.Verdict().Status)
+}
 
-	if report.Summary[checks.Fail] > 0 {
+// exitFor is the exit code for a headline of this color.
+func exitFor(s checks.Status) int {
+	switch s {
+	case checks.Pass:
+		return exitOK
+	case checks.Fail:
 		return exitFail
 	}
-	return exitOK
+	return exitWarn
+}
+
+// settingsNote names the settings file a run read when it is not the
+// person's own one, for example a config.local.json in the current folder.
+// There are three places a file can come from, and a run should never
+// leave anyone guessing which it read.
+func settingsNote(path string, found bool) string {
+	own, err := paths.System().UserConfig()
+	if !found || (err == nil && path == own) {
+		return ""
+	}
+	return "settings: " + shown(path)
 }
 
 // loadConfig reads the config. A missing file means defaults. A file that
 // does not load is fatal only when it was named with --config; otherwise
 // the defaults are used and the problems are returned for the report, so a
-// broken default file never stops a run. say prints a line for the user.
-func loadConfig(path string, explicit bool, say func(string)) (cfg *config.Config, problems []string, ok bool) {
+// broken default file never stops a run. say gets each line for the user.
+func loadConfig(path string, explicit bool, say func(string)) (cfg *config.Config, problems []string, found, ok bool) {
 	cfg, found, warnings, err := config.Load(path)
 	for _, w := range warnings {
-		say("warning: " + w)
+		say("warning: " + shownIn(w, path))
 	}
 	switch {
 	case err != nil && explicit:
 		say("config error:\n" + shownIn(err.Error(), path))
-		return nil, nil, false
+		return nil, nil, found, false
 	case err != nil:
 		say("warning: " + shown(path) + " does not load, so the defaults are used:\n" + shownIn(err.Error(), path))
-		return config.Default(), shownProblems(err, path), true
-	case !found:
-		say("note: " + shown(path) + " not found; using defaults, site-specific checks will skip")
+		return config.Default(), shownProblems(err, path), found, true
 	}
-	return cfg, nil, true
+	return cfg, nil, found, true
 }
 
 // shownProblems lists the problems of a config that did not load, for the
@@ -351,22 +407,50 @@ func setRouterDetector(scope checks.Scope) {
 	config.SetRouterDetector(agent.RouterDetector(scope))
 }
 
-// platformScope is where this runs, without a --scope override.
-func platformScope() checks.Scope {
-	if platform.IsRouter() {
-		return checks.ScopeRouter
+// parseScope reads a --scope value. "" means work it out.
+func parseScope(s string) (checks.Scope, error) {
+	switch checks.Scope(s) {
+	case checks.ScopeComputer:
+		if !platform.ComputerMode {
+			return "", errors.New("this build is for routers, and has no computer mode. --scope takes client or router.")
+		}
+		return checks.ScopeComputer, nil
+	case "", checks.ScopeClient, checks.ScopeRouter:
+		return checks.Scope(s), nil
 	}
-	return checks.ScopeClient
+	return "", errors.New("--scope takes computer, client or router.")
 }
 
-func detectScope(override string) (checks.Scope, error) {
-	switch override {
-	case "":
-		return platformScope(), nil
-	case string(checks.ScopeClient), string(checks.ScopeRouter):
-		return checks.Scope(override), nil
+// startScope is what is known of the mode before the settings are read:
+// the router, or not. It is enough to decide how an empty router_lan_ip is
+// filled in.
+func startScope(override checks.Scope) checks.Scope {
+	switch {
+	case override != "":
+		return override
+	case platform.IsRouter():
+		return checks.ScopeRouter
+	case !platform.ComputerMode:
+		return checks.ScopeClient
 	}
-	return "", errors.New("--scope: want client or router")
+	return checks.ScopeComputer
+}
+
+// scopeFor decides the mode, and says why: --scope when given; the router
+// on OpenWrt; elsewhere the laptop behind a travel router when the
+// settings name one, and otherwise a computer judged on its own.
+func scopeFor(override checks.Scope, cfg *config.Config) (scope checks.Scope, why string) {
+	switch {
+	case override != "":
+		return override, "--scope " + string(override)
+	case platform.IsRouter():
+		return checks.ScopeRouter, "this is an OpenWrt router"
+	case cfg.NamesRouter():
+		return checks.ScopeClient, "the settings name a travel router"
+	case !platform.ComputerMode:
+		return checks.ScopeClient, "this build is for routers"
+	}
+	return checks.ScopeComputer, "the settings name no travel router"
 }
 
 func outDir(flagValue string, scope checks.Scope) string {
@@ -389,12 +473,13 @@ func defaultKeep(scope checks.Scope) int {
 	return 0
 }
 
-// progress turns check completions into a spinner message such as
-// "running checks · 8/11 done · waiting on acl-blocked, speed".
+// progress turns check completions into the one line shown while checks
+// run, such as "running checks · 8/11 done · waiting on acl-blocked, speed".
 type progress struct {
-	spinner *ui.Spinner
-	total   int
-	pending []string // in report order
+	spinner  *ui.Spinner
+	rowNames bool // name a check as its row is named (a computer's screen)
+	total    int
+	pending  []string // in report order
 }
 
 // start is the pipeline's started hook: it learns the check list and shows
@@ -417,7 +502,19 @@ func (p *progress) done(r checks.Result) {
 }
 
 func (p *progress) message() string {
-	msg := fmt.Sprintf("running checks · %d/%d done", p.total-len(p.pending), p.total)
+	done := p.total - len(p.pending)
+	if p.rowNames {
+		msg := fmt.Sprintf("Checking · %d of %d done", done, p.total)
+		if len(p.pending) > 0 && len(p.pending) <= 2 {
+			names := make([]string, len(p.pending))
+			for i, id := range p.pending {
+				names[i] = checks.Names[id]
+			}
+			msg += " · waiting on " + strings.Join(names, ", ")
+		}
+		return msg
+	}
+	msg := fmt.Sprintf("running checks · %d/%d done", done, p.total)
 	if len(p.pending) > 0 && len(p.pending) <= 3 {
 		msg += " · waiting on " + strings.Join(p.pending, ", ")
 	}

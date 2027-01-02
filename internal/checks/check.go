@@ -42,14 +42,19 @@ const (
 	ScopeClient Scope = "client"
 	// ScopeRouter checks only make sense on the router itself.
 	ScopeRouter Scope = "router"
-	// ScopeBoth checks are valid anywhere.
+	// ScopeBoth checks are valid on the router and on a device on its LAN.
 	ScopeBoth Scope = "both"
+	// ScopeComputer is a computer judged on its own, with no travel router
+	// in the picture (computer.go). Its checks are wrapped with Here.
+	ScopeComputer Scope = "computer"
 )
 
 // Allows reports whether a check declared with scope s may run where the
-// tool is currently running (here is ScopeClient or ScopeRouter).
+// tool is currently running (here is ScopeClient, ScopeRouter or
+// ScopeComputer). ScopeBoth means the router and its LAN: on a computer of
+// its own a check runs only when it is made for it, or wrapped with Here.
 func (s Scope) Allows(here Scope) bool {
-	return s == ScopeBoth || s == here
+	return s == here || (s == ScopeBoth && here != ScopeComputer)
 }
 
 // Info is the static identity of a check.

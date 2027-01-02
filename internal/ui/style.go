@@ -1,6 +1,10 @@
 package ui
 
-import "github.com/zach-karlovich/transmog/internal/checks"
+import (
+	"io"
+
+	"github.com/zach-karlovich/transmog/internal/checks"
+)
 
 // ANSI SGR codes. Kept to the basic 16 colors so any terminal theme works.
 const (
@@ -38,3 +42,30 @@ var statusStyles = map[checks.Status]statusStyle{
 	checks.Fail: {"✗", red},
 	checks.Skip: {"–", dim},
 }
+
+// Style marks up the words around a report: a question, a help page, the
+// settings. It adds weight and color when the terminal takes them and
+// nothing otherwise, so no word, mark or space depends on it: a screen
+// reads the same in a pipe, in a log and with NO_COLOR set.
+type Style struct{ p painter }
+
+// StyleFor is the style for what is written to w.
+func StyleFor(w io.Writer) Style { return StyleOf(Detect(w)) }
+
+// StyleOf is the style for a terminal.
+func StyleOf(t Term) Style { return Style{painter(t.Color)} }
+
+// Title is a heading, or a question.
+func (s Style) Title(text string) string { return s.p.paint(text, bold) }
+
+// Key is something to type: a letter to answer with, a command, an option.
+func (s Style) Key(text string) string { return s.p.paint(text, cyan) }
+
+// Value is the one thing on the screen to look at, such as an address.
+func (s Style) Value(text string) string { return s.p.paint(text, bold) }
+
+// Faint is what can be skipped on a first read.
+func (s Style) Faint(text string) string { return s.p.paint(text, dim) }
+
+// Good marks something that went well.
+func (s Style) Good(text string) string { return s.p.paint(text, green, bold) }

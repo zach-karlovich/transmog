@@ -23,7 +23,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -90,9 +89,9 @@ var (
 )
 
 func demoMain(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
-	listen := fs.String("listen", "127.0.0.1:8088", "address to serve on")
-	scenario := fs.String("scenario", scenarioHome, "the router to show: home, direct or unconfigured")
+	fs := newFlags("demo")
+	listen := fs.String("listen", "127.0.0.1:8088", "`addr` Where to serve the page, as address:port")
+	scenario := fs.String("scenario", scenarioHome, "`name` The router to show: home, direct or unconfigured")
 	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
 		return code
 	}

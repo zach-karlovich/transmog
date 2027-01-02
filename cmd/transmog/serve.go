@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -79,15 +78,15 @@ type serveFlags struct {
 // parseServeFlags parses and checks the flags. When ok is false serve
 // returns code: 0 after --help, 2 after a flag that is wrong.
 func parseServeFlags(args []string, stdout, stderr io.Writer) (o serveFlags, code int, ok bool) {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs := newFlags("serve")
+	fs.DurationVar(&o.interval, "interval", 15*time.Minute, "`time` Time between scheduled runs, at least 1m (default 15m)")
+	fs.Var(&o.listen, "listen", "`addr` Where to serve the page, as address:port. Repeatable (default: the router's LAN and tailnet addresses on the router, 127.0.0.1 elsewhere)")
+	fs.IntVar(&o.keep, "keep", -1, "`n` How many runs to keep; 0 keeps every run (default 96 on the router, 0 elsewhere)")
+	fs.StringVar(&o.out, "out", "", "`dir` Where runs are kept (default: runs, or /tmp/transmog on the router)")
+	fs.StringVar(&o.journal, "journal", "", "`file` The change journal (default: /etc/transmog/journal.log on the router, memory elsewhere)")
 	configFlag(fs)
-	fs.StringVar(&o.expect, "expect", "", "expected egress, overrides config and tailscale: home, direct, none or auto")
-	fs.StringVar(&o.scope, "scope", "", "override scope detection: client or router")
-	fs.StringVar(&o.out, "out", "", "directory for reports (default: runs/, or /tmp/transmog on the router)")
-	fs.DurationVar(&o.interval, "interval", 15*time.Minute, "time between scheduled runs")
-	fs.IntVar(&o.keep, "keep", -1, "number of runs to keep; 0 keeps every run (default 96 on the router, 0 elsewhere)")
-	fs.StringVar(&o.journal, "journal", "", "file for the change journal (default: /etc/transmog/journal.log on the router, memory elsewhere)")
-	fs.Var(&o.listen, "listen", "address to serve on, repeatable (default: the router's LAN and tailnet IPs on the router, 127.0.0.1 elsewhere)")
+	fs.StringVar(&o.expect, "expect", "", "`mode` What should be true: home, direct, none or auto")
+	fs.StringVar(&o.scope, "scope", "", "`mode` Judge as client or router (default: worked out)")
 	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
 		return o, code, false
 	}
@@ -102,9 +101,7 @@ func parseServeFlags(args []string, stdout, stderr io.Writer) (o serveFlags, cod
 		fmt.Fprintln(stderr, "--interval: at least 1m")
 		return o, exitUsage, false
 	}
-	keepSet := false
-	fs.Visit(func(f *flag.Flag) { keepSet = keepSet || f.Name == "keep" })
-	if keepSet && o.keep < 0 {
+	if fs.given("keep") && o.keep < 0 {
 		fmt.Fprintln(stderr, "--keep: 0 (keep every run) or more")
 		return o, exitUsage, false
 	}
@@ -118,19 +115,16 @@ func parseServeFlags(args []string, stdout, stderr io.Writer) (o serveFlags, cod
 // serveConfig loads the config for serve, which never exits over it: a
 // config that does not load is logged, the defaults run instead, and the
 // report carries the problems so the page can point to Settings.
-func serveConfig(path string, logger *log.Logger) (*config.Config, []string) {
+func serveConfig(path string, logger *log.Logger) (cfg *config.Config, problems []string, found bool) {
 	cfg, found, warnings, err := config.Load(path)
 	for _, w := range warnings {
 		logger.Println("warning:", w)
 	}
-	switch {
-	case err != nil:
+	if err != nil {
 		logger.Printf("config error, running with defaults until it is fixed:\n%s", shownIn(err.Error(), path))
-		return config.Default(), shownProblems(err, path)
-	case !found:
-		logger.Printf("note: %s not found; using defaults, site-specific checks will skip", shown(path))
+		return config.Default(), shownProblems(err, path), found
 	}
-	return cfg, nil
+	return cfg, nil, found
 }
 
 func serveMain(args []string, stdout, stderr io.Writer) int {
@@ -140,19 +134,33 @@ func serveMain(args []string, stdout, stderr io.Writer) int {
 	}
 	configPath, expectFlag, outFlag, journalFlag := o.configPath, o.expect, o.out, o.journal
 	interval, keep, listen := o.interval, o.keep, o.listen
-	scope, err := detectScope(o.scope)
+	override, err := parseScope(o.scope)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitUsage
+		return mistake(stderr, "serve", err.Error())
 	}
-	setRouterDetector(scope)
-	if keep < 0 {
-		keep = defaultKeep(scope)
-	}
+	setRouterDetector(startScope(override))
 
 	logger := log.New(stderr, "", log.LstdFlags)
 	log.SetOutput(stderr)
-	cfg, configErrs := serveConfig(configPath, logger)
+	cfg, configErrs, found := serveConfig(configPath, logger)
+	scope, _ := scopeFor(override, cfg)
+	if scope == checks.ScopeComputer && len(configErrs) > 0 {
+		// Settings that do not load cannot say whether there is a router,
+		// and they never stop serve: it runs as it always did, and the
+		// page shows the problems.
+		scope = checks.ScopeClient
+	}
+	if scope == checks.ScopeComputer {
+		fmt.Fprint(stderr, "transmog serve: on a computer of its own, the status page arrives in v0.5.0. Until then, \"transmog run\" checks when you ask.\n"+
+			"Behind a travel router? Name it in the settings (router_lan_ip) or pass --scope client, and serve checks that network.\n")
+		return exitUsage
+	}
+	if !found {
+		logger.Printf("note: %s not found; using defaults, site-specific checks will skip", shown(configPath))
+	}
+	if keep < 0 {
+		keep = defaultKeep(scope)
+	}
 	ag := agent.New(scope, version)
 	ag.SetConfigErrors(configErrs)
 

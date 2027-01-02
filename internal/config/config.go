@@ -77,8 +77,14 @@ type Config struct {
 	ExpectedEgress string `json:"expected_egress"`
 	HomeIP         string `json:"home_ip"`
 	HomeIPv6Prefix string `json:"home_ipv6_prefix"`
-	RouterLANIP    string `json:"router_lan_ip"`
-	RouterMAC      string `json:"router_mac"`
+	// ExitIPs are the public addresses, or ranges, that traffic may come
+	// out at: a VPN's exits, an exit node's address. A computer of its own
+	// judges by them, and home_ip and home_ipv6_prefix count as approved
+	// too, so one file serves the router and a computer. Numbers only,
+	// never names.
+	ExitIPs     []string `json:"exit_ips,omitempty"`
+	RouterLANIP string   `json:"router_lan_ip"`
+	RouterMAC   string   `json:"router_mac"`
 	// TailnetRoutes are subnets a tailnet node at home advertises as a
 	// subnet router, exactly as shown in the Tailscale admin console.
 	TailnetRoutes []string `json:"tailnet_routes"`
@@ -110,6 +116,55 @@ type Config struct {
 	ACLBlocked  []netip.AddrPort `json:"-"`
 	ResolverNet []netip.Prefix   `json:"-"`
 	RoutedNets  []netip.Prefix   `json:"-"`
+	// Exits is everything approved as an exit: exit_ips, home_ip and
+	// home_ipv6_prefix.
+	Exits []netip.Prefix `json:"-"`
+	// ApprovedResolvers is dns.resolver_cidrs as the file gives it, without
+	// the defaults: the resolvers a person approved. A computer of its own
+	// judges by these, since the defaults name the router's upstreams.
+	ApprovedResolvers []netip.Prefix `json:"-"`
+}
+
+// NamesRouter reports whether the config names a travel router
+// (router_lan_ip or router_mac). Off the router that is what tells a
+// laptop behind one from a computer judged on its own.
+func (c *Config) NamesRouter() bool { return c.RouterLANIP != "" || c.RouterMAC != "" }
+
+// Exit range limits: an approved range wider than this approves too much
+// of the internet to mean anything.
+const (
+	minExitBitsV4 = 16
+	minExitBitsV6 = 32
+)
+
+// homeV6TooWide says that home_ipv6_prefix is wider than an approved exit
+// may be. The router still reads it as written; as an approved exit on a
+// computer it would approve too much (see ParseExit).
+func (c *Config) homeV6TooWide() bool {
+	return c.HomeV6.IsValid() && c.HomeV6.Addr().Is6() && c.HomeV6.Bits() < minExitBitsV6
+}
+
+// ParseExit reads one exit_ips entry: a public address or a range, IPv4 or
+// IPv6, as numbers.
+func ParseExit(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(strings.TrimSpace(s))
+	if err != nil {
+		a, addrErr := netip.ParseAddr(strings.TrimSpace(s))
+		if addrErr != nil {
+			return netip.Prefix{}, errors.New("must be an IP address or a range like 203.0.113.0/24, as numbers")
+		}
+		p = netip.PrefixFrom(a, a.BitLen())
+	}
+	p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()).Masked()
+	switch a := p.Addr(); {
+	case !IsPublic(a):
+		return netip.Prefix{}, errors.New("must be a public address, not a private, tailnet or reserved one")
+	case a.Is4() && p.Bits() < minExitBitsV4:
+		return netip.Prefix{}, fmt.Errorf("must be /%d or narrower: a wider range approves too much to mean anything", minExitBitsV4)
+	case a.Is6() && p.Bits() < minExitBitsV6:
+		return netip.Prefix{}, fmt.Errorf("must be /%d or narrower: a wider range approves too much to mean anything", minExitBitsV6)
+	}
+	return p, nil
 }
 
 // NAS is a home server running Plex, reached over the tailnet.
@@ -182,6 +237,10 @@ type DNS struct {
 	ControlDomain       string   `json:"control_domain"`
 	ResolverCIDRs       []string `json:"resolver_cidrs"`
 	ResolverPTRSuffixes []string `json:"resolver_ptr_suffixes"`
+	// ExpectFiltered says DNS is meant to be filtered on a computer of its
+	// own, which turns its ad-blocking and Private Relay rows on. The
+	// router always has them.
+	ExpectFiltered bool `json:"expect_filtered,omitempty"`
 }
 
 // Egress lists the public IP observers used for the quorum.
@@ -371,6 +430,7 @@ func Parse(raw []byte) (*Config, error) {
 // finish applies defaults, then parses and validates every field, returning
 // all problems at once.
 func (c *Config) finish() error {
+	resolversGiven := c.DNS.ResolverCIDRs != nil
 	c.applyDefaults()
 
 	var errs []error
@@ -380,15 +440,36 @@ func (c *Config) finish() error {
 	if c.Profile, err = ParseProfile(c.ExpectedEgress); err != nil {
 		fail("expected_egress: %w", err)
 	}
+	// A setting that was refused approves nothing: only what passed goes
+	// into Exits below.
+	homeOK, homeV6OK := false, false
 	if c.HomeIP != "" {
 		if c.HomeAddr, err = netip.ParseAddr(c.HomeIP); err != nil || !c.HomeAddr.Is4() || !IsPublic(c.HomeAddr) {
 			fail("home_ip %q: must be a public IPv4 address", c.HomeIP)
+		} else {
+			homeOK = true
 		}
 	}
 	if c.HomeIPv6Prefix != "" {
 		if c.HomeV6, err = netip.ParsePrefix(c.HomeIPv6Prefix); err != nil || !c.HomeV6.Addr().Is6() {
 			fail("home_ipv6_prefix %q: must be an IPv6 prefix like 2001:db8:1::/48", c.HomeIPv6Prefix)
+		} else {
+			homeV6OK = true
 		}
+	}
+	for _, s := range c.ExitIPs {
+		p, err := ParseExit(s)
+		if err != nil {
+			fail("exit_ips %q: %w", s, err)
+			continue
+		}
+		c.Exits = append(c.Exits, p)
+	}
+	if homeOK {
+		c.Exits = append(c.Exits, netip.PrefixFrom(c.HomeAddr, 32))
+	}
+	if homeV6OK && !c.homeV6TooWide() {
+		c.Exits = append(c.Exits, c.HomeV6.Masked())
 	}
 	if c.RouterLANIP == "" {
 		c.detectRouter()
@@ -463,6 +544,9 @@ func (c *Config) finish() error {
 			continue
 		}
 		c.ResolverNet = append(c.ResolverNet, p)
+		if resolversGiven {
+			c.ApprovedResolvers = append(c.ApprovedResolvers, p)
+		}
 	}
 	for _, o := range append(append([]Observer{}, c.Egress.ObserversV4...), c.Egress.ObserversV6...) {
 		if !strings.HasPrefix(o.URL, "https://") || o.Operator == "" || (o.Format != "text" && o.Format != "trace") {
@@ -671,6 +755,10 @@ func (c *Config) provesHome(a netip.Addr) bool {
 // are accepted but cannot do what they look like they do.
 func (c *Config) Notes() []string {
 	var out []string
+	if c.homeV6TooWide() {
+		out = append(out, fmt.Sprintf("home_ipv6_prefix is wider than /%d, which is too wide to approve as an exit on a computer "+
+			"of its own: an IPv6 exit is not held against it there", minExitBitsV6))
+	}
 	if ExampleAddr(c.HomeAddr) {
 		out = append(out, "home_ip looks like an example address (a documentation range): set your home's real "+
 			"public IP, or egress will never match it")

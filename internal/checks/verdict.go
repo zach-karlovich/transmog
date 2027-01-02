@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/zach-karlovich/transmog/internal/config"
+	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
 // Verdict is the one-line conclusion of a report.
@@ -41,6 +42,10 @@ type Verdict struct {
 	// Health lists health checks that warned or failed: worth a look,
 	// shown in their own block, never in the headline.
 	Health []string `json:"health,omitempty"`
+	// Todo is what to do about it, one line each, and NotChecked what a
+	// green result still leaves open. Computer mode only.
+	Todo       []string `json:"todo,omitempty"`
+	NotChecked string   `json:"not_checked,omitempty"`
 }
 
 // Verdict titles. The page and the journal compare them as strings. They
@@ -81,6 +86,33 @@ var verdictCodes = map[string]string{
 	TitleUnproven:   "unproven",
 	TitleWarnings:   "warnings",
 	TitleProtected:  "protected",
+	// Computer mode (verdict_computer.go).
+	TitleRouteUnknown:   "route-unknown",
+	TitleNoTunnelHere:   "no-tunnel-here",
+	TitleUntunneled:     "untunneled",
+	TitleExitUnapproved: "exit-unapproved",
+	TitleV6Unapproved:   "ipv6-unapproved",
+	TitleExitUnpinned:   "exit-unpinned",
+}
+
+// Headline is one headline a report can carry.
+type Headline struct {
+	Code, Title string
+}
+
+// Headlines lists every headline, the router's first and then the ones
+// only a computer has, each group in the order its rules are tried.
+func Headlines() []Headline {
+	titles := []string{
+		TitleLeak, TitlePortal, TitleOffline, TitleNoTunnelUp, TitleOtherVPN, TitleNoTunnel, TitleDirect, TitleFailing,
+		TitleOffRouter, TitleNoProfile, TitleNoHomeIP, TitleUnproven, TitleWarnings, TitleProtected,
+		TitleRouteUnknown, TitleNoTunnelHere, TitleUntunneled, TitleExitUnapproved, TitleV6Unapproved, TitleExitUnpinned,
+	}
+	out := make([]Headline, len(titles))
+	for i, t := range titles {
+		out[i] = Headline{Code: verdictCodes[t], Title: t}
+	}
+	return out
 }
 
 // status returns the status of one check, or "" when it is not in the report.
@@ -119,6 +151,9 @@ func (r Report) portal() string {
 // Verdict summarizes the report: title, sentence, deciding checks and the
 // health checks that need a look.
 func (r Report) Verdict() Verdict {
+	if platform.ComputerMode && r.Scope == ScopeComputer && r.Computer != nil {
+		return r.computerVerdict()
+	}
 	v := r.verdict()
 	v.Code = verdictCodes[v.Title]
 	for _, res := range r.Results {
@@ -392,8 +427,11 @@ var postureChecks = map[string]bool{
 // Posture summarizes the security settings checks.
 func (r Report) Posture() Posture {
 	what := "Router security"
-	if r.Scope == ScopeClient {
+	switch r.Scope {
+	case ScopeClient:
 		what = "Network security"
+	case ScopeComputer:
+		what = "This computer's IPv6 and DNS"
 	}
 	p := Posture{Status: Skip}
 	for _, res := range r.Results {
