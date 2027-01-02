@@ -171,6 +171,9 @@ const tailscaleTimeout = 2 * time.Second
 // Run executes the checks (and the speed test when asked) under the usual
 // deadlines. ctx cancels the whole run early, for example on shutdown.
 func (a *Agent) Run(ctx context.Context, cfg *config.Config, base checks.ExpectedProfile, speed bool, h Hooks) checks.Report {
+	if platform.ComputerMode && a.scope == checks.ScopeComputer {
+		return a.runComputer(ctx, cfg, base, speed, h)
+	}
 	tsCtx, cancel := context.WithTimeout(ctx, tailscaleTimeout)
 	ts := platform.ReadTailscale(tsCtx, platform.TailscaleSocket) // the one snapshot this run uses
 	cancel()

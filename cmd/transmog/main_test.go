@@ -12,15 +12,62 @@ import (
 	"time"
 
 	"github.com/zach-karlovich/transmog/internal/checks"
+	"github.com/zach-karlovich/transmog/internal/config"
 	"github.com/zach-karlovich/transmog/internal/platform"
 )
 
-func TestDetectScopeOverride(t *testing.T) {
-	if s, err := detectScope("router"); err != nil || s != checks.ScopeRouter {
-		t.Fatalf("got %v %v", s, err)
+// The mode is --scope when given; else the router on OpenWrt; else, by the
+// settings, the laptop behind a travel router (they name one) or a computer
+// judged on its own. This test does not run on a router.
+func TestScope(t *testing.T) {
+	for _, ok := range []string{"", "computer", "client", "router"} {
+		if s, err := parseScope(ok); err != nil || string(s) != ok {
+			t.Errorf("parseScope(%q) = %q, %v", ok, s, err)
+		}
 	}
-	if _, err := detectScope("laptop"); err == nil {
-		t.Fatal("invalid scope must be rejected")
+	if _, err := parseScope("laptop"); err == nil {
+		t.Error("an unknown scope must be rejected")
+	}
+	parse := func(raw string) *config.Config {
+		cfg, err := config.Parse([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	cases := []struct {
+		name     string
+		override checks.Scope
+		settings string
+		want     checks.Scope
+	}{
+		{"no settings: a computer of its own", "", `{}`, checks.ScopeComputer},
+		{"an approved exit does not name a router", "", `{"exit_ips": ["203.0.113.7"], "home_ip": "203.0.113.10"}`, checks.ScopeComputer},
+		{"router_lan_ip names a router", "", `{"router_lan_ip": "192.168.8.1"}`, checks.ScopeClient},
+		{"router_mac names a router", "", `{"router_mac": "aa:bb:cc:dd:ee:ff"}`, checks.ScopeClient},
+		{"--scope wins over the settings", checks.ScopeComputer, `{"router_lan_ip": "192.168.8.1"}`, checks.ScopeComputer},
+		{"--scope client without a router named", checks.ScopeClient, `{}`, checks.ScopeClient},
+		{"--scope router", checks.ScopeRouter, `{}`, checks.ScopeRouter},
+	}
+	for _, c := range cases {
+		got, why := scopeFor(c.override, parse(c.settings))
+		if got != c.want || why == "" {
+			t.Errorf("%s: got %s (%q), want %s", c.name, got, why, c.want)
+		}
+	}
+}
+
+// After a run the exit code follows the color of the headline, in every
+// mode: only green is 0, and amber is not, so that a result that was not
+// proven never reads as success in a script.
+func TestExitFollowsTheHeadline(t *testing.T) {
+	for status, want := range map[checks.Status]int{checks.Pass: 0, checks.Fail: 1, checks.Warn: 3, checks.Skip: 3} {
+		if got := exitFor(status); got != want {
+			t.Errorf("exitFor(%s) = %d, want %d", status, got, want)
+		}
+	}
+	if exitUsage != 2 {
+		t.Error("2 stays \"could not run\"")
 	}
 }
 
@@ -216,19 +263,19 @@ func TestLoadConfigLenient(t *testing.T) {
 	var said []string
 	say := func(s string) { said = append(said, s) }
 
-	cfg, problems, ok := loadConfig(bad, false, say)
-	if !ok || cfg == nil || len(problems) != 1 || !strings.Contains(problems[0], "home_ip") {
-		t.Fatalf("default path: %v %v %v", cfg, problems, ok)
+	cfg, problems, found, ok := loadConfig(bad, false, say)
+	if !ok || !found || cfg == nil || len(problems) != 1 || !strings.Contains(problems[0], "home_ip") {
+		t.Fatalf("default path: %v %v %v %v", cfg, problems, found, ok)
 	}
-	if _, _, ok := loadConfig(bad, true, say); ok {
+	if _, _, _, ok := loadConfig(bad, true, say); ok {
 		t.Fatal("an explicit --config that does not load must stop the run")
 	}
 	empty := filepath.Join(dir, "empty.json")
 	os.WriteFile(empty, nil, 0o600)
-	if cfg, problems, ok := loadConfig(empty, true, say); !ok || cfg == nil || problems != nil {
-		t.Fatalf("empty file: %v %v %v", cfg, problems, ok)
+	if cfg, problems, found, ok := loadConfig(empty, true, say); !ok || !found || cfg == nil || problems != nil {
+		t.Fatalf("empty file: %v %v %v %v", cfg, problems, found, ok)
 	}
-	if cfg, _, ok := loadConfig(filepath.Join(dir, "absent.json"), false, say); !ok || cfg == nil {
+	if cfg, _, found, ok := loadConfig(filepath.Join(dir, "absent.json"), false, say); !ok || found || cfg == nil {
 		t.Fatal("missing file means defaults")
 	}
 }

@@ -28,7 +28,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -181,8 +180,8 @@ func lanBridges() []string {
 
 // killSwitchMain is `transmog killswitch`: reconcile once and report.
 func killSwitchMain(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("killswitch", flag.ContinueOnError)
-	configPath := fs.String("config", paths.RouterConfig, "path to the config file")
+	fs := newFlags("killswitch")
+	configPath := fs.String("config", paths.RouterConfig, "`file` Settings file")
 	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
 		return code
 	}

@@ -16,6 +16,13 @@ type Options struct {
 	// (client or router) are hidden, and warnings and failures show
 	// everything.
 	Verbose bool
+	// Quiet prints only the headline (computer mode).
+	Quiet bool
+	// ModeWhy says why this mode was chosen, shown with Verbose, and
+	// SettingsNote names the settings file when it is not the person's own
+	// (computer mode).
+	ModeWhy      string
+	SettingsNote string
 }
 
 // Layout: two spaces, a status glyph, two spaces, then the check ID padded

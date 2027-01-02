@@ -49,6 +49,9 @@ type Report struct {
 	// Fixes are settings the run found out of date that belong to no one
 	// check (the router's exit node setting, read before the checks ran).
 	Fixes []Fix `json:"fixes,omitempty"`
+	// Computer is this computer's own route and what is expected of it.
+	// Set only in computer mode.
+	Computer *Computer `json:"computer,omitempty"`
 	// KillSwitch is what a tunnel drop does to the LAN, as fail-closed read
 	// it from the routing rules: "on" (held) or "off" (it leaks), or the
 	// setting labeled as one, "on (setting)" or "off (setting)", when

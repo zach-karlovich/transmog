@@ -58,15 +58,30 @@ func (EgressUDP) Info() Info {
 }
 
 func (c EgressUDP) Run(ctx context.Context) Outcome {
-	obs := make([]Observation, len(c.Servers))
+	obs := stunRound(ctx, c.Servers, c.Timeout, c.Control)
+	cons := agree(obs)
+	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint), c.Expect.ViaWireGuard())
+	if out.Status == Pass && c.Expect.Profile == config.ProfileHome {
+		out.Detail = "UDP exits through home too"
+	}
+	out = otherVPN(viaWireGuard(out, c.Expect, "UDP", " too"), c.Expect)
+	out.Detail = joinDetail(out.Detail, "STUN: "+describeObservations(obs))
+	return out
+}
+
+// stunRound asks every server once, at the same time, which address the
+// request came from.
+func stunRound(ctx context.Context, servers []STUNServer, timeout time.Duration, control func(network, address string, c syscall.RawConn) error) []Observation {
+	obs := make([]Observation, len(servers))
 	var wg sync.WaitGroup
-	for i, s := range c.Servers {
+	for i, s := range servers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			host, _, _ := net.SplitHostPort(s.Addr)
 			o := Observation{Operator: s.Operator, Host: host}
-			addr, err := stunBinding(ctx, s.Addr, c.Timeout, c.Control)
+			addr, local, err := stunBinding(ctx, s.Addr, timeout, control)
+			o.Local = local
 			switch {
 			case err != nil:
 				o.Err = err
@@ -79,14 +94,7 @@ func (c EgressUDP) Run(ctx context.Context) Outcome {
 		}()
 	}
 	wg.Wait()
-	cons := agree(obs)
-	out := homeChanged(judgeEgressV4(cons, c.Expect.Profile, c.Home), cons, c.Home, endpoint(ctx, c.ExitEndpoint), c.Expect.ViaWireGuard())
-	if out.Status == Pass && c.Expect.Profile == config.ProfileHome {
-		out.Detail = "UDP exits through home too"
-	}
-	out = otherVPN(viaWireGuard(out, c.Expect, "UDP", " too"), c.Expect)
-	out.Detail = joinDetail(out.Detail, "STUN: "+describeObservations(obs))
-	return out
+	return obs
 }
 
 const (
@@ -101,15 +109,17 @@ const (
 )
 
 // stunBinding sends one Binding request over IPv4 UDP and returns the
-// mapped address from the response. control, when set, is applied to the
-// probe socket (not to the name lookup).
-func stunBinding(ctx context.Context, server string, timeout time.Duration, control func(network, address string, c syscall.RawConn) error) (netip.Addr, error) {
+// mapped address from the response, with the local address the request
+// left from. control, when set, is applied to the probe socket (not to the
+// name lookup).
+func stunBinding(ctx context.Context, server string, timeout time.Duration, control func(network, address string, c syscall.RawConn) error) (mapped, local netip.Addr, err error) {
 	d := net.Dialer{Timeout: timeout, Control: control}
 	conn, err := d.DialContext(ctx, "udp4", server)
 	if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, netip.Addr{}, err
 	}
 	defer conn.Close()
+	local = localOf(conn.LocalAddr())
 	deadline := time.Now().Add(timeout)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
 		deadline = dl
@@ -120,22 +130,23 @@ func stunBinding(ctx context.Context, server string, timeout time.Duration, cont
 	binary.BigEndian.PutUint16(req[0:2], stunBindingRequest)
 	binary.BigEndian.PutUint32(req[4:8], stunMagic)
 	if _, err := rand.Read(req[8:20]); err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, local, err
 	}
 	// UDP can drop the request; try twice within the deadline.
 	buf := make([]byte, stunMaxResponseSize)
 	for attempt := 0; attempt < 2; attempt++ {
 		if _, err := conn.Write(req); err != nil {
-			return netip.Addr{}, err
+			return netip.Addr{}, local, err
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(timeout / 2))
 		n, err := conn.Read(buf)
 		if err != nil {
 			continue
 		}
-		return parseSTUNResponse(buf[:n], req[8:20])
+		mapped, err = parseSTUNResponse(buf[:n], req[8:20])
+		return mapped, local, err
 	}
-	return netip.Addr{}, errors.New("no STUN answer")
+	return netip.Addr{}, local, errors.New("no STUN answer")
 }
 
 // parseSTUNResponse extracts the (XOR-)mapped IPv4 address.

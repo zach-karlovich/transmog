@@ -16,7 +16,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -37,17 +36,57 @@ import (
 const observerTimeout = 5 * time.Second
 
 func setupMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
-	path := fs.String("config", paths.RouterConfig, "config file to create or update")
-	yes := fs.Bool("yes", false, "ask nothing: accept every discovered value and write a minimal config")
+	fs := newFlags("setup")
+	fs.String("config", "", "`file` Settings file to create or update (default "+shown(setupFile())+")")
+	yes := fs.Bool("yes", false, "On the router: ask nothing, and take every value that was found")
 	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
 		return code
 	}
-	if !platform.IsRouter() {
-		fmt.Fprintln(stderr, "setup: runs on the router (ssh root@<router> transmog setup)")
-		return exitUsage
+	file, explicit := setupFile(), fs.given("config")
+	if explicit {
+		file = fs.Lookup("config").Value.String()
+	}
+	if platform.IsRouter() {
+		return routerSetup(&file, yes, stdin, stdout, stderr)
 	}
 
+	// Off the router, setup is for a computer judged on its own.
+	if !platform.ComputerMode {
+		fmt.Fprintln(stderr, "transmog setup: runs on the router (ssh root@<router> transmog setup)")
+		return exitUsage
+	}
+	if *yes {
+		return mistake(stderr, "setup", "--yes works on the router only. On a computer, setup asks before it approves anything.")
+	}
+	if cfg, found, _, err := config.Load(file); err == nil && found && cfg.NamesRouter() {
+		fmt.Fprintf(stderr, "transmog setup: the settings here (%s) name a travel router, so transmog checks that router's network from this laptop.\n"+
+			"The router's own setup runs on the router: ssh root@<router> transmog setup\n", shown(file))
+		return exitUsage
+	}
+	if !atKeyboard(stdin, stdout) {
+		fmt.Fprintln(stderr, "transmog setup: setup asks questions, so it needs a person at a terminal.")
+		return exitUsage
+	}
+	saved, code := computerSetup(file, bufio.NewReader(stdin), stdout, stderr)
+	if code != exitOK || !saved {
+		return code
+	}
+	fmt.Fprintf(stdout, "\n%sChecking again with these settings ...\n", helpPad)
+	return checkNow(options{configPath: file, explicitConfig: explicit}, stdout, stderr)
+}
+
+// setupFile is the settings file setup writes when --config names none:
+// the router's installed file on the router, and elsewhere the file a run
+// reads here.
+func setupFile() string {
+	if platform.IsRouter() {
+		return paths.RouterConfig
+	}
+	return defaultConfigPath()
+}
+
+// routerSetup is setup on the router.
+func routerSetup(path *string, yes *bool, stdin io.Reader, stdout, stderr io.Writer) int {
 	doc := map[string]any{}
 	if raw, err := os.ReadFile(*path); err == nil {
 		if len(bytes.TrimSpace(raw)) == 0 {

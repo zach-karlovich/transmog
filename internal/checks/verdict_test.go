@@ -58,13 +58,10 @@ func TestVerdict(t *testing.T) {
 	}
 }
 
-// The headlines and their codes are pinned. The page and the journal
-// compare the titles, scripts match the codes, and work on other platforms
-// must not change what the router says by accident. A difference here is a
-// decision: update the list and say so in the CHANGELOG. A code that has
-// been released keeps its meaning.
-func TestHeadlinesArePinned(t *testing.T) {
-	pinned := []struct{ code, title string }{
+// pinnedHeadlines is every headline with its code: the router's fourteen,
+// then the six that only a computer judged on its own has.
+func pinnedHeadlines() []struct{ code, title string } {
+	return []struct{ code, title string }{
 		{"leak", "Leak: traffic is leaving outside the tunnel"},
 		{"portal", "Not protected yet: captive portal"},
 		{"offline", "No internet on the uplink"},
@@ -79,7 +76,23 @@ func TestHeadlinesArePinned(t *testing.T) {
 		{"unproven", "Not verified: public IP not proven"},
 		{"warnings", "Protected, with warnings"},
 		{"protected", "Protected"},
+		// Computer mode (verdict_computer.go).
+		{"route-unknown", "Not verified: cannot tell whether the default route is a tunnel"},
+		{"no-tunnel-here", "No tunnel on this computer's default route"},
+		{"untunneled", "Not protected: default route is not tunneled"},
+		{"exit-unapproved", "Not protected: exit is not an address you approved"},
+		{"ipv6-unapproved", "Not protected: IPv6 exits at an address you did not approve"},
+		{"exit-unpinned", "Not verified: no exit address approved yet"},
 	}
+}
+
+// The headlines and their codes are pinned. The page and the journal
+// compare the titles, scripts match the codes, and work on other platforms
+// must not change what the router says by accident. A difference here is a
+// decision: update the list and say so in the CHANGELOG. A code that has
+// been released keeps its meaning.
+func TestHeadlinesArePinned(t *testing.T) {
+	pinned := pinnedHeadlines()
 	if len(verdictCodes) != len(pinned) {
 		t.Errorf("%d headlines have a code, %d are pinned", len(verdictCodes), len(pinned))
 	}
@@ -93,12 +106,13 @@ func TestHeadlinesArePinned(t *testing.T) {
 		}
 		seen[p.code] = true
 	}
-	// Every Title constant in verdict.go has a code. The constants are read
-	// from the source, so a headline added later cannot be forgotten here:
-	// without a code it would reach scripts as an empty string.
+	// Every Title constant in verdict.go and verdict_computer.go has a code.
+	// The constants are read from the source, so a headline added later
+	// cannot be forgotten here: without a code it would reach scripts as an
+	// empty string.
 	titles := titleConstants(t)
 	if len(titles) != len(pinned) {
-		t.Errorf("verdict.go declares %d Title constants, %d are pinned", len(titles), len(pinned))
+		t.Errorf("%s declare %d Title constants, %d are pinned", strings.Join(headlineSources, " and "), len(titles), len(pinned))
 	}
 	for name, title := range titles {
 		if verdictCodes[title] == "" {
@@ -107,38 +121,67 @@ func TestHeadlinesArePinned(t *testing.T) {
 	}
 }
 
-// titleConstants reads the Title... string constants from verdict.go.
+// Headlines is the list that help and the docs are written from. Each
+// pinned headline is in it exactly once, under its own code, and nothing
+// else is: a headline left out would have no help page, and one listed
+// twice or under another code would send people to the wrong one.
+func TestHeadlinesListsEachPinnedHeadlineOnce(t *testing.T) {
+	listed := map[struct{ code, title string }]int{}
+	for _, h := range Headlines() {
+		listed[struct{ code, title string }{h.Code, h.Title}]++
+	}
+	for _, p := range pinnedHeadlines() {
+		if n := listed[p]; n != 1 {
+			t.Errorf("%q (%s) is listed %d times, want once", p.title, p.code, n)
+		}
+		delete(listed, p)
+	}
+	for h, n := range listed {
+		t.Errorf("Headlines lists %q (%s) %d times, and it is not pinned", h.title, h.code, n)
+	}
+}
+
+// headlineSources are the files that declare headlines: the router's, and
+// the ones only a computer has.
+var headlineSources = []string{"verdict.go", "verdict_computer.go"}
+
+// titleConstants reads the Title... string constants from the files in
+// headlineSources.
 func titleConstants(t *testing.T) map[string]string {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "verdict.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	titles := map[string]string{}
-	ast.Inspect(file, func(n ast.Node) bool {
-		spec, ok := n.(*ast.ValueSpec)
-		if !ok {
+	for _, source := range headlineSources {
+		file, err := parser.ParseFile(token.NewFileSet(), source, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		ast.Inspect(file, func(n ast.Node) bool {
+			spec, ok := n.(*ast.ValueSpec)
+			if !ok {
+				return true
+			}
+			for i, name := range spec.Names {
+				if !strings.HasPrefix(name.Name, "Title") || i >= len(spec.Values) {
+					continue
+				}
+				lit, ok := spec.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					t.Errorf("%s is not a plain string constant", name.Name)
+					continue
+				}
+				value, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Errorf("%s: %v", name.Name, err)
+				}
+				titles[name.Name] = value
+				found++
+			}
 			return true
+		})
+		if found == 0 {
+			t.Fatalf("no Title constants found in %s", source)
 		}
-		for i, name := range spec.Names {
-			if !strings.HasPrefix(name.Name, "Title") || i >= len(spec.Values) {
-				continue
-			}
-			lit, ok := spec.Values[i].(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				t.Errorf("%s is not a plain string constant", name.Name)
-				continue
-			}
-			value, err := strconv.Unquote(lit.Value)
-			if err != nil {
-				t.Errorf("%s: %v", name.Name, err)
-			}
-			titles[name.Name] = value
-		}
-		return true
-	})
-	if len(titles) == 0 {
-		t.Fatal("no Title constants found in verdict.go")
 	}
 	return titles
 }

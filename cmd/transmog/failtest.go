@@ -18,7 +18,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -40,10 +39,10 @@ func failtestMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		seconds    int
 		yes        bool
 	)
-	fs := flag.NewFlagSet("failtest", flag.ContinueOnError)
-	fs.StringVar(&configPath, "config", paths.RouterConfig, "path to the config file")
-	fs.IntVar(&seconds, "seconds", 20, "how long to keep Tailscale down (5 to 120)")
-	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	fs := newFlags("failtest")
+	fs.IntVar(&seconds, "seconds", 20, "`n` Seconds to keep Tailscale down, 5 to 120")
+	fs.BoolVar(&yes, "yes", false, "Do not ask before starting")
+	fs.StringVar(&configPath, "config", paths.RouterConfig, "`file` Settings file")
 	if code, stop := parseFlags(fs, args, stdout, stderr); stop {
 		return code
 	}

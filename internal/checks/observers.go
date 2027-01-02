@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -26,6 +28,10 @@ type Observation struct {
 	Host     string // observer host only, never the full URL
 	Addr     netip.Addr
 	Err      error
+	// Local is the address on this machine that the request left from. A
+	// computer uses it to tie an answer to the tunnel (Paths); the router
+	// does not read it.
+	Local netip.Addr
 	// Date is the response's Date header, and Sent/Got bracket the request
 	// on the local clock (for the clock check). Date is zero when absent.
 	Date, Sent, Got time.Time
@@ -77,6 +83,9 @@ func observeTimed(ctx context.Context, client *http.Client, observers []config.O
 
 func observeOne(ctx context.Context, client *http.Client, o config.Observer, wantV6 bool, now func() time.Time) Observation {
 	obs := Observation{Operator: o.Operator, Host: hostOf(o.URL), Sent: now()}
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		obs.Local = localOf(info.Conn.LocalAddr())
+	}})
 	body, header, err := getSmallHeader(ctx, client, o.URL)
 	obs.Got = now()
 	if header != nil {
@@ -102,6 +111,18 @@ func observeOne(ctx context.Context, client *http.Client, o config.Observer, wan
 		obs.Addr = addr
 	}
 	return obs
+}
+
+// localOf is the IP address of a connection's local end.
+func localOf(a net.Addr) netip.Addr {
+	var ap netip.AddrPort
+	switch a := a.(type) {
+	case *net.TCPAddr:
+		ap = a.AddrPort()
+	case *net.UDPAddr:
+		ap = a.AddrPort()
+	}
+	return ap.Addr().Unmap().WithZone("")
 }
 
 // parseObservedIP extracts the IP from an observer response. "text" bodies
@@ -195,7 +216,12 @@ func formatVotes(votes map[netip.Addr][]string) string {
 }
 
 // shortErr trims wrapped network errors to their last, most specific part.
+// A timeout is said in two words, whatever the library calls it.
 func shortErr(err error) string {
+	var timeout interface{ Timeout() bool }
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		return "timed out"
+	}
 	s := err.Error()
 	if i := strings.LastIndex(s, ": "); i >= 0 {
 		return s[i+2:]
